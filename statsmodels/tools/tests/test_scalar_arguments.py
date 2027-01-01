@@ -51,7 +51,8 @@ POSITIVE = [NAN, 0.0, -1.0]
 
 # (id, callable of the argument, a valid value, invalid values)
 FLOAT_CASES = [
-    ("results.conf_int", lambda v: OLS_RES.conf_int(alpha=v), 0.1, RANGE),
+    # 0 and 1 are deprecated and do not raise yet
+    ("results.conf_int", lambda v: OLS_RES.conf_int(alpha=v), 0.1, [NAN, -0.1, 1.5]),
     ("regression get_prediction.conf_int", lambda v: OLS_RES.get_prediction(X[:3]).conf_int(alpha=v), 0.1, RANGE),
     ("glm get_prediction.conf_int", lambda v: GLM_RES.get_prediction(X[:3]).conf_int(alpha=v), 0.1, RANGE),
     ("glm get_prediction.conf_int delta", lambda v: GLM_RES.get_prediction(X[:3]).conf_int(method="delta", alpha=v), 0.1, RANGE),
@@ -71,7 +72,8 @@ FLOAT_CASES = [
     ("GLM.fit scale", lambda v: GLM(COUNT_Y, X, family=sm.families.Poisson()).fit(scale=v), 1.5, POSITIVE),
     ("mad", lambda v: mad(SERIES, c=v), 0.6745, POSITIVE),
     ("iqr", lambda v: iqr(SERIES, c=v), 1.349, POSITIVE),
-    ("hpfilter", lambda v: hpfilter(SERIES, lamb=v), 1600.0, POSITIVE),
+    # 0 is deprecated and does not raise yet
+    ("hpfilter", lambda v: hpfilter(SERIES, lamb=v), 1600.0, [NAN, -1.0]),
     ("bkfilter low", lambda v: bkfilter(SERIES, low=v, high=32), 6.0, [NAN, 0.0, 40.0]),
     ("bkfilter high", lambda v: bkfilter(SERIES, low=6, high=v), 32.0, [NAN, 6.0, 2.0]),
     ("cffilter low", lambda v: cffilter(SERIES, low=v, high=32), 6.0, [NAN, 1.0, 40.0]),

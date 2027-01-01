@@ -926,15 +926,10 @@ def test_invalid():
     with pytest.raises(ValueError, match=r"Cannot have a seasonal period of 1."):
         ExponentialSmoothing(aust, seasonal=1)
 
-    with pytest.raises(
-        TypeError,
-        match=(
-            "seasonal must be integer_like"
-            r" \(an int, a NumPy integer or a float with an integral value,"
-            r" but not a bool\) or None"
-        ),
-    ):
-        ExponentialSmoothing(aust, seasonal=True)
+    # a bool is used as 1 for now
+    with pytest.warns(FutureWarning, match="seasonal of type bool is deprecated"):
+        with pytest.raises(ValueError, match="Cannot have a seasonal period of 1"):
+            ExponentialSmoothing(aust, seasonal=True)
 
     with pytest.raises(ValueError, match="initialization_method"):
         ExponentialSmoothing(aust, initialization_method="invalid")

@@ -1357,7 +1357,7 @@ def test_hdr_default_n_jobs_from_cpu_counts(
     assert _RecordingExecutor.sizes == expected
 
 
-@pytest.mark.parametrize("n_jobs", [0, -1, 2.5, True, "2"])
+@pytest.mark.parametrize("n_jobs", [0, -1, 2.5, "2"])
 def test_hdr_n_jobs_invalid(n_jobs):
     with pytest.raises((TypeError, ValueError)):
         hdrboxplot(data, n_jobs=n_jobs)

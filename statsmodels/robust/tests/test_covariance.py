@@ -1670,16 +1670,10 @@ def test_covdet_breakdown_point_no_solution(monkeypatch):
 
 
 @pytest.mark.parametrize("shrinkage_factor", [False, True, np.False_])
-def test_cov_tyler_regularized_bool_shrinkage_deprecated(shrinkage_factor):
+def test_cov_tyler_regularized_bool_shrinkage_raises(shrinkage_factor):
     x = dta_hbk[["X1", "X2", "X3"]].to_numpy()
-    with pytest.warns(FutureWarning, match="shrinkage_factor of type bool") as rec:
-        res = robcov.cov_tyler_regularized(x, shrinkage_factor=shrinkage_factor)
-    assert rec[0].filename == __file__
-    expected = robcov.cov_tyler_regularized(
-        x, shrinkage_factor=float(shrinkage_factor)
-    )
-    assert_allclose(res.cov, expected.cov, rtol=1e-13)
-    assert res.n_iter == expected.n_iter
+    with pytest.raises(TypeError, match="shrinkage_factor must be float_like"):
+        robcov.cov_tyler_regularized(x, shrinkage_factor=shrinkage_factor)
 
 
 def test_cov_tyler_regularized_n_iter():

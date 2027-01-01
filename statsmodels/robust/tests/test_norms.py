@@ -835,12 +835,9 @@ def assert_same_norm(norm, expected):
 
 @pytest.mark.parametrize("way", set_ways)
 @pytest.mark.parametrize("cls, name", norms_one_constant)
-def test_bool_constant_deprecated(cls, name, way):
-    with pytest.warns(FutureWarning, match=f"{name} of type bool") as rec:
-        norm = set_constant(cls, name, True, way)
-    assert rec[0].filename == __file__
-    assert type(getattr(norm, name)) is float
-    assert_same_norm(norm, set_constant(cls, name, 1.0, way))
+def test_bool_constant_raises(cls, name, way):
+    with pytest.raises(TypeError, match=f"{name} must be float_like"):
+        set_constant(cls, name, True, way)
 
 
 @pytest.mark.parametrize("way", set_ways)
