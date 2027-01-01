@@ -19,70 +19,56 @@ from statsmodels.tools.sm_exceptions import (
 from statsmodels.tools.tools import clean0, fullrank
 
 
-def _warn_scalar_use(use):
-    warnings.warn(
-        "The results of a test of a single restriction are arrays of shape (1,) "
-        f"since statsmodels 0.16. {use} is deprecated and will raise in "
-        "statsmodels 0.18. Use the element, for example tvalue[0] or pvalue[0].",
-        FutureWarning,
-        stacklevel=_stacklevel_outside_statsmodels(),
-    )
-
-
-class _OneElement(np.float64):
-    """Element of a _OneRestriction array, so that value[0][0] still works."""
-
-    def __getitem__(self, key):
-        if type(key) is int and key == 0:
-            _warn_scalar_use("Indexing them with [0][0]")
-            return np.float64(self)
-        return super().__getitem__(key)
-
-    def __reduce__(self):
-        return np.float64(self).__reduce__()
-
-
-class _OneRestriction(np.ndarray):
+def _apply_flat(res, flat, method):
     """
-    Array of shape (1,) that keeps the uses of the shapes of statsmodels 0.15.
+    Shapes of a result with one statistic, as selected by the keyword flat
 
-    The standard error and the statistic of a single restriction had shape
-    (1, 1) and the p-value was a 0-d array. Indexing with [0, 0] or [0][0],
-    ``float`` and a format specification return the element with a
-    FutureWarning.
+    Parameters
+    ----------
+    res : ContrastResults
+        The results, with 1-d arrays of shape (1,). Changed in place.
+    flat : bool or None
+        True keeps these shapes. False and None give the shapes of
+        statsmodels 0.15: ``sd``, ``tvalue``, ``fvalue`` and ``statistic``
+        have shape (1, 1) and ``pvalue`` is a 0-d array. None also warns.
+    method : {"t_test", "wald_test"}
+        The method that the user called.
+
+    Returns
+    -------
+    ContrastResults
+        `res`.
     """
-
-    def __getitem__(self, key):
-        one = self.shape == (1,)
-        if one and type(key) is tuple and len(key) == 2:
-            if all(type(k) is int and k == 0 for k in key):
-                _warn_scalar_use("Indexing them with [0, 0]")
-                return np.float64(super().__getitem__(0))
-        value = super().__getitem__(key)
-        if one and type(value) is np.float64:
-            return _OneElement(value)
-        return value
-
-    def __float__(self):
-        if self.shape == (1,):
-            _warn_scalar_use("Converting them to a float")
-            return float(super().__getitem__(0))
-        return super().__float__()
-
-    def __format__(self, format_spec):
-        if format_spec and self.shape == (1,):
-            _warn_scalar_use("Formatting them as a number")
-            return format(float(super().__getitem__(0)), format_spec)
-        return super().__format__(format_spec)
-
-    def __repr__(self):
-        return repr(np.asarray(self))
-
-    def __reduce__(self):
-        return np.asarray(self).__reduce__()
-
-    def __reduce_ex__(self, protocol):
-        return np.asarray(self).__reduce_ex__(protocol)
+    if flat:
+        return res
+    for name in ("sd", "tvalue", "fvalue", "statistic"):
+        value = getattr(res, name, None)
+        if value is not None:
+            setattr(res, name, value.reshape(1, 1))
+    res.pvalue = res.pvalue.reshape(())
+    if flat is None:
+        if method == "t_test":
+            call = "t_test with a single restriction"
+            new = (
+                "sd, tvalue, statistic and pvalue will be 1-d arrays with one "
+                "element per restriction, shape (1,), instead of shape (1, 1) "
+                "and a 0-d pvalue"
+            )
+        else:
+            call = "wald_test with scalar=False"
+            new = (
+                "statistic and pvalue will be 1-d arrays with one element, "
+                "shape (1,), instead of shape (1, 1) and a 0-d pvalue"
+            )
+        warnings.warn(
+            f"The shapes of the results of {call} are deprecated. In "
+            f"statsmodels 0.18, {new}. Pass flat=True to get the new shapes "
+            "now, or flat=False to keep the old shapes until then without "
+            "this warning.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+    return res
 
 
 # TODO: should this be public if it's just a container?
@@ -196,14 +182,6 @@ class ContrastResults:
             self.c_names = [f"c{ii:d}" for ii in range(len(self.effect))]
         else:
             self.c_names = None
-
-    def _one_restriction(self):
-        # statistics of shape (1,) keep the uses of their 0.15 shapes
-        for name in ("sd", "tvalue", "fvalue", "statistic", "pvalue"):
-            value = getattr(self, name, None)
-            if isinstance(value, np.ndarray) and value.shape == (1,):
-                setattr(self, name, value.view(_OneRestriction))
-        return self
 
     def conf_int(self, alpha=0.05):
         """
@@ -807,7 +785,8 @@ def t_test_multi(
         for multiplicity corrected p-values and boolean indicator for whether
         the Null hypothesis is rejected.
     """
-    tt = result.t_test(contrasts)
+    # the same table and p-values for both shapes, flat=True does not warn
+    tt = result.t_test(contrasts, flat=True)
     res_df = tt.summary_frame(xname=contrast_names)
 
     if type(method) is not list:

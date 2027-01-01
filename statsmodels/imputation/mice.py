@@ -124,7 +124,7 @@ from statsmodels.base.model import LikelihoodModelResults
 from statsmodels.formula._manager import FormulaManager, _match_constraint_labels
 from statsmodels.graphics import utils as gutils
 from statsmodels.regression.linear_model import OLS
-from statsmodels.stats.contrast import ContrastResults
+from statsmodels.stats.contrast import ContrastResults, _apply_flat
 from statsmodels.tools._validation import (
     bool_like,
     dict_like,
@@ -1560,7 +1560,7 @@ class _MIInferenceMixin:
             df = 4 + 1 / z
         return stat, k, df
 
-    def t_test(self, r_matrix, cov_p=None, use_t=None):
+    def t_test(self, r_matrix, cov_p=None, use_t=None, *, flat=None):
         r"""
         Compute a t-test for each linear hypothesis of the form Rb = q
 
@@ -1586,6 +1586,15 @@ class _MIInferenceMixin:
             Barnard-Rubin degrees of freedom of each hypothesis.  If False,
             they use the normal distribution.  The default is the `use_t`
             of the results.
+        flat : bool, optional
+            The shapes of ``sd``, ``tvalue``, ``statistic`` and ``pvalue`` for
+            a single restriction. If True, they are 1-d arrays of shape (1,),
+            as ``effect``. If False, ``sd``, ``tvalue`` and ``statistic`` have
+            shape (1, 1) and ``pvalue`` is a 0-d array. None, the default,
+            gives the same shapes as False with a ``FutureWarning``. With
+            several restrictions, `flat` has no effect.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -1615,8 +1624,16 @@ class _MIInferenceMixin:
 
            t_test pools the fits to the imputed data sets.  Before, it
            raised an exception.
+
+        .. deprecated:: 0.16.0
+
+           With a single restriction, the shapes (1, 1) of ``sd``, ``tvalue``
+           and ``statistic`` and the 0-d ``pvalue`` are deprecated. In
+           statsmodels 0.18 these will be 1-d arrays of shape (1,), which
+           ``flat=True`` returns now.
         """
         use_t = bool_like(use_t, "use_t", strict=True, optional=True)
+        flat = bool_like(flat, "flat", strict=True, optional=True)
         if use_t is None:
             use_t = self.use_t
         r_matrix, q_matrix = self._mi_constraints(r_matrix, "t_test")
@@ -1633,10 +1650,14 @@ class _MIInferenceMixin:
         sd = np.sqrt(var)
         tvalue = (effect - q_matrix) / sd
         if use_t:
-            return ContrastResults(effect=effect, t=tvalue, sd=sd, df_denom=df)
-        return ContrastResults(
-            effect=effect, statistic=tvalue, sd=sd, distribution="norm"
-        )
+            res = ContrastResults(effect=effect, t=tvalue, sd=sd, df_denom=df)
+        else:
+            res = ContrastResults(
+                effect=effect, statistic=tvalue, sd=sd, distribution="norm"
+            )
+        if r_matrix.shape[0] == 1:
+            res = _apply_flat(res, flat, "t_test")
+        return res
 
     def f_test(self, r_matrix, cov_p=None, invcov=None):
         """
@@ -1702,6 +1723,8 @@ class _MIInferenceMixin:
         use_f=None,
         df_constraints=None,
         scalar=True,
+        *,
+        flat=None,
     ):
         r"""
         Compute a Wald-test for a joint linear hypothesis
@@ -1736,8 +1759,16 @@ class _MIInferenceMixin:
             chi-square distribution.
         scalar : bool, optional
             Flag indicating whether the Wald test statistic and its p-value
-            should be returned as floats (the default) or as arrays of shape
-            (1,).
+            should be returned as floats (the default) or as arrays, see
+            `flat`.
+        flat : bool, optional
+            The shapes of the statistic and the p-value with ``scalar=False``.
+            If True, they are 1-d arrays of shape (1,). If False, the
+            statistic has shape (1, 1) and the p-value is a 0-d array. None,
+            the default, gives the same shapes as False with a
+            ``FutureWarning``. With ``scalar=True``, `flat` has no effect.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -1783,6 +1814,12 @@ class _MIInferenceMixin:
            raised an exception, except for the chi-square test of
            `MIResults`.
 
+        .. deprecated:: 0.16.0
+
+           With ``scalar=False``, the shape (1, 1) of the statistic and the
+           0-d p-value are deprecated. In statsmodels 0.18 both will be 1-d
+           arrays of shape (1,), which ``flat=True`` returns now.
+
         References
         ----------
         .. [1] Li, K. H., Raghunathan, T. E. and Rubin, D. B. (1991).
@@ -1796,6 +1833,7 @@ class _MIInferenceMixin:
         """
         use_f = bool_like(use_f, "use_f", strict=True, optional=True)
         scalar = bool_like(scalar, "scalar", strict=True)
+        flat = bool_like(flat, "flat", strict=True, optional=True)
         if use_f is None:
             use_f = self.use_t
         r_matrix, q_matrix = self._mi_constraints(r_matrix, "wald_test")
@@ -1821,10 +1859,18 @@ class _MIInferenceMixin:
             stat = rbq @ invcov @ rbq
         stat = float(np.squeeze(stat)) if scalar else np.reshape(stat, 1)
         if use_f:
-            return ContrastResults(F=stat, df_denom=float(df), df_num=k)
-        return ContrastResults(
-            chi2=stat, df_denom=k, statistic=stat, distribution="chi2", dist_args=(k,)
-        )
+            res = ContrastResults(F=stat, df_denom=float(df), df_num=k)
+        else:
+            res = ContrastResults(
+                chi2=stat,
+                df_denom=k,
+                statistic=stat,
+                distribution="chi2",
+                dist_args=(k,),
+            )
+        if not scalar:
+            res = _apply_flat(res, flat, "wald_test")
+        return res
 
 
 class MICE:
