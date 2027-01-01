@@ -4,7 +4,10 @@
   logarithms were half precision. This affects ``durbin_watson``,
   ``breaks_cusumolsresid``, ``linear_lm``, the range in ``describe``,
   ``KDEMultivariate``, ``KDEMultivariateConditional``, ``KernelReg``,
-  ``KernelCensoredReg`` and ``monotone_fn_inverter``. :pr:`12213`
+  ``KernelCensoredReg`` and ``monotone_fn_inverter``. A function of
+  ``monotone_fn_inverter`` that needs an integer grid, for example to index an
+  array, still gets it, with a ``FutureWarning``, and this will raise an error
+  in statsmodels 0.18. :pr:`12213`
 - ``companion_matrix`` computes with integer coefficients in double.
   Coefficients divided by a leading coefficient other than 1 were truncated, so
   that ``is_invertible`` called 2 - L - L**2 invertible. :pr:`12213`
