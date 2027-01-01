@@ -1344,3 +1344,20 @@ def test_weights_labels_unchanged(case, option):
         warnings.simplefilter("error", LabelMatchingWarning)
         actual = _kde_label_density(s_endog, s_weights)
     npt.assert_allclose(actual, _kde_label_density(endog, weights), rtol=1e-12)
+
+
+@pytest.mark.parametrize("fft", [False, True])
+def test_clip_column_deprecated(fft):
+    expected = KDE(KEDD_X).fit(bw=0.6, fft=fft, clip=(-1.12, 1.95))
+    with pytest.warns(FutureWarning, match="A column of two bounds as clip"):
+        res = KDE(KEDD_X).fit(bw=0.6, fft=fft, clip=np.array([[-1.12], [1.95]]))
+    npt.assert_allclose(res.density, expected.density, rtol=1e-12)
+    npt.assert_allclose(res.support, expected.support, rtol=1e-12)
+    npt.assert_allclose(res.evaluate(0.3), expected.evaluate(0.3), rtol=1e-12)
+
+
+@pytest.mark.parametrize("clip", [(-1, 1, 5), [[-1, 1]], [1.0]])
+def test_clip_not_a_pair(clip):
+    # 0.15.0 read only the first two of more bounds, which is not what was asked
+    with pytest.raises(ValueError, match="clip"):
+        KDE(KEDD_X).fit(clip=clip)

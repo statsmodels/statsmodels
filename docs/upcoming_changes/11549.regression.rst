@@ -1,3 +1,5 @@
 - ``plot_fit`` accepts ``array_like`` ``y_true``. A list failed and a Series
   with a string index raised ``KeyError``. ``plot_partregress`` accepts a
-  nested list as ``exog_others``. :pr:`11549`
+  nested list as ``exog_others``. A 2-d ``y_true`` with several columns still
+  draws a line for each column, with a ``FutureWarning``, and will raise in
+  statsmodels 0.18. :pr:`11549`

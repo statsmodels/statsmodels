@@ -527,3 +527,36 @@ class TestMixtureDistributions:
             nobs = min(first.shape[0], second.shape[0])
             corr = np.corrcoef(first[:nobs, 0], second[:nobs, 0])[0, 1]
             assert abs(corr) < 5 / np.sqrt(nobs)
+
+
+class _NoneOrRandomState:
+    # a component that only works with None or a RandomState for rng
+    def __init__(self, mean, seed):
+        self.mean = mean
+        self.seed = seed
+
+    def rvs(self, size, rng=None):
+        rs = np.random.RandomState(self.seed) if rng is None else rng
+        return self.mean + rs.randn(size, 2)
+
+
+def test_mv_mixture_rvs_randomstate_component_deprecated():
+    # with rng=None the component is called with None, as in 0.15.0
+    dist = [_NoneOrRandomState(0.0, 1), _NoneOrRandomState(100.0, 2)]
+    with pytest.warns(FutureWarning, match="None or a RandomState"):
+        res = mv_mixture_rvs([0.5, 0.5], 200, dist, 2)
+    first = res[:, 0] < 50
+    for mask, mean, seed in [(first, 0.0, 1), (~first, 100.0, 2)]:
+        expected = mean + np.random.RandomState(seed).randn(mask.sum(), 2)
+        npt.assert_allclose(res[mask], expected, rtol=1e-14)
+
+
+def test_mv_mixture_rvs_randomstate_component_rng():
+    dist = [_NoneOrRandomState(0.0, 1), _NoneOrRandomState(100.0, 2)]
+    # a RandomState is passed on without a warning
+    res = mv_mixture_rvs([0.5, 0.5], 20, dist, 2, rng=np.random.RandomState(3))
+    assert res.shape == (20, 2)
+    # a Generator was asked for, explicitly or by a seed
+    for rng in [1, np.random.default_rng(1)]:
+        with pytest.raises(AttributeError, match="randn"):
+            mv_mixture_rvs([0.5, 0.5], 20, dist, 2, rng=rng)

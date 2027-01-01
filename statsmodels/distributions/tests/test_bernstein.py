@@ -483,6 +483,25 @@ def test_bernstein_from_data_input():
         BernsteinDistribution.from_data([0.5, 0.2], "2")
 
 
+@pytest.mark.parametrize("k_bins", [True, np.True_])
+def test_bernstein_from_data_k_bins_true_deprecated(k_bins):
+    data = np.array([0.25, 0.4, 0.5, 0.8])
+    with pytest.warns(FutureWarning, match="k_bins of type bool is deprecated"):
+        bpd = BernsteinDistribution.from_data(data, k_bins)
+    # one bin, the uniform distribution
+    assert_allclose(bpd.cdf_grid, [0, 1.0], rtol=1e-14)
+
+
+@pytest.mark.parametrize(
+    "k_bins", [False, np.False_, [False, False], np.array([2, False], dtype=object)]
+)
+def test_bernstein_from_data_k_bins_false(k_bins):
+    # no bins, there is no distribution to return
+    data = np.full((3, 2), 0.5)
+    with pytest.raises(TypeError, match="positive integer, not False"):
+        BernsteinDistribution.from_data(data, k_bins)
+
+
 def test_bernstein_from_data_3d():
     # cdf on the grid is the fraction of observations below the grid point,
     # except that the upper end 1 includes the observations on it
