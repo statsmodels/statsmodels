@@ -918,7 +918,8 @@ def test_predict_new_exog_precision_columns(columns):
     # Only a model created without exog_precision has a constant precision
     # for new rows of exog. An exog_precision given when the model is
     # created, even a constant column, is not treated as constant: new rows
-    # of exog need an exog_precision
+    # of exog need an exog_precision. A column of ones with another number of
+    # rows is deprecated
     endog = (income["food"] / income["income"]).to_numpy()
     exog = np.column_stack([np.ones(len(endog)), income["income"], income["persons"]])
     if columns == "ones":
@@ -932,8 +933,13 @@ def test_predict_new_exog_precision_columns(columns):
     params = np.array([-0.6, -0.01, 0.1, 0.5, 0.05])[: 3 + k_prec]
     expected = np.exp(exog_prec @ params[3:])
     assert_allclose(mod.predict(params, which="precision"), expected, rtol=1e-12)
-    with pytest.raises(ValueError, match="exog_precision is required"):
-        mod.predict(params, exog[:5], which="precision")
+    if columns == "ones":
+        with pytest.warns(FutureWarning, match="a column of ones"):
+            pred = mod.predict(params, exog[:5], which="precision")
+        assert_allclose(pred, expected[:5], rtol=1e-12)
+    else:
+        with pytest.raises(ValueError, match="exog_precision is required"):
+            mod.predict(params, exog[:5], which="precision")
     # with as many rows, the model's exog_precision is used with a warning
     with pytest.warns(FutureWarning, match="Pass exog_precision for new data"):
         pred = mod.predict(params, exog, which="precision")
@@ -945,7 +951,7 @@ def test_predict_new_exog_default_precision(how):
     # Whether the model was created without exog_precision is stored with
     # the model, so a pickled model keeps it. A precision formula with only
     # a constant gives an exog_precision, so new rows of exog need an
-    # exog_precision
+    # exog_precision, which is deprecated for a column of ones
     endog = (income["food"] / income["income"]).to_numpy()
     exog = np.column_stack([np.ones(len(endog)), income["income"], income["persons"]])
     exog_new = np.column_stack([np.ones(5), [30.0, 50, 70, 90, 110], [1, 2, 3, 4, 6]])
@@ -962,8 +968,9 @@ def test_predict_new_exog_default_precision(how):
     params = np.asarray(res.params)
     phi = np.exp(params[3])
     if how == "precision-formula":
-        with pytest.raises(ValueError, match="exog_precision is required"):
-            res.model.predict(params, exog_new, which="precision")
+        with pytest.warns(FutureWarning, match="a column of ones"):
+            pred = res.model.predict(params, exog_new, which="precision")
+        assert_allclose(pred, np.full(5, phi), rtol=1e-12)
     else:
         pred = res.model.predict(params, exog_new, which="precision")
         assert_allclose(pred, np.full(5, phi), rtol=1e-12)
