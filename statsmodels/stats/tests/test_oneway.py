@@ -15,6 +15,7 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
+from scipy import special
 
 from statsmodels.regression.linear_model import OLS
 from statsmodels.stats.contrast import (
@@ -1330,7 +1331,7 @@ def test_confint_noncentrality_array_f_stat(f_stat):
             assert_allclose(getattr(es, name)[i], getattr(es_f, name), rtol=1e-12)
 
 
-@pytest.mark.parametrize("f_stat", [[[5.0, 1.0]], np.ones((2, 2)), np.ones((2, 1, 1))])
+@pytest.mark.parametrize("f_stat", [[[5.0, 1.0]], np.ones((2, 2)), np.ones((2, 1, 2))])
 def test_confint_noncentrality_f_stat_shape_raises(f_stat):
     # a row of two F-statistics paired each with one confidence level
     df = (2, 30)
@@ -1492,7 +1493,7 @@ def test_equivalence_oneway_margin_array_like(margin_type, container):
     assert_allclose(res_g.pvalue, res.pvalue, rtol=1e-13)
 
 
-@pytest.mark.parametrize("alpha", [0, 1, 1.5, -0.05])
+@pytest.mark.parametrize("alpha", [1.5, -0.05, np.nan])
 def test_equivalence_oneway_alpha_out_of_range(alpha):
     # alpha outside (0, 1) returned nan critical values and power silently
     nobs = np.array([20, 25, 30])
@@ -1825,3 +1826,206 @@ class TestIccOneway:
         with pytest.raises(ValueError, match="alpha"):
             icc_oneway([[1.0, 2.0], [3.0, 5.0]], alpha=alpha)
 
+
+def _data_with_missing():
+    rs = np.random.default_rng(20261201)
+    groups = np.repeat([0, 1, 2], 10)
+    df = pd.DataFrame({"y": rs.standard_normal(30) + 0.5 * groups, "g": groups})
+    df.loc[[3, 17], "y"] = np.nan
+    return df
+
+
+@pytest.mark.parametrize("func", ["anova_oneway", "equivalence_oneway"])
+def test_oneway_groups_superset_deprecated(func):
+    df = _data_with_missing()
+    complete = df.dropna()
+    if func == "anova_oneway":
+
+        def test(data, groups):
+            return anova_oneway(data, groups)
+
+    else:
+
+        def test(data, groups):
+            return equivalence_oneway(data, 0.5, groups=groups)
+
+    match = f"deprecated in {func} and will raise a ValueError"
+    with pytest.warns(FutureWarning, match=match) as record:
+        res = test(df["y"].dropna(), df["g"])
+    assert len(record) == 1
+    expected = test(complete["y"].to_numpy(), complete["g"].to_numpy())
+    assert_allclose(res.statistic, expected.statistic, rtol=1e-13)
+    assert_allclose(res.pvalue, expected.pvalue, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "default index",
+        "nan in data",
+        "nan in groups",
+        "group without data",
+        "other labels",
+        "duplicate labels",
+        "scale test",
+    ],
+)
+def test_oneway_groups_superset_raises(case):
+    df = _data_with_missing()
+    data, groups = df["y"].dropna(), df["g"]
+    test = anova_oneway
+    if case == "default index":
+        data = data.reset_index(drop=True)
+    elif case == "nan in data":
+        data = df["y"].iloc[1:]
+    elif case == "nan in groups":
+        groups = groups.astype(float).where(groups.index != 3)
+    elif case == "group without data":
+        data = data.loc[:19]
+    elif case == "other labels":
+        data = data.set_axis(data.index + 5)
+    elif case == "duplicate labels":
+        data = data.set_axis(data.index.where(data.index != 5, 4))
+    else:
+        test = smo.test_scale_oneway
+    with pytest.raises(ValueError, match="elements and groups has"):
+        test(data, groups=groups)
+
+
+def test_effectsize_oneway_empty_sample_deprecated():
+    means, variances = [1.0, 2.0, 1.5], [1.0, 2.0, 1.5]
+    with pytest.warns(FutureWarning, match="nobs=0"):
+        res = effectsize_oneway(means, variances, [10, 12, 0])
+    expected = effectsize_oneway(means[:2], variances[:2], [10, 12])
+    assert_allclose(res, expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "nobs, variances, use_var",
+    [
+        ([10, 12, 0], [1.0, 2.0, 1.5], "equal"),
+        ([10, 12, 0], [1.0, 2.0, 1.5], "bf"),
+        ([10, 12, 0], [1.0, 2.0, 0.0], "unequal"),
+        ([10, -12, 0], [1.0, 2.0, 1.5], "unequal"),
+        ([0, 0, 0], [1.0, 2.0, 1.5], "unequal"),
+        (0, [1.0, 2.0, 1.5], "unequal"),
+    ],
+)
+def test_effectsize_oneway_empty_sample_raises(nobs, variances, use_var):
+    with pytest.raises(ValueError, match="nobs must be positive"):
+        effectsize_oneway([1.0, 2.0, 1.5], variances, nobs, use_var=use_var)
+
+
+def test_confint_noncentrality_3d_deprecated():
+    with pytest.warns(FutureWarning, match="more than two dimensions"):
+        ci = confint_noncentrality(np.array([[[3.0]], [[4.0]]]), (2, 27))
+    assert ci.shape == (2, 1, 2)
+    for i, f_stat in enumerate([3.0, 4.0]):
+        assert_allclose(ci[i, 0], confint_noncentrality(f_stat, (2, 27)), rtol=1e-12)
+
+
+@pytest.mark.parametrize("container", [np.array, pd.Series])
+def test_confint_noncentrality_alpha_array_deprecated(container):
+    alphas = [0.05, 0.1]
+    with pytest.warns(FutureWarning, match="An array alpha"):
+        ci = confint_noncentrality(3.0, (2, 27), alpha=container(alphas))
+    assert ci.shape == (2, 2)
+    for i, alpha in enumerate(alphas):
+        expected = confint_noncentrality(3.0, (2, 27), alpha=alpha)
+        assert_allclose(ci[:, i], expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "f_stat, alpha, error",
+    [
+        (np.array([3.0, 4.0]), np.array([0.05, 0.1]), TypeError),
+        (3.0, [0.05, 0.1], TypeError),
+        (3.0, np.array([0.05, 1.5]), ValueError),
+        (3.0, np.array([0.0, 0.1]), ValueError),
+    ],
+)
+def test_confint_noncentrality_alpha_array_raises(f_stat, alpha, error):
+    with pytest.raises(error, match="alpha must be"):
+        confint_noncentrality(f_stat, (2, 27), alpha=alpha)
+
+
+def test_confint_noncentrality_alpha_one_deprecated():
+    with pytest.warns(FutureWarning, match="alpha=1 is deprecated"):
+        ci = confint_noncentrality(3.0, (2, 27), alpha=1)
+    assert_allclose(ci, special.ncfdtrinc(2, 27, 0.5, 3.0), rtol=1e-12)
+
+
+def test_confint_effectsize_oneway_nobs_column_deprecated():
+    f_stat, nobs = np.array([[3.0], [4.0]]), np.array([[30], [60]])
+    with (
+        pytest.warns(FutureWarning, match="An array nobs"),
+        np.errstate(divide="ignore"),
+    ):
+        res = confint_effectsize_oneway(f_stat, (2, 27), nobs=nobs)
+    for i in range(2):
+        with np.errstate(divide="ignore"):
+            expected = confint_effectsize_oneway(
+                float(f_stat[i, 0]), (2, 27), nobs=int(nobs[i, 0])
+            )
+        assert_allclose(res.f2[i], expected.f2, rtol=1e-12)
+
+
+def test_confint_effectsize_oneway_df_column():
+    # the default nobs is df1 + df2 + 1 of each row
+    f_stat, df2 = np.array([[3.0], [4.0]]), np.array([[27], [57]])
+    with warnings.catch_warnings(), np.errstate(divide="ignore"):
+        warnings.simplefilter("error", FutureWarning)
+        res = confint_effectsize_oneway(f_stat, (2, df2))
+        for i in range(2):
+            expected = confint_effectsize_oneway(
+                float(f_stat[i, 0]), (2, int(df2[i, 0]))
+            )
+            assert_allclose(res.f2[i], expected.f2, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "nobs, alpha",
+    [
+        (np.array([30, 60]), 0.05),
+        (np.array([[30], [0]]), 0.05),
+        (np.array([[30], [60]]), np.array([0.05, 0.1])),
+    ],
+)
+def test_confint_effectsize_oneway_nobs_array_raises(nobs, alpha):
+    with pytest.raises(TypeError, match="nobs must be float_like"):
+        confint_effectsize_oneway(3.0, (2, 27), alpha=alpha, nobs=nobs)
+
+
+def test_equivalence_oneway_negative_wellek_margin_deprecated():
+    nobs = np.array([20, 20, 20])
+    with pytest.warns(FutureWarning, match="A negative equiv_margin"):
+        res = equivalence_oneway_generic(
+            0.5, 3, nobs, -0.5, (2, 57), margin_type="wellek"
+        )
+    expected = equivalence_oneway_generic(
+        0.5, 3, nobs, 0.5, (2, 57), margin_type="wellek"
+    )
+    assert_allclose(res.pvalue, expected.pvalue, rtol=1e-13)
+    assert_allclose(res.crit_es, expected.crit_es, rtol=1e-13)
+
+
+@pytest.mark.parametrize("margin, margin_type", [(-0.5, "f2"), (0, "wellek")])
+def test_equivalence_oneway_margin_raises(margin, margin_type):
+    with pytest.raises(ValueError, match="equiv_margin must be positive"):
+        equivalence_oneway_generic(
+            0.5, 3, [20, 20, 20], margin, (2, 57), margin_type=margin_type
+        )
+
+
+@pytest.mark.parametrize("alpha", [0, 1])
+def test_equivalence_oneway_alpha_boundary_deprecated(alpha):
+    nobs = np.array([20, 20, 20])
+    with pytest.warns(FutureWarning, match="alpha equal to 0 or 1"):
+        res = equivalence_oneway_generic(0.5, 3, nobs, 0.5, (2, 57), alpha=alpha)
+    expected = equivalence_oneway_generic(0.5, 3, nobs, 0.5, (2, 57))
+    assert_allclose(res.pvalue, expected.pvalue, rtol=1e-13)
+    assert res.crit_f == (np.inf if alpha else 0)
+    assert res.reject == bool(alpha)
+    with pytest.warns(FutureWarning, match="alpha equal to 0 or 1"):
+        power = power_equivalence_oneway(0.01, 0.2, 60, n_groups=3, alpha=alpha)
+    assert_allclose(power, alpha, atol=1e-12)

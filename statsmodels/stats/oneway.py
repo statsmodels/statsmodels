@@ -8,6 +8,7 @@ License: BSD-3
 
 from dataclasses import dataclass, fields
 from typing import ClassVar, NamedTuple
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -23,17 +24,54 @@ from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
     float_like,
+    is_default_index,
     match_by_labels,
     string_like,
 )
 from statsmodels.tools._validation.labels import _match_elementwise
 from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def _data_index(data):
     """The index of data that are a Series or DataFrame, None otherwise"""
     return data.index if isinstance(data, (pd.Series, pd.DataFrame)) else None
+
+
+def _superset_groups(data, groups, func):
+    """
+    The groups of the labels of data, if groups has more labels than data
+
+    pandas selected the samples of anova_oneway and equivalence_oneway by label,
+    which gave the right samples if, for example, rows with a missing value had
+    been removed from data but not from groups. Deprecated, groups is returned
+    unchanged if the labels do not determine the sample of every observation.
+    """
+    if not (
+        func in ("anova_oneway", "equivalence_oneway")
+        and isinstance(data, pd.Series)
+        and isinstance(groups, pd.Series)
+        and len(groups) > len(data)
+        and not is_default_index(data.index)
+        and data.index.is_unique
+        and groups.index.is_unique
+        and data.index.isin(groups.index).all()
+        and data.notna().all()
+    ):
+        return groups
+    subset = groups.loc[data.index]
+    # a group without observations gave nan
+    if subset.isna().any() or subset.nunique() != groups.nunique(dropna=False):
+        return groups
+    warnings.warn(
+        f"groups with labels that data does not have is deprecated in {func} and "
+        "will raise a ValueError in statsmodels 0.18. The groups of the labels "
+        "of data are used. Pass groups.loc[data.index].",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
+    return subset
 
 
 def _match_groups(data, groups, func, always=False):
@@ -53,6 +91,8 @@ def _match_groups(data, groups, func, always=False):
     with a warning while the option is off.
     """
     if len(data) != len(groups):
+        groups = _superset_groups(data, groups, func)
+    if len(data) != len(groups):
         raise ValueError(
             f"data has {len(data):d} elements and groups has {len(groups):d}"
         )
@@ -69,6 +109,20 @@ def _match_groups(data, groups, func, always=False):
     if isinstance(groups, (pd.Series, pd.DataFrame)):
         groups = np.asarray(groups)
     return groups
+
+
+def _check_alpha_equivalence(alpha):
+    """alpha of the equivalence test and its power, 0 and 1 are deprecated"""
+    if not np.all(np.greater_equal(alpha, 0) & np.less_equal(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    if np.any(np.equal(alpha, 0) | np.equal(alpha, 1)):
+        warnings.warn(
+            "alpha equal to 0 or 1 is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. The critical value is at the limit of the F "
+            "distribution. Pass alpha in (0, 1).",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
 
 
 @_returns_python_scalars
@@ -95,6 +149,12 @@ def effectsize_oneway(means, vars_, nobs, use_var="unequal", ddof_between=0):
         Otherwise, statistics will be weighted corresponding to nobs.
         Only relative sizes are relevant, any proportional change to nobs does
         not change the effect size.
+
+        .. deprecated:: 0.16.0
+
+           With ``use_var="unequal"``, samples with ``nobs`` equal to 0 give a
+           ``FutureWarning``. They will raise a ``ValueError`` in statsmodels
+           0.18.
     use_var : {"unequal", "equal", "bf"}, optional
         If ``use_var`` is "unequal", then the variances can differ across
         samples and the effect size for Welch anova will be computed.
@@ -214,7 +274,23 @@ def effectsize_oneway(means, vars_, nobs, use_var="unequal", ddof_between=0):
     if np.any(vars_ < 0):
         raise ValueError("vars_ must be non-negative")
     if np.any(nobs <= 0):
-        raise ValueError("nobs must be positive")
+        # an empty sample has the weight 0 in Welch's anova
+        if not (
+            use_var == "unequal"
+            and np.size(nobs) > 1
+            and np.all(nobs >= 0)
+            and np.any(nobs > 0)
+            and np.all(np.isfinite(means))
+            and np.all(vars_ > 0)
+        ):
+            raise ValueError("nobs must be positive")
+        warnings.warn(
+            "A sample with nobs=0 is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. It has no weight in the effect size. Remove the "
+            "empty samples.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
 
     if np.size(nobs) == 1:
         nobs = np.ones(n_groups) * nobs
@@ -560,8 +636,14 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
            in the rows of a (k, 2) array, also for k = 1, for which the
            interval had shape (2,). Before, the limits of a 1-d array of two
            F-statistics were the lower limit of the first and the upper
-           limit of the second, and other lengths raised. A 2-d array with
+           upper limit of the second, and other lengths raised. A 2-d array with
            more than one column raises ValueError.
+
+        .. deprecated:: 0.16.0
+
+           An array with more than two dimensions and a last dimension of one
+           gives a ``FutureWarning``. It will raise a ``ValueError`` in
+           statsmodels 0.18.
     df : tuple
         degrees of freedom ``df = (df1, df2)`` where
 
@@ -570,6 +652,13 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
 
     alpha : float, optional
         Significance level for the confidence interval.
+
+        .. deprecated:: 0.16.0
+
+           A 1-d array of levels with a float `f_stat`, which returns the
+           limits in an array of shape (2, number of levels), and 1, for which
+           both limits are the same, give a ``FutureWarning``. They will raise a
+           ``TypeError`` and a ``ValueError`` in statsmodels 0.18.
     alternative : {"two-sided"}, optional
         Other alternatives have not been implemented.
 
@@ -596,7 +685,7 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
        Contrast Analysis.” Psychological Methods 9 (2): 164-82.
        https://doi.org/10.1037/1082-989X.9.2.164.
     """
-    f_stat = array_like(f_stat, "f_stat", mindim=0, maxdim=2)
+    f_stat = array_like(f_stat, "f_stat", mindim=0)
     df = _check_complex(df, "df")
     alpha = _check_complex(alpha, "alpha")
 
@@ -609,18 +698,54 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
         deprecated={"2s": "two-sided", "ts": "two-sided"},
         removed_after="0.17",
     )
-    alpha = float_like(alpha, "alpha")
-    if not 0 < alpha < 1:
+    # the levels of a 1-d alpha are the columns of the interval of one F-statistic
+    alpha_array = (
+        isinstance(alpha, (np.ndarray, pd.Series))
+        and alpha.ndim == 1
+        and alpha.size > 1
+        and alpha.dtype.kind == "f"
+        and f_stat.ndim == np.ndim(df1) == np.ndim(df2) == 0
+    )
+    alpha = np.asarray(alpha) if alpha_array else float_like(alpha, "alpha")
+    if not np.all((alpha > 0) & (alpha <= 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    # a last dimension of one broadcasts with the two limits
+    if f_stat.ndim > 2 and f_stat.shape[-1] != 1:
+        raise ValueError("f_stat must have ndim <= 2")
     if f_stat.ndim == 2 and f_stat.shape[1] != 1:
         raise ValueError(
             "f_stat must be a float, a 1-d array or a 2-d array with one "
             f"column, got shape {f_stat.shape}"
         )
+    if alpha_array:
+        warnings.warn(
+            "An array alpha is deprecated and will raise a TypeError in statsmodels "
+            "0.18. The interval has one column for each level. Pass a float and "
+            "call once for each level.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+    if np.any(alpha == 1):
+        warnings.warn(
+            "alpha=1 is deprecated and will raise a ValueError in statsmodels 0.18. "
+            "Both limits are the median estimate of the noncentrality. Pass alpha "
+            "in (0, 1).",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
     alpha1s = alpha / 2
     # the F-statistics in the rows and the two confidence levels in the
     # columns, a float f_stat gives a 1-d interval
-    f_stat = f_stat.reshape(f_stat.shape[:1] + (1,))
+    if f_stat.ndim <= 2:
+        f_stat = f_stat.reshape(f_stat.shape[:1] + (1,))
+    else:
+        warnings.warn(
+            "f_stat with more than two dimensions is deprecated and will raise a "
+            "ValueError in statsmodels 0.18. The limits are computed elementwise. "
+            "Pass a 1-d array.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
     ci = ncfdtrinc(df1, df2, [1 - alpha1s, alpha1s], f_stat)
 
     return ci
@@ -703,6 +828,13 @@ def confint_effectsize_oneway(f_stat, df, alpha=0.05, nobs=None):
         Total number of observations. If None, then it is set to
         ``df1 + df2 + 1``.
 
+        .. deprecated:: 0.16.0
+
+           A column of counts, one for each row of the intervals, gives a
+           ``FutureWarning``. It will raise a ``TypeError`` in statsmodels 0.18.
+           The default ``nobs`` of a column of ``df2`` is such a column and does
+           not warn.
+
     Returns
     -------
     ConfintEffectSizeResult
@@ -741,11 +873,34 @@ def confint_effectsize_oneway(f_stat, df, alpha=0.05, nobs=None):
     nobs = _check_complex(nobs, "nobs")
 
     df1, df2 = df
-    if nobs is None:
+    default_nobs = nobs is None
+    if default_nobs:
         nobs = df1 + df2 + 1
-    nobs = float_like(nobs, "nobs")
-    if not nobs > 0:
-        raise ValueError("nobs must be positive")
+    # a column has one nobs for each row of the (k, 2) limits. A 1-d array would
+    # be paired with the two limits.
+    if (
+        isinstance(nobs, np.ndarray)
+        and nobs.ndim == 2
+        and nobs.shape[1] == 1
+        and nobs.size > 1
+        and nobs.dtype.kind in "iuf"
+        and np.all(nobs > 0)
+        and np.ndim(alpha) == 0
+        and np.ndim(f_stat) <= 2
+        and all(np.ndim(d) == 0 or np.shape(d)[1:] == (1,) for d in (df1, df2))
+    ):
+        if not default_nobs:
+            warnings.warn(
+                "An array nobs is deprecated and will raise a TypeError in "
+                "statsmodels 0.18. Each row of the intervals uses its own nobs. "
+                "Pass a float and call once for each row.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+    else:
+        nobs = float_like(nobs, "nobs")
+        if not nobs > 0:
+            raise ValueError("nobs must be positive")
     ci_nc = confint_noncentrality(f_stat, df, alpha=alpha)
 
     ci_f2 = ci_nc / nobs
@@ -1009,6 +1164,13 @@ def anova_oneway(
            by position (see :ref:`labelled_inputs`). pandas raised an
            ``IndexingError`` for other labels and for a default index next to
            labels.
+
+        .. deprecated:: 0.16.0
+
+           A Series ``groups`` with more labels than a Series ``data``, for
+           example ``df["g"]`` for ``df["y"].dropna()``, gives a
+           ``FutureWarning``. It will raise a ``ValueError`` in statsmodels
+           0.18, pass ``groups.loc[data.index]``.
     use_var : {"unequal", "equal", "bf"}, optional
         `use_var` specified how to treat heteroscedasticity, unequal variance,
         across samples. Three approaches are available
@@ -1486,6 +1648,12 @@ def equivalence_oneway_generic(
     equiv_margin : float or array_like
         Equivalence margin in terms of effect size. Effect size can be chosen
         with `margin_type`. default is squared Cohen's f.
+
+        .. deprecated:: 0.16.0
+
+           With ``margin_type="wellek"`` a negative margin, which is squared,
+           gives a ``FutureWarning``. It will raise a ``ValueError`` in
+           statsmodels 0.18.
     df : tuple
         degrees of freedom ``df = (df1, df2)`` where
 
@@ -1494,6 +1662,11 @@ def equivalence_oneway_generic(
 
     alpha : float in (0, 1), optional
         Significance level for the hypothesis test.
+
+        .. deprecated:: 0.16.0
+
+           0 and 1 give a ``FutureWarning``. They will raise a ``ValueError`` in
+           statsmodels 0.18.
     margin_type : {"f2", "wellek"}, optional
         Type of effect size used for equivalence margin.
 
@@ -1548,12 +1721,23 @@ def equivalence_oneway_generic(
     )
     df = _check_complex(df, "df")
     alpha = _check_complex(alpha, "alpha")
+    if (
+        margin_type == "wellek"
+        and np.all(np.abs(equiv_margin) > 0)
+        and np.any(equiv_margin < 0)
+    ):
+        warnings.warn(
+            "A negative equiv_margin is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. Its absolute value is used. Pass a positive margin.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        equiv_margin = np.abs(equiv_margin)
     if not np.all(np.greater(equiv_margin, 0)):
         raise ValueError(
             f"equiv_margin must be positive, got {equiv_margin}"
         )
-    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
-        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    _check_alpha_equivalence(alpha)
     nobs_t = np.sum(nobs)
     nobs_mean = nobs_t / n_groups
 
@@ -1641,6 +1825,13 @@ def equivalence_oneway(
            by position (see :ref:`labelled_inputs`). pandas raised an
            ``IndexingError`` for other labels and for a default index next to
            labels.
+
+        .. deprecated:: 0.16.0
+
+           A Series ``groups`` with more labels than a Series ``data``, for
+           example ``df["g"]`` for ``df["y"].dropna()``, gives a
+           ``FutureWarning``. It will raise a ``ValueError`` in statsmodels
+           0.18, pass ``groups.loc[data.index]``.
     use_var : {"unequal", "equal", "bf"}, optional
         `use_var` specified how to treat heteroscedasticity, unequal variance,
         across samples. Three approaches are available
@@ -1779,6 +1970,11 @@ def power_equivalence_oneway(
         ``df = (n_groups - 1, nobs_t - n_groups)``
     alpha : float in (0, 1), optional
         Significance level for the hypothesis test.
+
+        .. deprecated:: 0.16.0
+
+           0 and 1 give a ``FutureWarning``. They will raise a ``ValueError`` in
+           statsmodels 0.18.
     margin_type : {"f2", "wellek"}, optional
         Type of effect size used for equivalence margin, either squared
         Cohen's f or Wellek's psi. Default is "f2".
@@ -1805,8 +2001,7 @@ def power_equivalence_oneway(
     df = _check_complex(df, "df")
     alpha = _check_complex(alpha, "alpha")
 
-    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
-        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    _check_alpha_equivalence(alpha)
     # one of n_groups or df has to be specified
     if df is None:
         if n_groups is None:

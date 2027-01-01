@@ -1,2 +1,4 @@
 - ``equivalence_oneway_generic`` and ``power_equivalence_oneway`` raise
-  ValueError for ``alpha`` outside (0, 1); they returned nan. :pr:`11764`
+  ValueError for ``alpha`` outside (0, 1); they returned nan. 0 and 1, which
+  gave the limits, give a ``FutureWarning`` for now and will raise a
+  ``ValueError`` in statsmodels 0.18. :pr:`11764`
