@@ -102,7 +102,7 @@ def test_one_sided_poisson(func, args, count, alternative):
     res = func(count, 10, *args, **kwds)
     for limit in res:
         assert np.shape(limit) == np.shape(count)
-        assert type(limit) is float or limit.dtype == np.float64
+        assert is_python_float(limit) or limit.dtype == np.float64
     if alternative == "larger":
         assert_equal(res[0], np.zeros(np.shape(count)))
     else:

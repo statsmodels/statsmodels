@@ -457,9 +457,13 @@ class Model:
                integer referred to one stack frame lower in models whose
                ``from_formula`` calls their parent's (for example GEE, PHReg
                and MixedLM, where 2 was the calling namespace) and one frame
-               higher in ``RollingOLS`` (where 0 was). A bool raises a
-               TypeError (True was 1), and a 0-d integer array is the
-               integer it holds.
+               higher in ``RollingOLS`` (where 0 was). A 0-d integer array
+               is the integer it holds.
+
+            .. deprecated:: 0.16.0
+
+               A bool ``eval_env`` gives a FutureWarning and is used as 1 or
+               0. It will raise a TypeError in statsmodels 0.18.
 
         Returns
         -------
