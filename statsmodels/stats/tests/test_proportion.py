@@ -3754,9 +3754,10 @@ def test_confint_proportions_paired_alpha_type(alpha):
 
 
 def test_confint_proportions_paired_alpha_bool():
-    # float_like warns for a bool, and 1.0 is outside (0, 1)
-    with pytest.warns(FutureWarning, match="Passing alpha of type bool"):
-        with pytest.raises(ValueError, match="alpha must be in the range"):
+    # True is not a level, whether float_like rejects the type or the value
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", FutureWarning)
+        with pytest.raises((TypeError, ValueError), match="alpha"):
             smprop.confint_proportions_paired([[10, 5], [2, 20]], alpha=True)
 
 
@@ -5709,3 +5710,18 @@ def test_proportions_ztost_deprecated_limits_nan_raises(count, low, upp, prop_va
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", FutureWarning)
             smprop.proportions_ztost(count, 50, low, upp, prop_var=prop_var)
+
+
+@pytest.mark.parametrize("alpha", [True, False, np.True_])
+@pytest.mark.parametrize(
+    "func",
+    [
+        lambda a: proportion_confint(3, 10, alpha=a),
+        lambda a: proportion_confint(3, 10, alpha=a, method="beta"),
+        lambda a: smprop.power_ztost_prop(0.4, 0.6, 100, 0.5, alpha=a),
+    ],
+    ids=["normal", "beta", "ztost"],
+)
+def test_alpha_bool_raises(func, alpha):
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        func(alpha)

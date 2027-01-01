@@ -435,7 +435,8 @@ def proportion_confint(
         inner = method == "normal" and np.all((count_a > 0) & (count_a < nobs_a))
         # binom_test at alpha=1 is not the limit of the inverted test
         one = alpha == 1 and two_sided and method != "binom_test"
-        if not (one or (alpha == 0 and (exact or inner))):
+        is_bool = np.asarray(alpha).dtype.kind == "b"
+        if is_bool or not (one or (alpha == 0 and (exact or inner))):
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
         warnings.warn(
             "alpha equal to 0 or 1 is deprecated and will raise a ValueError in "
@@ -2065,7 +2066,9 @@ def power_ztost_prop(
         raise ValueError(
             f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
         )
-    if not np.all(np.greater_equal(alpha, 0) & np.less_equal(alpha, 1)):
+    if np.asarray(alpha).dtype.kind == "b" or not np.all(
+        np.greater_equal(alpha, 0) & np.less_equal(alpha, 1)
+    ):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     nobs_nan = _isnan(nobs)
     empty = np.equal(nobs, 0)
