@@ -1,0 +1,3 @@
+- Results that are saved (pickled) with statsmodels 0.16.0 cannot be relied on
+  to load or work in an earlier version. For example, ``ARIMA`` and
+  ``SARIMAX`` results do not load in 0.15.0. :pr:`12233`
