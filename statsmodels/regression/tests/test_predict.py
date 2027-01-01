@@ -507,6 +507,18 @@ def test_prediction_results_conf_int_alpha_array_deprecated(n_rows, obs):
     assert_allclose(ci, expected, rtol=1e-12)
 
 
+def test_prediction_results_conf_int_alpha_float32_deprecated():
+    # the float32 quantile of 1 - 1e-8 / 2 is infinite
+    endog, exog = _ols_prediction_data()
+    pred = OLS(endog, exog).fit().get_prediction(exog[:1])
+    levels = np.array([1e-8, 0.05], dtype=np.float32)
+    with pytest.warns(FutureWarning, match="array as alpha"):
+        ci = pred.conf_int(alpha=levels)
+    expected = [pred.conf_int(alpha=float(level))[0] for level in levels]
+    assert np.all(np.isfinite(ci))
+    assert_allclose(ci, expected, rtol=1e-12)
+
+
 @pytest.mark.parametrize(
     "alpha", [[0.01, 0.05, 0.1], np.array([0.01, 0.05]), np.array([0.05, 1.5, 0.1])]
 )
@@ -516,26 +528,6 @@ def test_prediction_results_conf_int_alpha_array_raises(alpha):
     pred = OLS(endog, exog).fit().get_prediction(exog[:3])
     with pytest.raises(TypeError, match="alpha"):
         pred.conf_int(alpha=alpha)
-
-
-def test_get_prediction_weights_wrong_length_deprecated():
-    # weights only enter the prediction interval, which cannot be computed
-    endog, exog = _ols_prediction_data()
-    res = OLS(endog, exog).fit()
-    new = exog[:5]
-    with pytest.warns(FutureWarning, match="one value for each row") as record:
-        pred = res.get_prediction(new, weights=np.ones(4))
-    assert record[0].filename == __file__
-    expected = res.get_prediction(new)
-    assert_allclose(pred.predicted_mean, expected.predicted_mean, rtol=1e-12)
-    assert_allclose(pred.se_mean, expected.se_mean, rtol=1e-12)
-    assert_allclose(pred.conf_int(), expected.conf_int(), rtol=1e-12)
-    with pytest.raises(ValueError, match="broadcast"):
-        pred.conf_int(obs=True)
-    # one row of exog and a weight for each column raised before
-    for rows, n_weights in ((1, 4), (5, exog.shape[1])):
-        with pytest.raises(ValueError, match="weights has wrong shape"):
-            res.get_prediction(exog[:rows], weights=np.ones(n_weights))
 
 
 def test_get_prediction_formula_series_exog():

@@ -2247,7 +2247,10 @@ class PHReg(model.LikelihoodModel):
                     "strata is only used if pred_type is 'surv' or 'cumhaz'",
                 )
                 strata = None
-            elif np.shape(strata) == (1, len(self.exog if exog is None else exog)):
+            elif np.shape(strata) == (
+                1,
+                len(self.exog if exog is None else exog),
+            ) and (endog is None or len(endog) == np.shape(strata)[1]):
                 _warn_predict_form(
                     "A strata with one row and several columns",
                     "It is used as a 1-d array",

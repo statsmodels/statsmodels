@@ -1204,6 +1204,16 @@ def test_pca_ncomp_zero_deprecated(method, demean):
     assert_allclose(res.ic, full.ic[:1], rtol=1e-12)
 
 
+@pytest.mark.filterwarnings("ignore:invalid value:RuntimeWarning")
+@pytest.mark.parametrize("column, missing", [(7.0, None), (np.nan, "fill-em")])
+def test_pca_ncomp_zero_not_finite_raises(column, missing):
+    # a constant or an all-nan column gave nan rsquare and ic with nipals
+    data = np.random.default_rng(9).standard_normal((20, 4))
+    data[:, 1] = column
+    with pytest.raises(ValueError, match="ncomp must be a positive integer"):
+        PCA(data, ncomp=0, method="nipals", missing=missing)
+
+
 @pytest.mark.parametrize(
     "standardize,demean", [(False, False), (False, True), (True, True)]
 )

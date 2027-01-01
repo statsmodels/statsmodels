@@ -1745,8 +1745,8 @@ Intervals, tuning parameters and shapes
   of ``offset`` of the binary discrete models has to match ``endog``.
   :pr:`10419`, :pr:`10416`, :pr:`10394`, :pr:`10428`, :pr:`10352`
 - ``bw`` of ``KDEUnivariate.fit`` has to be positive, ``ncomp`` of ``PCA`` has
-  to be positive (``ncomp=0`` with array data gives a ``FutureWarning`` and
-  will raise in statsmodels 0.18), ``nlags`` of ``cov_hac`` and ``S_hac_simple`` has to be
+  to be positive (``ncomp=0`` with array data and finite results gives a
+  ``FutureWarning`` and will raise in statsmodels 0.18), ``nlags`` of ``cov_hac`` and ``S_hac_simple`` has to be
   non-negative, ``degree`` of ``reset_ramsey`` has to be at least 2,
   ``exog_idx`` of ``variance_inflation_factor`` and ``axis`` of
   ``omni_normtest`` are checked, and ``local_fdr`` checks ``deg`` and

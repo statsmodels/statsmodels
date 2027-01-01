@@ -212,16 +212,13 @@ class Test_AFTModel(GenRes):
             ({"ftol": True}, {"ftol": 1.0}),
             ({"ftol": np.True_}, {"ftol": 1.0}),
             ({"ftol": np.array([True])}, {"ftol": 1.0}),
-            ({"ftol": pd.Series([True])}, {"ftol": 1.0}),
         ],
     )
     def test_beta_legacy_number_deprecated(self, kwargs, valid):
         # the EM converges well before 30 iterations (test_beta1)
         expected = self.res1.test_beta([-0.04], [1], **valid)
         name = next(iter(kwargs))
-        # float_like and int_like report bools
-        match = f"Passing {name} (in this form|of type)"
-        with pytest.warns(FutureWarning, match=match) as rec:
+        with pytest.warns(FutureWarning, match=f"Passing {name} in this form") as rec:
             res = self.res1.test_beta([-0.04], [1], **kwargs)
         assert rec[0].filename == __file__
         assert_allclose(res, expected, rtol=1e-12)
@@ -268,19 +265,6 @@ class Test_AFTModel(GenRes):
         assert_almost_equal(res, self.res2.test_joint, decimal=4)
 
     @pytest.mark.thread_unsafe("Reuses the same emplikeAFT result object")
-    @pytest.mark.parametrize("maxiter", [None, "25"])
-    def test_beta_all_tested_maxiter_deprecated(self, maxiter):
-        # maxiter was not used when every parameter was tested
-        with pytest.warns(FutureWarning, match="maxiter=None or a str") as rec:
-            res = self.res1.test_beta([3.5, -0.035], [0, 1], maxiter=maxiter)
-        assert rec[0].filename == __file__
-        assert_allclose(res, self.res1.test_beta([3.5, -0.035], [0, 1]), rtol=1e-12)
-        assert_almost_equal(res, self.res2.test_joint, decimal=4)
-        # with a parameter that is not tested it was used, and None raised
-        with pytest.raises(TypeError, match="maxiter"):
-            self.res1.test_beta([-0.04], [1], maxiter=maxiter)
-
-    @pytest.mark.thread_unsafe("Reuses the same emplikeAFT result object")
     @pytest.mark.parametrize(
         ("kwargs", "error", "match"),
         [
@@ -292,6 +276,7 @@ class Test_AFTModel(GenRes):
             ({"ftol": np.nan}, ValueError, "ftol must be less than inf"),
             ({"ftol": np.inf}, ValueError, "ftol must be less than inf"),
             ({"ftol": [1e-5]}, TypeError, "ftol"),
+            ({"ftol": pd.Series([True])}, TypeError, "ftol"),
             ({"param_nums": [1.0]}, TypeError, "integers"),
             ({"param_nums": [True]}, TypeError, "integers"),
             (

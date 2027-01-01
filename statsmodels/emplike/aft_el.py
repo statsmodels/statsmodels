@@ -695,12 +695,6 @@ class AFTResults(OptAFT):
                issue a ``FutureWarning`` and will raise a ``TypeError``
                after statsmodels 0.18 is released.
 
-            .. deprecated:: 0.16.0
-
-               If every parameter is tested, None or a str gives a
-               ``FutureWarning``, and the default is used. It will raise a
-               ``TypeError`` in statsmodels 0.18.
-
         Returns
         -------
         test_results : tuple of float
@@ -825,18 +819,6 @@ class AFTResults(OptAFT):
         b0_vals, param_nums = _check_test_values(
             b0_vals, param_nums, self.model.nvar, broadcast=True
         )
-        # 0.15.0 did not use maxiter when every parameter was tested
-        if (maxiter is None or isinstance(maxiter, str)) and (
-            len(param_nums) == self.model.nvar
-        ):
-            warnings.warn(
-                "maxiter=None or a str maxiter is deprecated and will raise a "
-                "TypeError in statsmodels 0.18. The default, 30, is used. Pass "
-                "a positive integer.",
-                FutureWarning,
-                stacklevel=_stacklevel_outside_statsmodels(),
-            )
-            maxiter = 30
         ftol = _legacy_arg(
             ftol,
             "ftol",

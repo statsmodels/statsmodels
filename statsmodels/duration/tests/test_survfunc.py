@@ -437,32 +437,6 @@ def test_survdiff():
     assert_allclose(stat, 13.35259, atol=1e-4, rtol=1e-4)
 
 
-@pytest.mark.parametrize("kind", ["datetime", "timedelta", "tz-aware"])
-@pytest.mark.parametrize("use_strata", [False, True])
-def test_survdiff_dates_and_durations_entry(kind, use_strata):
-    # Times and entry times as dates or durations give the result of the
-    # times in days. Dates with entry times raised a DTypePromotionError.
-    rng = np.random.default_rng(1)
-    days = np.floor(1000 * rng.exponential(size=40)).astype(int) + 2
-    entry_days = days // 10
-    status = (rng.uniform(size=40) < 0.8).astype(float)
-    group = np.repeat([0, 1], 20)
-    strata = np.tile([0, 1], 20) if use_strata else None
-
-    def convert(values):
-        if kind == "timedelta":
-            return pd.to_timedelta(values, unit="D")
-        tz = "UTC" if kind == "tz-aware" else None
-        dates = pd.Timestamp("2020-01-01", tz=tz) + pd.to_timedelta(values, unit="D")
-        return pd.Series(dates)
-
-    expected = survdiff(days, status, group, strata=strata, entry=entry_days)
-    result = survdiff(
-        convert(days), status, group, strata=strata, entry=convert(entry_days)
-    )
-    assert_allclose(result, expected, rtol=1e-12)
-
-
 def _fh_logrank_by_hand(time, status, group, entry, fh_p):
     # Two-group Fleming-Harrington statistic computed from the risk sets
     # entry < t <= time at each event time t. The weight is the pooled

@@ -144,7 +144,8 @@ class PredictionResults:
                 FutureWarning,
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
-            alpha = levels
+            # the quantiles of float32 levels near 0 are infinite
+            alpha = levels.astype(np.float64)
         else:
             alpha = float_like(alpha, "alpha")
         if not np.all((0 < alpha) & (alpha < 1)):
@@ -234,14 +235,6 @@ def get_prediction(self, exog=None, transform=True, weights=None,
         `exog`. If exog is None, the default is the weights of the model:
         ``weights`` for WLS, ``1 / sigma`` for GLS with a scalar or 1-d
         `sigma` and ``1 / diag(sigma)`` for GLS with a 2-d `sigma`.
-
-        .. deprecated:: 0.16.0
-
-           A 1-d array whose length is neither 1, the number of rows nor the
-           number of columns of a two-dimensional exog with more than one row
-           gives a ``FutureWarning`` and will raise a ``ValueError`` in
-           statsmodels 0.18. It does not enter the predicted mean or its
-           standard error, and the prediction interval cannot be computed.
 
         .. deprecated:: 0.16.0
 
@@ -346,23 +339,7 @@ def get_prediction(self, exog=None, transform=True, weights=None,
         weights = np.asarray(weights)
         if (weights.size > 1 and
                 (weights.ndim != 1 or weights.shape[0] != exog.shape[0])):
-            # Another length worked except for the prediction interval. With
-            # one row of exog it gave an interval for each weight.
-            if (
-                weights.ndim != 1
-                or exog.shape[0] == 1
-                or weights.shape[0] == exog.shape[1]
-            ):
-                raise ValueError("weights has wrong shape")
-            warnings.warn(
-                "weights without one value for each row of exog is deprecated "
-                "and will raise a ValueError in statsmodels 0.18. It is not used "
-                "for the predicted mean and its standard error, and the "
-                "prediction interval cannot be computed. Pass one weight for "
-                "each row of exog.",
-                FutureWarning,
-                stacklevel=_stacklevel_outside_statsmodels(),
-            )
+            raise ValueError("weights has wrong shape")
 
     if pred_kwds is None:
         pred_kwds = {}

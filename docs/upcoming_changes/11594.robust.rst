@@ -3,7 +3,4 @@
   values in a column of ``exog``, for example an interaction of two test
   scores. It now accepts the same designs as the default ``method="svd"``
   and still rejects designs without full rank. Estimates do not change.
-  A design of full rank with tiny values in a column, which
-  ``method="svd"`` rejects, gives a ``FutureWarning`` and will raise in
-  statsmodels 0.18.
   :pr:`11594`

@@ -1115,6 +1115,15 @@ def test_predict_strata_row_deprecated(pred_type):
         mod.predict(params, strata=strata[None, :-1], pred_type=pred_type)
     with pytest.raises(ValueError, match="strata is required to have ndim 1"):
         mod.predict(params, strata=np.c_[strata, strata], pred_type=pred_type)
+    # more endog values than rows gave nan
+    with pytest.raises(ValueError, match="strata is required to have ndim 1"):
+        mod.predict(
+            params,
+            exog=exog[:7],
+            endog=time[:9],
+            strata=strata[None, :7],
+            pred_type=pred_type,
+        )
 
 
 def test_get_distribution_exog():

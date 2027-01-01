@@ -139,26 +139,7 @@ def _multivariate_ols_fit(endog, exog, method="svd", tolerance=1e-8):
         # same check as svd: the singular values of x, not of inv(x'x), whose
         # small eigenvalues only reflect large values in x
         if matrix_rank(x, tol=tolerance) < k_exog:
-            # Columns with tiny values were accepted
-            scale = np.linalg.norm(x, axis=0)
-            scale[scale == 0] = 1
-            if (
-                matrix_rank(inv_cov, tol=tolerance) < k_exog
-                or matrix_rank(x / scale, tol=tolerance) < k_exog
-            ):
-                raise ValueError("Covariance of x singular!")
-            warnings.warn(
-                "Fitting a design with a column of tiny values with "
-                'method="pinv" is deprecated and will raise a ValueError in '
-                "statsmodels 0.18. The columns are scaled for the fit. Rescale "
-                "the columns of exog.",
-                FutureWarning,
-                stacklevel=_stacklevel_outside_statsmodels(),
-            )
-            # pinv of x loses accuracy when the columns differ much in size
-            pinv_x = pinv(x / scale) / scale[:, None]
-            params = pinv_x.dot(y)
-            inv_cov = pinv_x.dot(pinv_x.T)
+            raise ValueError("Covariance of x singular!")
 
         # Sums of squares and cross-products of residuals
         # Y'Y - (X * params)'B * params
@@ -571,12 +552,6 @@ class _MultivariateOLS(Model):
             the singular value decomposition of exog and "pinv" its
             Moore-Penrose pseudoinverse.
 
-            .. deprecated:: 0.16.0
-
-               "pinv" with columns of tiny values, which "svd" does not
-               accept, gives a ``FutureWarning`` and will raise a
-               ``ValueError`` in statsmodels 0.18.
-
         Returns
         -------
         _MultivariateOLSResults
@@ -734,12 +709,6 @@ class MultivariateLS(_MultivariateOLS):
             The method used to solve the least squares problem. "svd" uses
             the singular value decomposition of exog and "pinv" its
             Moore-Penrose pseudoinverse.
-
-            .. deprecated:: 0.16.0
-
-               "pinv" with columns of tiny values, which "svd" does not
-               accept, gives a ``FutureWarning`` and will raise a
-               ``ValueError`` in statsmodels 0.18.
         use_t : bool, optional
             If True (default), inference (p-values, confidence intervals and
             the tests of ``t_test`` and ``wald_test``) uses the t and F
