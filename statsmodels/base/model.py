@@ -1787,15 +1787,22 @@ class Results:
         Returns
         -------
         ndarray or pandas object
-            See self.model.predict. The predictions for a pandas `exog`, or
-            for the data of the model if `exog` is None and these are pandas
-            objects, are a Series or DataFrame with the row labels of the
-            data.
+            See self.model.predict. The predictions for a pandas `exog` are a
+            Series or DataFrame with the row labels of `exog`. So are those
+            for the data of the model if `exog` is None, these are pandas
+            objects and the option ``future.pandas_predict`` is True. Without
+            the option they are an ndarray.
 
             .. versionchanged:: 0.16.0
 
-               The predictions for the data of the model are pandas objects
-               if the data are. They were always an ndarray.
+               The option ``future.pandas_predict`` was added. The
+               predictions for the data of the model are pandas objects with
+               the option, and in statsmodels 0.18, if the data are.
+
+            .. deprecated:: 0.16.0
+
+               An ndarray for the data of a model with pandas data gives a
+               ``FutureWarning``.
 
         Notes
         -----

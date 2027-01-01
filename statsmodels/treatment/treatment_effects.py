@@ -696,9 +696,9 @@ class TreatmentEffect:
 
         if results_select is not None:
             self.results_select = results_select
-            self.prob_select = np.clip(
-                np.asarray(results_select.predict()), *ps_bounds
-            )
+            # the results without the wrapper predict arrays
+            results = getattr(results_select, "_results", results_select)
+            self.prob_select = np.clip(np.asarray(results.predict()), *ps_bounds)
 
         self.model_pool = model
         endog = model.endog
@@ -758,7 +758,8 @@ class TreatmentEffect:
         dropped and no model is refitted.
         """
         mask = self._diagnostic_sample()
-        prob = np.asarray(self.results_select.predict(), dtype=float)
+        results = getattr(self.results_select, "_results", self.results_select)
+        prob = np.asarray(results.predict(), dtype=float)
         if (prob.shape != (self.nobs,) or not np.isfinite(prob).all()
                 or np.any((prob < 0) | (prob > 1))):
             raise ValueError("selection predictions must be finite probabilities "

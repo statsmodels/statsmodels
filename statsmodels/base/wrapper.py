@@ -1,8 +1,11 @@
 import functools
 import inspect
 from textwrap import dedent
+import warnings
 
+from statsmodels._options import get_option
 from statsmodels.base.data import PandasData
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 class ResultsWrapper:
@@ -112,6 +115,9 @@ def _label_in_sample(predict, data):
     """
     Wrap predict to attach the row labels of the data to in-sample predictions
 
+    The labels are only attached with the option ``future.pandas_predict``.
+    Without it, the predictions are returned unchanged with a FutureWarning.
+
     Parameters
     ----------
     predict : method
@@ -136,7 +142,20 @@ def _label_in_sample(predict, data):
             # exog_smooth is the new data of the smooth terms of a GAM
             if not (given.get("exog") is None and given.get("exog_smooth") is None):
                 return predicted
-        return data.attach_in_sample(predicted)
+        labelled = data.attach_in_sample(predicted)
+        if labelled is predicted or get_option("future.pandas_predict"):
+            return labelled
+        warnings.warn(
+            "predict without exog returns an array for a model with pandas data. "
+            "In statsmodels 0.18 it will return a Series or DataFrame with the "
+            "index of the data. Set the option future.pandas_predict to True, for "
+            'example with statsmodels.set_option("future.pandas_predict", True), '
+            "to get that now, and use np.asarray(results.predict()) where an "
+            "array is needed.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return predicted
 
     return wrapper
 
