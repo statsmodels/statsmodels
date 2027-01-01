@@ -2539,7 +2539,15 @@ def linear_harvey_collier(res, order_by=None, skip=None):
 
 @deprecate_kwarg("center", None)
 @_returns_python_scalars
-def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None):
+def linear_rainbow(
+    res,
+    frac=0.5,
+    order_by=None,
+    use_distance=False,
+    center=None,
+    *,
+    closest=None,
+):
     """
     Rainbow test for linearity
 
@@ -2591,6 +2599,19 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
             ``center`` has no effect. ``center`` previously was a fraction
             of the sample and so was not well-defined for regression with
             more than 1 regressor.
+    closest : bool, optional
+        The subset for the center model if ``use_distance`` is True; it cannot
+        be set otherwise. If True, the ``frac`` of the observations that are
+        closest to the centroid. If False, the middle of the observations
+        ordered by distance, which leaves out the closest ones, for example
+        the closest quarter for ``frac=0.5``.
+
+        .. versionadded:: 0.16.0
+
+        .. deprecated:: 0.16.0
+
+            If ``closest`` is not set, it is False, and a ``FutureWarning`` is
+            given. The default will be True in statsmodels 0.18.0.
 
     Returns
     -------
@@ -2625,11 +2646,11 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
 
     When ``use_distance`` is True the observations are ordered by their
     Mahalanobis distance to the centroid of ``exog``. Using the centroid (the
-    multivariate mean) as the center follows Utts (1982) [1]_; the subset used
-    is the middle band of the distance ranks (the same slicing as the
-    ``order_by`` path), not the "closest ``frac``" subset of Utts. R's
-    ``lmtest::raintest`` with ``order.by="mahalanobis"`` uses the closest
-    observations, so that its statistic differs. Because the
+    multivariate mean) as the center follows Utts (1982) [1]_, and so does the
+    subset with ``closest=True``. With ``closest=False``, the current default,
+    the subset is the middle band of the distance ranks (the same slicing as
+    the ``order_by`` path). Both give a valid test, but the closest
+    observations usually have more power. Because the
     centroid is order invariant and exact ties in distance are broken
     deterministically using the exog values, the returned statistic does not
     depend on the order of the rows of the data. The one exception is a pair of
@@ -2654,8 +2675,11 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
     exog = res.model.exog
     # rows of the original data in the order used to select the subset
     perm = np.arange(endog.shape[0])
+    closest = bool_like(closest, "closest", optional=True, strict=True)
     if order_by is not None and use_distance:
         raise ValueError("order_by and use_distance cannot be simultaneously used.")
+    if closest is not None and not use_distance:
+        raise ValueError("closest can only be set if use_distance is True.")
     if order_by is not None:
         positions = isinstance(order_by, np.ndarray)
         if isinstance(order_by, (pd.Series, list)):
@@ -2701,6 +2725,15 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
                 FutureWarning,
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
+        if closest is None:
+            warnings.warn(
+                "The default subset of linear_rainbow with use_distance=True "
+                "will change to the observations closest to the centroid in "
+                "statsmodels 0.18.0. Set closest=True to use them now, or "
+                "closest=False to keep the current subset.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         from scipy.spatial.distance import cdist
 
         center_obs = exog.mean(0, keepdims=True)
@@ -2717,7 +2750,7 @@ def linear_rainbow(res, frac=0.5, order_by=None, use_distance=False, center=None
         exog = exog[idx]
         perm = perm[idx]
 
-    lowidx = np.ceil(0.5 * (1 - frac) * nobs).astype(int)
+    lowidx = 0 if closest else np.ceil(0.5 * (1 - frac) * nobs).astype(int)
     uppidx = np.floor(lowidx + frac * nobs).astype(int)
     if uppidx - lowidx < exog.shape[1]:
         raise ValueError(
