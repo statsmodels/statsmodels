@@ -1430,7 +1430,9 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         else:
             endog_names = [f"y{i + 1}" for i in range(endog.shape[1])]
 
-        self.k_endog_M = int_like(k_endog_monthly, "k_endog_monthly")
+        self.k_endog_M = int_like(
+            k_endog_monthly, "k_endog_monthly", bool_deprecated="numpy"
+        )
         self.k_endog_Q = endog.shape[1] - self.k_endog_M
 
         # Compute helper for handling factors / state indexing

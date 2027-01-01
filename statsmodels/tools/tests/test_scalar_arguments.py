@@ -160,15 +160,20 @@ def test_float_argument_values(func, bad_values):
             func(bad)
 
 
-@pytest.mark.parametrize("func, good", [c[1:3] for c in INT_CASES], ids=INT_IDS)
-def test_int_argument_is_a_scalar(func, good):
+@pytest.mark.parametrize("name, func, good", [c[:3] for c in INT_CASES], ids=INT_IDS)
+def test_int_argument_is_a_scalar(name, func, good):
     func(good)
     func(np.int64(good))
     func(float(good))  # a whole float is an integer for int_like
     for bad in (good + 0.5, [good, good], "a", None):
         with pytest.raises((TypeError, ValueError)):
             func(bad)
-    _check_bool_is_deprecated(func)
+    # bkfilter used True as 1 in statsmodels 0.15
+    if name == "bkfilter K":
+        _check_bool_is_deprecated(func)
+    else:
+        with pytest.raises(TypeError, match="must be integer_like"):
+            func(True)
 
 
 @pytest.mark.parametrize("func, bad_values", [c[1:2] + c[3:] for c in INT_CASES], ids=INT_IDS)

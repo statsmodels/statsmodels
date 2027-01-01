@@ -144,10 +144,11 @@ def iqr(a, c=GAUSSIAN_IQR, axis=0):
     c = float_like(c, "c")
     if axis is not None:
         if is_int_like(axis, strict=True):
-            axis = int_like(axis, "axis", strict=True)
+            axis = int_like(axis, "axis", strict=True, bool_deprecated=True)
         else:
             axis = tuple(
-                int_like(ax, "axis", strict=True) for ax in np.atleast_1d(axis)
+                int_like(ax, "axis", strict=True, bool_deprecated=True)
+                for ax in np.atleast_1d(axis)
             )
 
     if a.ndim == 0:

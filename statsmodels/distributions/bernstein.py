@@ -133,10 +133,10 @@ class BernsteinDistribution:
         ):
             raise TypeError("k_bins must be a positive integer, not False")
         if is_int_like(k_bins):
-            k_bins = [int_like(k_bins, "k_bins")] * k_dim
+            k_bins = [int_like(k_bins, "k_bins", bool_deprecated=True)] * k_dim
         else:
             k_bins = array_like(k_bins, "k_bins", dtype=None, ndim=1)
-            k_bins = [int_like(ki, "k_bins") for ki in k_bins]
+            k_bins = [int_like(ki, "k_bins", bool_deprecated=True) for ki in k_bins]
             if len(k_bins) == 1:
                 k_bins = k_bins * k_dim
             elif len(k_bins) != k_dim:

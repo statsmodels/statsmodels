@@ -1510,7 +1510,7 @@ class HurdleCountModel(CountModel):
         """
         _validate_l1_method(method)
         if maxiter != "defined_by_method":
-            maxiter = int_like(maxiter, "maxiter")
+            maxiter = int_like(maxiter, "maxiter", bool_deprecated="numpy")
             if maxiter < 0:
                 raise ValueError("maxiter must be non-negative")
         full_output = bool_like(full_output, "full_output")

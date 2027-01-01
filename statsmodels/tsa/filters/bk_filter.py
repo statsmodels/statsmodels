@@ -101,7 +101,7 @@ def bkfilter(x, low=6, high=32, K=12):
             raise TypeError(f"{name} must be a period of oscillation, not a bool")
     low = float_like(low, "low")
     high = float_like(high, "high")
-    K = int_like(K, "K")
+    K = int_like(K, "K", bool_deprecated=True)
     if not 0 < low < high:
         raise ValueError(
             f"the period band must satisfy 0 < low < high, got low={low} and "

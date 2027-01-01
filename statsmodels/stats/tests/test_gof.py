@@ -702,23 +702,12 @@ def test_powerdiscrepancy_legal_negative_axis_1d():
     assert_allclose(p_pos, p_neg, rtol=1e-13, atol=1e-13)
 
 
-@pytest.mark.parametrize("axis", [None, 1.0, -1.0, "a", "0", (0,), [0], 0.5])
+@pytest.mark.parametrize("axis", [None, 1.0, -1.0, "a", "0", True, (0,), [0], 0.5])
 def test_powerdiscrepancy_axis_type_rejected(axis):
     observed = np.array([[2.0, 4.0], [5.0, 1.0]])
     expected = np.array([[3.0, 3.0], [3.0, 3.0]])
     with pytest.raises(TypeError, match="axis must be integer_like"):
         powerdiscrepancy(observed, expected, axis=axis)
-
-
-@pytest.mark.parametrize("axis", [True, np.False_])
-def test_powerdiscrepancy_axis_bool_warns(axis):
-    observed = np.array([[2.0, 4.0], [5.0, 1.0]])
-    # the same expected count in each of the two bins in axis
-    total = observed.sum(int(axis), keepdims=True)
-    expected = np.broadcast_to(total / 2, observed.shape)
-    with pytest.warns(FutureWarning, match="axis of type bool"):
-        result = powerdiscrepancy(observed, expected, axis=axis)
-    assert_allclose(result, powerdiscrepancy(observed, expected, axis=int(axis)))
 
 
 @pytest.mark.parametrize(

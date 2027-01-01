@@ -1407,10 +1407,11 @@ def seasonal_diagnostic_plot(x, period, subplots=None, labels=None, nrows=1, **k
     # 0.15.0 used True as 1, and True and False in a list of ints as 1 and 0.
     # A list of bools only is not read as positions.
     if subplots is True:
-        subplots = int_like(subplots, "subplots")
+        subplots = int_like(subplots, "subplots", bool_deprecated=True)
     elif isinstance(subplots, list) and not all(isinstance(i, bool) for i in subplots):
         subplots = [
-            int_like(i, "subplots") if isinstance(i, bool) else i for i in subplots
+            int_like(i, "subplots", bool_deprecated=True) if isinstance(i, bool) else i
+            for i in subplots
         ]
 
     if is_int_like(subplots):

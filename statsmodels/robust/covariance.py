@@ -856,7 +856,7 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
             options=("trace", "det", "normal", "weights"),
             lower=False,
         )
-    maxiter = int_like(maxiter, "maxiter")
+    maxiter = int_like(maxiter, "maxiter", bool_deprecated=True)
     if maxiter < 0:
         warnings.warn(
             f"maxiter must be non-negative, got {maxiter}. A negative maxiter "
@@ -1039,7 +1039,7 @@ def cov_tyler_regularized(
         start_cov, "start_cov", optional=True, shape=(k_vars, k_vars)
     )
     shrinkage_factor = float_like(shrinkage_factor, "shrinkage_factor", optional=True)
-    maxiter = int_like(maxiter, "maxiter")
+    maxiter = int_like(maxiter, "maxiter", bool_deprecated=True)
     eps = float_like(eps, "eps")
     kn = k_vars * 1.0 / nobs
 
@@ -2191,7 +2191,8 @@ class CovM:
             shape=(k_vars, k_vars),
         )
         start_scale = float_like(start_scale, "start_scale", optional=True)
-        maxiter = int_like(maxiter, "maxiter")
+        # only True worked in statsmodels 0.15, False and np.bool_ raised
+        maxiter = int_like(maxiter, "maxiter", bool_deprecated=maxiter is True)
         update_scale = bool_like(update_scale, "update_scale")
         if maxiter < 0:
             raise ValueError(f"maxiter must be non-negative, got {maxiter}")

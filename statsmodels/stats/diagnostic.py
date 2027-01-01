@@ -1113,7 +1113,7 @@ def acorr_ljungbox(
         )
     x = array_like(x, "x")
     period = int_like(period, "period", optional=True)
-    model_df = int_like(model_df, "model_df", optional=False)
+    model_df = int_like(model_df, "model_df", optional=False, bool_deprecated="numpy")
     if period is not None and period <= 1:
         raise ValueError("period must be >= 2")
     if model_df < 0:
@@ -1173,7 +1173,7 @@ def acorr_ljungbox(
             )
         lags = np.arange(1, default_maxlag + 1, dtype=int)
     elif not isinstance(lags, Iterable):
-        lags = int_like(lags, "lags")
+        lags = int_like(lags, "lags", bool_deprecated="numpy")
         if lags < 1:
             # validate before building the range, which would be empty
             raise ValueError(

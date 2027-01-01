@@ -40,7 +40,7 @@ def anderson_statistic(x, dist="norm", fit=True, params=(), axis=0):
     """
     x = array_like(x, "x", mindim=None)
     fit = bool_like(fit, "fit")
-    axis = int_like(axis, "axis")
+    axis = int_like(axis, "axis", bool_deprecated="numpy")
     y = np.sort(x, axis=axis)
     nobs = y.shape[axis]
     if fit:

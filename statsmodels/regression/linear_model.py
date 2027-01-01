@@ -2642,7 +2642,7 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
 
     # TODO: Require??
     x = array_like(x, "x").copy()  # demeaned in place below
-    order = int_like(order, "order", optional=False)
+    order = int_like(order, "order", optional=False, bool_deprecated=True)
     if order < 0:
         # a negative order used to leak a bare IndexError from the
         # autocovariance loop; order 0 stays valid — it yields empty AR
