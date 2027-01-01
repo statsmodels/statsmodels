@@ -1,0 +1,4 @@
+- ``SlicedInverseReg.fit_regularized`` without ``start_params`` optimizes from
+  two starting values and returns the better result. Before, it only started
+  at the first ``ndim`` coordinate axes and could return a local minimum.
+  :pr:`12831`
