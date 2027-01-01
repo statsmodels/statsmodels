@@ -1,0 +1,3 @@
+- ``fboxplot`` has the argument ``factor``, which uses the fences of the
+  functional boxplot of Sun and Genton (2011): ``factor`` times the width of
+  the central region outside its edges. :pr:`12872`
