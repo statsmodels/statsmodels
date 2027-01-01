@@ -1,0 +1,10 @@
+- ``DescrStatsW.quantile`` ignores observations with zero weight. They shifted
+  the quantile if the probability times the sum of the weights is equal to a
+  cumulative weight, for example ``DescrStatsW([1, 2, 3], weights=[1, 0,
+  1]).quantile([0.5])`` was 1.5 and is now 2. :pr:`12847`
+- ``DescrStatsW.quantile`` decides relative to the sum of the weights whether
+  the probability times the sum of the weights is equal to a cumulative weight,
+  in which case the quantile is the midpoint of two values. The absolute
+  tolerance of 1e-10 gave midpoints for small weights, and missed the midpoint
+  for some probabilities with rounding errors, for example from
+  ``np.linspace``. :issue:`8667`, :pr:`12847`
