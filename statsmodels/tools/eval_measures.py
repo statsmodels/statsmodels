@@ -8,12 +8,18 @@ Authors: Josef Perktold & Peter Prescott
 License: BSD-3
 
 """
+import datetime
+import warnings
+
 import numpy as np
+from pandas import isna
+from scipy import sparse
 
 from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like
 from statsmodels.tools._validation.labels import _match_elementwise
 from statsmodels.tools._validation.validation import _to_float
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def _nan_reduction_result(arr, axis):
@@ -41,6 +47,76 @@ def _nan_reduction_result(arr, axis):
         return np.nan
     axis = axis % arr.ndim
     return np.full(arr.shape[:axis] + arr.shape[axis + 1 :], np.nan)
+
+
+def _is_dates(x):
+    """
+    Check if `x` holds only dates or datetimes, none of them missing
+    """
+    values = np.asarray(x)
+    return (
+        values.dtype == object
+        and values.size > 0
+        and all(isinstance(v, datetime.date) and not isna(v) for v in values.flat)
+    )
+
+
+def _to_arrays(x1, x2, dates=False, sparse_kind=None):
+    """
+    Convert x1 and x2 to floating point arrays
+
+    Parameters
+    ----------
+    x1, x2 : array_like
+        The inputs of the function that called this one.
+    dates : bool, optional
+        Keep object arrays of dates, which is deprecated.
+    sparse_kind : {None, "array", "any"}, optional
+        Convert SciPy sparse arrays, or with "any" also sparse matrices, to
+        dense arrays, which is deprecated.
+
+    Returns
+    -------
+    x1, x2 : ndarray
+        The converted inputs.
+    """
+    try:
+        return (
+            array_like(x1, "x1", mindim=None),
+            array_like(x2, "x2", mindim=None),
+        )
+    except (TypeError, ValueError):
+        # inputs with a correct result before 0.16.0
+        if dates and _is_dates(x1) and _is_dates(x2):
+            warnings.warn(
+                "Dates in object inputs are deprecated and will raise a "
+                "TypeError in statsmodels 0.18. Their differences are used, "
+                "and the result is a timedelta. Pass datetime64 arrays "
+                "converted to numbers, such as the days from a reference date.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            return np.asarray(x1), np.asarray(x2)
+        if (
+            sparse_kind is not None
+            and sparse.issparse(x1)
+            and sparse.issparse(x2)
+            and x1.shape == x2.shape
+            # ** of a sparse matrix is the matrix power
+            and (
+                sparse_kind == "any"
+                or not (sparse.isspmatrix(x1) or sparse.isspmatrix(x2))
+            )
+        ):
+            warnings.warn(
+                "SciPy sparse inputs are deprecated and will raise a "
+                "ValueError in statsmodels 0.18. They are converted to dense "
+                "arrays. Pass x1.toarray() and x2.toarray() instead.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            return _to_arrays(x1.toarray(), x2.toarray())
+        raise
 
 
 @_returns_python_scalars
@@ -82,6 +158,12 @@ def mse(x1, x2, axis=0):
        now with the option ``future.match_labels`` (see
        :ref:`labelled_inputs`).
 
+    .. deprecated:: 0.16.0
+
+       Two SciPy sparse arrays of the same shape are converted to dense arrays
+       with a ``FutureWarning``. They will raise a ``ValueError`` in
+       statsmodels 0.18.
+
     """
     x1, x2 = _match_elementwise(
         x1, x2, names=["x1", "x2"], func="mse", same_shape=True
@@ -90,8 +172,7 @@ def mse(x1, x2, axis=0):
 
 
 def _mse(x1, x2, axis):
-    x1 = array_like(x1, "x1", mindim=None)
-    x2 = array_like(x2, "x2", mindim=None)
+    x1, x2 = _to_arrays(x1, x2, sparse_kind="array")
     return np.mean((x1 - x2) ** 2, axis=axis)
 
 
@@ -133,6 +214,12 @@ def rmse(x1, x2, axis=0):
        columns of a DataFrame are matched to those of ``x1``, as they are
        now with the option ``future.match_labels`` (see
        :ref:`labelled_inputs`).
+
+    .. deprecated:: 0.16.0
+
+       Two SciPy sparse arrays of the same shape are converted to dense arrays
+       with a ``FutureWarning``. They will raise a ``ValueError`` in
+       statsmodels 0.18.
 
     """
     x1, x2 = _match_elementwise(
@@ -242,12 +329,25 @@ def maxabs(x1, x2, axis=0):
        now with the option ``future.match_labels`` (see
        :ref:`labelled_inputs`).
 
+    .. deprecated:: 0.16.0
+
+       Object inputs that hold only :class:`datetime.date` or
+       :class:`datetime.datetime` values, such as a
+       :class:`pandas.Timestamp`, give a timedelta result and a
+       ``FutureWarning``. They will raise a ``TypeError`` in statsmodels
+       0.18.
+
+    .. deprecated:: 0.16.0
+
+       Two SciPy sparse arrays or matrices of the same shape are converted to dense arrays
+       with a ``FutureWarning``. They will raise a ``ValueError`` in
+       statsmodels 0.18.
+
     """
     x1, x2 = _match_elementwise(
         x1, x2, names=["x1", "x2"], func="maxabs", same_shape=True
     ).arrays
-    x1 = array_like(x1, "x1", mindim=None)
-    x2 = array_like(x2, "x2", mindim=None)
+    x1, x2 = _to_arrays(x1, x2, dates=True, sparse_kind="any")
     absdiff = np.abs(x1 - x2)
     if absdiff.size == 0:
         # np.max has no identity element for an empty input
@@ -294,12 +394,25 @@ def meanabs(x1, x2, axis=0):
        now with the option ``future.match_labels`` (see
        :ref:`labelled_inputs`).
 
+    .. deprecated:: 0.16.0
+
+       Object inputs that hold only :class:`datetime.date` or
+       :class:`datetime.datetime` values, such as a
+       :class:`pandas.Timestamp`, give a timedelta result and a
+       ``FutureWarning``. They will raise a ``TypeError`` in statsmodels
+       0.18.
+
+    .. deprecated:: 0.16.0
+
+       Two SciPy sparse arrays or matrices of the same shape are converted to dense arrays
+       with a ``FutureWarning``. They will raise a ``ValueError`` in
+       statsmodels 0.18.
+
     """
     x1, x2 = _match_elementwise(
         x1, x2, names=["x1", "x2"], func="meanabs", same_shape=True
     ).arrays
-    x1 = array_like(x1, "x1", mindim=None)
-    x2 = array_like(x2, "x2", mindim=None)
+    x1, x2 = _to_arrays(x1, x2, dates=True, sparse_kind="any")
     return np.mean(np.abs(x1 - x2), axis=axis)
 
 
@@ -342,12 +455,19 @@ def medianabs(x1, x2, axis=0):
        now with the option ``future.match_labels`` (see
        :ref:`labelled_inputs`).
 
+    .. deprecated:: 0.16.0
+
+       Object inputs that hold only :class:`datetime.date` or
+       :class:`datetime.datetime` values, such as a
+       :class:`pandas.Timestamp`, give a timedelta result and a
+       ``FutureWarning``. They will raise a ``TypeError`` in statsmodels
+       0.18.
+
     """
     x1, x2 = _match_elementwise(
         x1, x2, names=["x1", "x2"], func="medianabs", same_shape=True
     ).arrays
-    x1 = array_like(x1, "x1", mindim=None)
-    x2 = array_like(x2, "x2", mindim=None)
+    x1, x2 = _to_arrays(x1, x2, dates=True)
     return np.median(np.abs(x1 - x2), axis=axis)
 
 
@@ -390,12 +510,25 @@ def bias(x1, x2, axis=0):
        now with the option ``future.match_labels`` (see
        :ref:`labelled_inputs`).
 
+    .. deprecated:: 0.16.0
+
+       Object inputs that hold only :class:`datetime.date` or
+       :class:`datetime.datetime` values, such as a
+       :class:`pandas.Timestamp`, give a timedelta result and a
+       ``FutureWarning``. They will raise a ``TypeError`` in statsmodels
+       0.18.
+
+    .. deprecated:: 0.16.0
+
+       Two SciPy sparse arrays or matrices of the same shape are converted to dense arrays
+       with a ``FutureWarning``. They will raise a ``ValueError`` in
+       statsmodels 0.18.
+
     """
     x1, x2 = _match_elementwise(
         x1, x2, names=["x1", "x2"], func="bias", same_shape=True
     ).arrays
-    x1 = array_like(x1, "x1", mindim=None)
-    x2 = array_like(x2, "x2", mindim=None)
+    x1, x2 = _to_arrays(x1, x2, dates=True, sparse_kind="any")
     return np.mean(x1 - x2, axis=axis)
 
 
@@ -438,12 +571,19 @@ def medianbias(x1, x2, axis=0):
        now with the option ``future.match_labels`` (see
        :ref:`labelled_inputs`).
 
+    .. deprecated:: 0.16.0
+
+       Object inputs that hold only :class:`datetime.date` or
+       :class:`datetime.datetime` values, such as a
+       :class:`pandas.Timestamp`, give a timedelta result and a
+       ``FutureWarning``. They will raise a ``TypeError`` in statsmodels
+       0.18.
+
     """
     x1, x2 = _match_elementwise(
         x1, x2, names=["x1", "x2"], func="medianbias", same_shape=True
     ).arrays
-    x1 = array_like(x1, "x1", mindim=None)
-    x2 = array_like(x2, "x2", mindim=None)
+    x1, x2 = _to_arrays(x1, x2, dates=True)
     return np.median(x1 - x2, axis=axis)
 
 
@@ -602,12 +742,19 @@ def iqr(x1, x2, axis=0):
        now with the option ``future.match_labels`` (see
        :ref:`labelled_inputs`).
 
+    .. deprecated:: 0.16.0
+
+       Object inputs that hold only :class:`datetime.date` or
+       :class:`datetime.datetime` values, such as a
+       :class:`pandas.Timestamp`, give a timedelta result and a
+       ``FutureWarning``. They will raise a ``TypeError`` in statsmodels
+       0.18.
+
     """
     x1, x2 = _match_elementwise(
         x1, x2, names=["x1", "x2"], func="iqr", same_shape=True
     ).arrays
-    x1 = array_like(x1, "x1", mindim=None)
-    x2 = array_like(x2, "x2", mindim=None)
+    x1, x2 = _to_arrays(x1, x2, dates=True)
     xdiff = x1 - x2
     if axis is None:
         xdiff = xdiff.ravel()
