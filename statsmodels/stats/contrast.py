@@ -143,15 +143,49 @@ class ContrastResults:
             The significance level for the confidence interval.
             ie., The default `alpha` = .05 returns a 95% confidence interval.
 
+            .. deprecated:: 0.16.0
+
+               0 and 1, and a 1-d array of several `alpha` values, give a
+               ``FutureWarning``. They will raise in statsmodels 0.18.
+
         Returns
         -------
         ci : ndarray, (k_constraints, 2)
             The array has the lower and the upper limit of the confidence
             interval in the columns.
         """
-        alpha = float_like(alpha, "alpha")
-        if not 0 < alpha < 1:
-            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        if (
+            isinstance(alpha, (np.ndarray, pd.Series))
+            and alpha.ndim == 1
+            and alpha.size > 1
+            and alpha.dtype.kind == "f"
+            and np.all((alpha > 0) & (alpha < 1))
+        ):
+            warnings.warn(
+                "An array of alpha values is deprecated and will raise a "
+                "TypeError in statsmodels 0.18. The values are broadcast "
+                "against the constraints. Call conf_int once for each alpha.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            alpha = np.asarray(alpha)
+        else:
+            alpha = float_like(alpha, "alpha")
+            if not 0 < alpha < 1:
+                # the limits are nan without a positive standard error
+                sd = np.asarray(self.sd) if self.effect is not None else np.nan
+                if alpha not in (0, 1) or not np.all((sd > 0) & (sd < np.inf)):
+                    raise ValueError(
+                        f"alpha must be in the range (0, 1), got {alpha}"
+                    )
+                warnings.warn(
+                    f"alpha={alpha} is deprecated and will raise a ValueError "
+                    "in statsmodels 0.18. The limiting intervals are returned, "
+                    "the real line for 0 and the effect for 1. Pass alpha in "
+                    "(0, 1).",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
 
         if self.effect is not None:
             # confidence intervals
