@@ -6,12 +6,15 @@ License: BSD-3
 
 """
 
+import warnings
+
 import numpy as np
 import pandas as pd
 from scipy import stats
 
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.tools._validation import array_like, float_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 # this is similar to ContrastResults after t_test, copied and adjusted
@@ -109,6 +112,12 @@ class PredictionResults:
             The significance level for the confidence interval.
             ie., The default `alpha` = .05 returns a 95% confidence interval.
 
+            .. deprecated:: 0.16.0
+
+               A 1-d array of levels, one for each prediction or several for
+               one prediction, gives a ``FutureWarning`` and will raise a
+               ``TypeError`` in statsmodels 0.18.
+
         Returns
         -------
         ci : ndarray, (nobs, 2)
@@ -117,8 +126,28 @@ class PredictionResults:
 
         """
         se = self.se_obs if obs else self.se_mean
-        alpha = float_like(alpha, "alpha")
-        if not 0 < alpha < 1:
+        # An array of levels gave one row for each level
+        levels = np.asarray(alpha) if hasattr(alpha, "__array__") else None
+        if (
+            levels is not None
+            and levels.ndim == 1
+            and levels.size > 1
+            and levels.dtype.kind == "f"
+            and np.all((levels > 0) & (levels < 1))
+            and np.ndim(self.predicted_mean) <= 1
+            and np.size(self.predicted_mean) in (1, levels.size)
+        ):
+            warnings.warn(
+                "An array as alpha is deprecated and will raise a TypeError in "
+                "statsmodels 0.18. Each row of the result uses one of its "
+                "values. Call conf_int with each value as a float instead.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            alpha = levels
+        else:
+            alpha = float_like(alpha, "alpha")
+        if not np.all((0 < alpha) & (alpha < 1)):
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
         q = self.dist.ppf(1 - alpha / 2., *self.dist_args)
@@ -205,6 +234,14 @@ def get_prediction(self, exog=None, transform=True, weights=None,
         `exog`. If exog is None, the default is the weights of the model:
         ``weights`` for WLS, ``1 / sigma`` for GLS with a scalar or 1-d
         `sigma` and ``1 / diag(sigma)`` for GLS with a 2-d `sigma`.
+
+        .. deprecated:: 0.16.0
+
+           A 1-d array whose length is neither 1, the number of rows nor the
+           number of columns of a two-dimensional exog with more than one row
+           gives a ``FutureWarning`` and will raise a ``ValueError`` in
+           statsmodels 0.18. It does not enter the predicted mean or its
+           standard error, and the prediction interval cannot be computed.
 
         .. deprecated:: 0.16.0
 
@@ -309,7 +346,23 @@ def get_prediction(self, exog=None, transform=True, weights=None,
         weights = np.asarray(weights)
         if (weights.size > 1 and
                 (weights.ndim != 1 or weights.shape[0] != exog.shape[0])):
-            raise ValueError("weights has wrong shape")
+            # Another length worked except for the prediction interval. With
+            # one row of exog it gave an interval for each weight.
+            if (
+                weights.ndim != 1
+                or exog.shape[0] == 1
+                or weights.shape[0] == exog.shape[1]
+            ):
+                raise ValueError("weights has wrong shape")
+            warnings.warn(
+                "weights without one value for each row of exog is deprecated "
+                "and will raise a ValueError in statsmodels 0.18. It is not used "
+                "for the predicted mean and its standard error, and the "
+                "prediction interval cannot be computed. Pass one weight for "
+                "each row of exog.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
     if pred_kwds is None:
         pred_kwds = {}
