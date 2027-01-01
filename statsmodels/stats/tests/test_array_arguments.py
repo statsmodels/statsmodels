@@ -55,8 +55,9 @@ TABLE = np.array([[10, 5], [4, 12]])
 ALPHA = (0.05, 0.1)
 BAD_ALPHA = ([0.05, 1.5], [0.05, 0.0], [0.05, 1.0], [0.05, NAN], [-0.1, 0.05])
 MATCH_ALPHA = "alpha must be in the range"
-# the power functions take 0 and 1, and most of them nan elements, with a
-# deprecation warning, see test_power.py
+# the power functions take 0 and 1, and some of them nan elements, with a
+# deprecation warning, see test_power.py and test_proportion.py, as for other
+# invalid elements that are missing from `CASES`
 BAD_ALPHA_TPOWER = ([0.05, 1.5], [0.05, NAN], [-0.1, 0.05])
 BAD_ALPHA_POWER = ([0.05, 1.5], [-0.1, 0.05])
 
@@ -102,21 +103,21 @@ CASES = [
     ("samplesize_proportions_2indep_onetail-prop2", samplesize_proportions_2indep_onetail, dict(diff=0.1, power=0.8), "prop2", (0.2, 0.3), ([0.2, 1.2], [0.2, -0.1], [0.2, NAN]), "prop2 must be in the range"),
     ("power_proportions_2indep-diff", partial(power_proportions_2indep, return_results=False), dict(prop2=0.2, nobs1=100), "diff", (0.1, 0.15), ([0.1, 0.9], [0.1, -0.3], [0.1, NAN]), "diff must keep"),
     ("power_proportions_2indep-prop2", partial(power_proportions_2indep, return_results=False), dict(diff=0.1, nobs1=100), "prop2", (0.2, 0.3), ([0.2, 1.2], [0.2, -0.1], [0.2, NAN]), "prop2 must be in the range"),
-    ("binom_test-prop", partial(binom_test, alternative="larger"), dict(count=3, nobs=10), "prop", (0.3, 0.5), ([0.3, 1.5], [0.3, -0.1], [0.3, NAN]), "p must be in range"),
-    ("binom_test-nobs", partial(binom_test, alternative="smaller"), dict(count=3, prop=0.5), "nobs", (10, 12), ([10, 0], [10, -4], [10, NAN]), "nobs must be positive"),
+    ("binom_test-prop", partial(binom_test, alternative="larger"), dict(count=3, nobs=10), "prop", (0.3, 0.5), ([0.3, 1.5], [0.3, -0.1]), "p must be in range"),
+    ("binom_test-nobs", partial(binom_test, alternative="smaller"), dict(count=3, prop=0.5), "nobs", (10, 12), ([10, 0], [10, -4]), "nobs must be positive"),
     ("binom_test-count", partial(binom_test, alternative="larger"), dict(nobs=10, prop=0.5), "count", (3, 4), ([3, -1],), "count must be non-negative"),
     ("binom_test-count-exceeds-nobs", partial(binom_test, alternative="smaller"), dict(nobs=10, prop=0.5), "count", (3, 4), ([3, 11],), "count must not exceed nobs"),
     ("binom_test_reject_interval-alpha", binom_test_reject_interval, dict(value=0.4, nobs=100), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
     ("binom_test_reject_interval-value", binom_test_reject_interval, dict(nobs=100, alpha=0.05), "value", (0.3, 0.5), ([0.3, 1.5], [0.3, -0.1], [0.3, NAN]), "value must be in the range"),
-    ("binom_test_reject_interval-nobs", binom_test_reject_interval, dict(value=0.4, alpha=0.05), "nobs", (10, 12), ([10, 0], [10, -4], [10, NAN]), "nobs must be positive"),
+    ("binom_test_reject_interval-nobs", binom_test_reject_interval, dict(value=0.4, alpha=0.05), "nobs", (10, 12), ([10, -4], [10, NAN]), "nobs must be positive"),
     ("binom_tost_reject_interval-alpha", binom_tost_reject_interval, dict(low=0.4, upp=0.6, nobs=100), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
-    ("binom_tost_reject_interval-low", binom_tost_reject_interval, dict(upp=0.6, nobs=100, alpha=0.05), "low", (0.4, 0.45), ([0.4, 0.7], [0.4, NAN]), "equivalence interval"),
-    ("binom_tost_reject_interval-upp", binom_tost_reject_interval, dict(low=0.4, nobs=100, alpha=0.05), "upp", (0.6, 0.65), ([0.6, 0.3], [0.6, NAN]), "equivalence interval"),
+    ("binom_tost_reject_interval-low", binom_tost_reject_interval, dict(upp=0.6, nobs=100, alpha=0.05), "low", (0.4, 0.45), ([0.4, 0.7],), "equivalence interval"),
+    ("binom_tost_reject_interval-upp", binom_tost_reject_interval, dict(low=0.4, nobs=100, alpha=0.05), "upp", (0.6, 0.65), ([0.6, 0.3],), "equivalence interval"),
     ("power_binom_tost-alpha", power_binom_tost, dict(low=0.4, upp=0.6, nobs=100, p_alt=0.5), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
-    ("power_binom_tost-low", power_binom_tost, dict(upp=0.6, nobs=100, p_alt=0.5, alpha=0.05), "low", (0.4, 0.45), ([0.4, 0.7], [0.4, NAN]), "equivalence interval"),
-    ("power_binom_tost-upp", power_binom_tost, dict(low=0.4, nobs=100, p_alt=0.5, alpha=0.05), "upp", (0.6, 0.65), ([0.6, 0.3], [0.6, NAN]), "equivalence interval"),
-    ("power_ztost_prop-alpha", power_ztost_prop, dict(low=0.4, upp=0.6, nobs=200, p_alt=0.5, nested_limits=False), "alpha", ALPHA, BAD_ALPHA, MATCH_ALPHA),
-    ("power_ztost_prop-low", power_ztost_prop, dict(upp=0.6, nobs=200, p_alt=0.5, alpha=0.05, nested_limits=False), "low", (0.4, 0.45), ([0.4, 0.7], [0.4, NAN]), "equivalence interval"),
+    ("power_binom_tost-low", power_binom_tost, dict(upp=0.6, nobs=100, p_alt=0.5, alpha=0.05), "low", (0.4, 0.45), ([0.4, 0.7],), "equivalence interval"),
+    ("power_binom_tost-upp", power_binom_tost, dict(low=0.4, nobs=100, p_alt=0.5, alpha=0.05), "upp", (0.6, 0.65), ([0.6, 0.3],), "equivalence interval"),
+    ("power_ztost_prop-alpha", power_ztost_prop, dict(low=0.4, upp=0.6, nobs=200, p_alt=0.5, nested_limits=False), "alpha", ALPHA, BAD_ALPHA_TPOWER, MATCH_ALPHA),
+    ("power_ztost_prop-low", power_ztost_prop, dict(upp=0.6, nobs=200, p_alt=0.5, alpha=0.05, nested_limits=False), "low", (0.4, 0.45), ([0.4, 0.7],), "equivalence interval"),
     ("TTestPower-alpha", lambda **kw: smpower.TTestPower().power(**kw), dict(effect_size=0.5, nobs=20), "alpha", ALPHA, BAD_ALPHA_TPOWER, MATCH_ALPHA),
     ("NormalIndPower-alpha", lambda **kw: smpower.NormalIndPower().power(**kw), dict(effect_size=0.5, nobs1=20), "alpha", ALPHA, BAD_ALPHA_POWER, MATCH_ALPHA),
     ("FTestPower-alpha", lambda **kw: smpower.FTestPower().power(**kw), dict(effect_size=0.3, df_num=3, df_denom=40), "alpha", ALPHA, BAD_ALPHA_POWER, MATCH_ALPHA),

@@ -47,6 +47,25 @@ FLOAT_INFO = np.finfo(float)
 _ROUNDING_TOL = 1e-12
 
 
+def _isnan(x):
+    """
+    Elements of a number or array_like that are nan
+
+    Data that is not numeric, such as None, has no nan elements, so that it
+    raises where it did.
+    """
+    arr = np.asarray(_to_float(x))
+    if arr.dtype.kind not in "fc":
+        return np.zeros(arr.shape, dtype=bool)
+    return np.isnan(arr)
+
+
+def _all_of(mask):
+    """Whether there is an element in mask and all of them are True"""
+    mask = np.asarray(mask)
+    return mask.size > 0 and bool(mask.all())
+
+
 def _bound_proportion_confint(
     func: Callable[[float], float], qi: float, lower: bool = True
 ) -> float:
@@ -1330,6 +1349,11 @@ def binom_tost(count, nobs, low, upp):
 
     Notes
     -----
+    .. deprecated:: 0.16.0
+
+       ``low`` equal to ``upp`` is deprecated and will raise a ``ValueError``
+       in statsmodels 0.18.
+
     .. versionchanged:: 0.16.0
 
        Complex ``count``, ``nobs``, ``low`` and ``upp`` with a nonzero imaginary part
@@ -1354,9 +1378,17 @@ def binom_tost(count, nobs, low, upp):
     count, nobs, low, upp = match.arrays
     low = _check_complex(low, "low")
     upp = _check_complex(upp, "upp")
-    if np.any(np.asarray(low) >= np.asarray(upp)):
+    if np.any(np.asarray(low) > np.asarray(upp)):
         raise ValueError(
             f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
+        )
+    if np.any(np.asarray(low) == np.asarray(upp)):
+        warnings.warn(
+            "low equal to upp is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. The p-value is the larger one of the two "
+            "one-sided tests. Use low < upp.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
     # binom_test_stat only returns pval
     tt1 = binom_test(count, nobs, alternative="larger", prop=low)
@@ -1392,6 +1424,12 @@ def binom_tost_reject_interval(low, upp, nobs, alpha=0.05):
 
     Notes
     -----
+    .. deprecated:: 0.16.0
+
+       ``low`` equal to ``upp``, ``nobs=0``, and nan elements of ``low``,
+       ``upp`` or ``nobs`` next to other values are deprecated and will raise a
+       ``ValueError`` in statsmodels 0.18.
+
     .. versionchanged:: 0.16.0
 
        Complex ``low``, ``upp``, ``nobs`` and ``alpha`` with a nonzero imaginary part
@@ -1418,14 +1456,30 @@ def binom_tost_reject_interval(low, upp, nobs, alpha=0.05):
     upp = _check_complex(upp, "upp")
     nobs = _check_complex(nobs, "nobs")
     alpha = _check_complex(alpha, "alpha")
-    if not np.all(np.less(low, upp)):
+    margin_nan = _isnan(low) | _isnan(upp)
+    if _all_of(margin_nan) or not np.all(np.less_equal(low, upp) | margin_nan):
         raise ValueError(
             f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
         )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
-    if not np.all(np.greater(nobs, 0)):
+    nobs_nan = _isnan(nobs)
+    if _all_of(nobs_nan) or not np.all(np.greater_equal(nobs, 0) | nobs_nan):
         raise ValueError(f"nobs must be positive, got {nobs}")
+    if (
+        np.any(margin_nan)
+        or np.any(nobs_nan)
+        or np.any(np.equal(low, upp))
+        or np.any(np.equal(nobs, 0))
+    ):
+        warnings.warn(
+            "low equal to upp, nobs=0 and nan elements of low, upp or nobs are "
+            "deprecated and will raise a ValueError in statsmodels 0.18. The "
+            "bounds of a nan element are nan. Use low < upp and a positive "
+            "nobs.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
     x_low = stats.binom.isf(alpha, nobs, low) + 1
     x_upp = stats.binom.ppf(alpha, nobs, upp) - 1
     return _wrap_results(match, (x_low, x_upp))
@@ -1471,6 +1525,11 @@ def binom_test_reject_interval(value, nobs, alpha=0.05, alternative="two-sided")
 
     Notes
     -----
+    .. deprecated:: 0.16.0
+
+       ``nobs=0`` is deprecated and will raise a ``ValueError`` in statsmodels
+       0.18.
+
     For the two-sided alternative, the null hypothesis is rejected if and only
     if ``count <= x_low`` or ``count >= x_upp``. The region is equal-tailed,
     the probability of each tail is at most ``alpha / 2`` under the null
@@ -1516,10 +1575,18 @@ def binom_test_reject_interval(value, nobs, alpha=0.05, alternative="two-sided")
         raise ValueError(f"value must be in the range [0, 1], got {value}")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
-    if not np.all(np.greater(nobs, 0)):
+    if not np.all(np.greater_equal(nobs, 0)):
         raise ValueError(f"nobs must be positive, got {nobs}")
     if not np.all(np.equal(np.mod(nobs, 1), 0)):
         raise ValueError(f"nobs must be an integer, got {nobs}")
+    if np.any(np.equal(nobs, 0)):
+        warnings.warn(
+            "nobs=0 is deprecated and will raise a ValueError in statsmodels "
+            "0.18. The rejection region without data is empty. Use a positive "
+            "nobs.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
 
     if alternative == "two-sided":
         alpha = np.asarray(alpha) / 2
@@ -1581,6 +1648,12 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
 
     Notes
     -----
+    .. deprecated:: 0.16.0
+
+       ``nobs=0``, and nan elements of ``nobs`` or ``prop`` next to other
+       values, are deprecated and will raise a ``ValueError`` in statsmodels
+       0.18.
+
     This uses scipy.stats.binomtest for the two-sided alternative. The
     p-value is NaN if `count` or `nobs` is not integral. Floats with an
     integral value, such as ``30.0``, are used as integers.
@@ -1625,16 +1698,45 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
         removed_after="0.17",
     )
 
-    if not np.all(np.greater_equal(prop, 0) & np.less_equal(prop, 1)):
+    prop_nan = _isnan(prop)
+    if _all_of(prop_nan) or not np.all(
+        (np.greater_equal(prop, 0) & np.less_equal(prop, 1)) | prop_nan
+    ):
         raise ValueError("p must be in range [0,1]")
     if np.any(np.less(count, 0)):
         raise ValueError("count must be non-negative")
-    if not np.all(np.greater(nobs, 0)):
+    nobs_nan = _isnan(nobs)
+    if (
+        _all_of(nobs_nan)
+        or not np.all(np.greater_equal(nobs, 0) | nobs_nan)
+        or np.any(np.equal(nobs, 0) & np.greater(count, 0))
+    ):
         raise ValueError("nobs must be positive")
     if np.any(np.greater(count, nobs)):
         raise ValueError("count must not exceed nobs")
+    # an element with a nan p-value or, if one-sided and nobs=0, a p-value of 1
+    empty = np.equal(nobs, 0)
+    unusable = prop_nan | nobs_nan | (empty & (alternative == "two-sided"))
+    if _all_of(unusable):
+        if np.all(empty | nobs_nan):
+            raise ValueError("nobs must be positive")
+        raise ValueError("p must be in range [0,1]")
+    if np.any(empty) or np.any(prop_nan) or np.any(nobs_nan):
+        warnings.warn(
+            "nobs=0 and nan elements of nobs or prop are deprecated and will "
+            "raise a ValueError in statsmodels 0.18. The p-value of a nan "
+            "element is nan, and without data it is 1 if one-sided and nan if "
+            "two-sided. Remove these elements.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
 
     if alternative == "two-sided":
+        if np.any(unusable):
+            # binomtest raises for these, their p-values are set to nan below
+            count = np.where(unusable, 0, count)
+            nobs = np.where(unusable, 1, nobs)
+            prop = np.where(unusable, 0.5, prop)
         if SP_LT_118:
             # binomtest accepts only scalars, and only integers for k and n
             pval = np.vectorize(_binomtest_pvalue, otypes=[float])(
@@ -1648,6 +1750,8 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
                 n=np.asarray(nobs, dtype=np.float64),
                 p=np.asarray(prop, dtype=np.float64),
             ).pvalue
+        if np.any(unusable):
+            pval = np.where(unusable, np.nan, pval)[()]
     elif alternative == "larger":
         # count - 1 of an unsigned integer count of 0 wraps around
         pval = stats.binom.sf(np.subtract(_to_float(count), 1), nobs, prop)
@@ -1691,6 +1795,12 @@ def power_binom_tost(low, upp, nobs, p_alt=None, alpha=0.05):
 
     Notes
     -----
+    .. deprecated:: 0.16.0
+
+       Elements with ``low`` equal to ``upp`` or ``nobs=0``, which have a power
+       of zero, and nan elements of ``low``, ``upp``, ``nobs`` or ``p_alt`` are
+       deprecated and will raise a ``ValueError`` in statsmodels 0.18.
+
     The power is the probability of the rejection region of the exact
     equivalence test under the alternative. The rejection region can be
     empty, for example if the equivalence region is narrow relative to the
@@ -1726,8 +1836,27 @@ def power_binom_tost(low, upp, nobs, p_alt=None, alpha=0.05):
     p_alt = _check_complex(p_alt, "p_alt")
     if p_alt is None:
         p_alt = 0.5 * (np.asarray(low) + np.asarray(upp))
-    elif not np.all(np.greater_equal(p_alt, 0) & np.less_equal(p_alt, 1)):
-        raise ValueError("p_alt must be in the range [0, 1]")
+    else:
+        p_nan = _isnan(p_alt)
+        if _all_of(p_nan) or not np.all(
+            (np.greater_equal(p_alt, 0) & np.less_equal(p_alt, 1)) | p_nan
+        ):
+            raise ValueError("p_alt must be in the range [0, 1]")
+        if np.any(p_nan):
+            warnings.warn(
+                "A nan element of p_alt is deprecated and will raise a "
+                "ValueError in statsmodels 0.18. The power of this element is "
+                "nan. Remove nan elements.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+    # only some elements can have an empty equivalence region or no data
+    if _all_of(np.equal(low, upp)):
+        raise ValueError(
+            f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
+        )
+    if _all_of(np.equal(nobs, 0)):
+        raise ValueError(f"nobs must be positive, got {nobs}")
     x_low, x_upp = binom_tost_reject_interval(low, upp, nobs, alpha=alpha)
     power = stats.binom.cdf(x_upp, nobs, p_alt) - stats.binom.cdf(
         x_low - 1, nobs, p_alt
@@ -1862,6 +1991,13 @@ def power_ztost_prop(
 
     Notes
     -----
+    .. deprecated:: 0.16.0
+
+       ``low`` equal to ``upp``, ``alpha`` of 0 or 1, and elements of ``nobs``
+       that are 0 or nan and nan elements of ``low`` or ``upp`` next to other
+       values are deprecated and will raise a ``ValueError`` in statsmodels
+       0.18.
+
     In small samples the power for the ``discrete`` version, has a sawtooth
     pattern as a function of the number of observations. As a consequence,
     small changes in the number of observations or in the normal approximation
@@ -1923,14 +2059,34 @@ def power_ztost_prop(
     p_alt = _check_complex(p_alt, "p_alt")
     alpha = _check_complex(alpha, "alpha")
     variance_prop = _check_complex(variance_prop, "variance_prop")
-    if not np.all(np.less(low, upp)):
+    margin_nan = _isnan(low) | _isnan(upp)
+    if _all_of(margin_nan) or not np.all(np.less_equal(low, upp) | margin_nan):
         raise ValueError(
             f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
         )
-    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+    if not np.all(np.greater_equal(alpha, 0) & np.less_equal(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
-    if not np.all(np.greater(nobs, 0)):
+    nobs_nan = _isnan(nobs)
+    empty = np.equal(nobs, 0)
+    if _all_of(nobs_nan | empty) or not np.all(
+        np.greater_equal(nobs, 0) | nobs_nan
+    ):
         raise ValueError(f"nobs must be positive, got {nobs}")
+    if (
+        np.any(margin_nan)
+        or np.any(nobs_nan)
+        or np.any(empty)
+        or np.any(np.equal(low, upp))
+        or np.any(np.equal(alpha, 0) | np.equal(alpha, 1))
+    ):
+        warnings.warn(
+            "low equal to upp, alpha equal to 0 or 1, and nobs=0 or nan "
+            "elements of low, upp or nobs are deprecated and will raise a "
+            "ValueError in statsmodels 0.18. The power is 0 for low equal to "
+            "upp, 0 or 1 at alpha 0 or 1, and nan for nobs=0 and nan elements.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
     if p_alt is not None and (
         np.any(np.asarray(p_alt) < 0) or np.any(np.asarray(p_alt) > 1)
     ):
@@ -1940,28 +2096,33 @@ def power_ztost_prop(
         nested_limits, "nested_limits", optional=True, strict=True
     )
 
-    mean_low = low
-    var_low = std_prop(low, nobs) ** 2
-    mean_upp = upp
-    var_upp = std_prop(upp, nobs) ** 2
-    mean_alt = p_alt
-    var_alt = std_prop(p_alt, nobs) ** 2
-    if variance_prop is not None:
-        var_low = var_upp = std_prop(variance_prop, nobs) ** 2
-    power, limits = _power_ztost(
-        mean_low,
-        var_low,
-        mean_upp,
-        var_upp,
-        mean_alt,
-        var_alt,
-        alpha=alpha,
-        discrete=discrete,
-        dist=dist,
-        nobs=nobs,
-        continuity=continuity,
-        critval_continuity=critval_continuity,
-    )
+    # the variances of an empty sample are infinite
+    errstate = {"divide": "ignore", "invalid": "ignore"} if np.any(empty) else {}
+    with np.errstate(**errstate):
+        mean_low = low
+        var_low = std_prop(low, nobs) ** 2
+        mean_upp = upp
+        var_upp = std_prop(upp, nobs) ** 2
+        mean_alt = p_alt
+        var_alt = std_prop(p_alt, nobs) ** 2
+        if variance_prop is not None:
+            var_low = var_upp = std_prop(variance_prop, nobs) ** 2
+        power, limits = _power_ztost(
+            mean_low,
+            var_low,
+            mean_upp,
+            var_upp,
+            mean_alt,
+            var_alt,
+            alpha=alpha,
+            discrete=discrete,
+            dist=dist,
+            nobs=nobs,
+            continuity=continuity,
+            critval_continuity=critval_continuity,
+        )
+    if np.any(empty):
+        power = np.where(empty, np.nan, power)
     power, limits = _wrap_results(match, (np.maximum(power, 0), limits))
     limits = _python_scalars(limits)
     if nested_limits is None:
@@ -2163,7 +2324,7 @@ def proportions_ztest(count, nobs, value=None, alternative="two-sided", prop_var
         # non-inferiority test can be a little outside [0, 1]
         tol = 0.2 if k_sample == 1 else 0.0
         near = (value_arr >= lo - tol) & (value_arr <= hi + tol)
-        if np.all(missing) or not np.all(missing | near):
+        if _all_of(missing) or not np.all(missing | near):
             raise ValueError(
                 f"value must be finite and in [{lo}, {hi}] for a "
                 f"{k_sample}-sample test, got {value!r}"

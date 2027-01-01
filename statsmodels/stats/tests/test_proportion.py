@@ -3117,10 +3117,8 @@ def test_binom_test_reject_interval_region(alternative):
         (dict(value=-0.1), "value must be in the range"),
         (dict(value=np.nan), "value must be in the range"),
         (dict(value=[0.3, 1.5]), "value must be in the range"),
-        (dict(nobs=0), "nobs must be positive"),
         (dict(nobs=-5), "nobs must be positive"),
         (dict(nobs=np.nan), "nobs must be positive"),
-        (dict(nobs=[10, 0]), "nobs must be positive"),
         (dict(nobs=10.5), "nobs must be an integer"),
         (dict(alpha=0), "alpha must be in the range"),
         (dict(alpha=1), "alpha must be in the range"),
@@ -3854,7 +3852,11 @@ def test_binom_tost_helpers_invalid_inputs_raises():
 def test_binom_tost_helpers_nobs_raises(func, args):
     # nobs <= 0 gave a "power" of -1 or nan without an error
     extra = (0.5,) if func is smprop.power_ztost_prop else ()
-    for nobs in [0, -5, np.nan, [100, 0]]:
+    bad = [-5, np.nan, [100, -5]]
+    if func is not smprop.binom_tost_reject_interval:
+        # the power without data used to be -1 or an error
+        bad.append(0)
+    for nobs in bad:
         with pytest.raises(ValueError, match="nobs must be positive"):
             func(*args, nobs, *extra)
     # arrays of nobs keep working
@@ -5277,3 +5279,238 @@ def test_proportion_effectsize_rounding_deprecated(swap):
 def test_proportion_effectsize_all_outside_raises(prop1, prop2):
     with pytest.raises(ValueError, match="must be in the range"):
         smprop.proportion_effectsize(prop1, prop2)
+
+
+def test_binom_tost_equal_limits_deprecated():
+    margin = np.array([0.0, 0.1])
+    res = _deprecated(
+        smprop.binom_tost, 50, 100, 0.5 - margin, 0.5 + margin, match="low equal"
+    )
+    expected = smprop.binom_tost(50, 100, 0.4, 0.6)
+    p_equal = stats.binom.sf(49, 100, 0.5)
+    assert_allclose(res[0], [p_equal, expected[0]], rtol=1e-13)
+
+
+def test_binom_tost_reject_interval_equal_limits_deprecated():
+    margin = np.array([0.0, 0.1])
+    res = _deprecated(
+        smprop.binom_tost_reject_interval,
+        0.5 - margin,
+        0.5 + margin,
+        100,
+        match="low equal to upp",
+    )
+    expected = smprop.binom_tost_reject_interval(0.4, 0.6, 100)
+    assert res[0][0] > res[1][0]
+    assert_equal([res[0][1], res[1][1]], expected)
+    res = _deprecated(
+        smprop.binom_tost_reject_interval, 0.5, 0.5, 100, match="low equal to upp"
+    )
+    assert res[0] > res[1]
+
+
+@pytest.mark.parametrize("arg", ["low", "upp", "nobs"])
+def test_binom_tost_reject_interval_nan_element_deprecated(arg):
+    kwargs = {"low": 0.4, "upp": 0.6, "nobs": 100}
+    value = kwargs[arg]
+    kwargs[arg] = np.array([value, np.nan])
+    res = _deprecated(smprop.binom_tost_reject_interval, match="nan element", **kwargs)
+    expected = smprop.binom_tost_reject_interval(0.4, 0.6, 100)
+    bounds = np.broadcast_arrays(*res)
+    assert_equal([bounds[0][0], bounds[1][0]], expected)
+    # the bound that uses the missing value is nan
+    assert np.isnan([bounds[0][1], bounds[1][1]]).any()
+    for bad in [np.nan, np.array([np.nan, np.nan])]:
+        kwargs[arg] = bad
+        with pytest.raises(ValueError, match=r"low < upp|nobs must be positive"):
+            smprop.binom_tost_reject_interval(**kwargs)
+
+
+@pytest.mark.parametrize("nobs", [0, np.array([0, 100])])
+def test_binom_tost_reject_interval_nobs_zero_deprecated(nobs):
+    res = _deprecated(
+        smprop.binom_tost_reject_interval, 0.4, 0.6, nobs, match="nobs=0"
+    )
+    bounds = np.atleast_2d(res) if np.ndim(nobs) == 0 else np.transpose(res)
+    assert_equal(bounds[0], [1, -1])
+    if np.ndim(nobs):
+        assert_equal(bounds[1], smprop.binom_tost_reject_interval(0.4, 0.6, 100))
+    for bad in [-5, [100, -5]]:
+        with pytest.raises(ValueError, match="nobs must be positive"):
+            smprop.binom_tost_reject_interval(0.4, 0.6, bad)
+
+
+@pytest.mark.parametrize(
+    "alternative, expected",
+    [("two-sided", (-1, 1)), ("larger", (0, 1)), ("smaller", (-1, 0))],
+)
+def test_binom_test_reject_interval_nobs_zero_deprecated(alternative, expected):
+    res = _deprecated(
+        smprop.binom_test_reject_interval,
+        0.5,
+        0,
+        alternative=alternative,
+        match="nobs=0",
+    )
+    assert res == expected
+    with pytest.raises(ValueError, match="nobs must be positive"):
+        smprop.binom_test_reject_interval(0.5, np.nan)
+
+
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+@pytest.mark.parametrize("missing", [0, np.nan])
+def test_binom_test_empty_or_nan_nobs_deprecated(alternative, missing):
+    count, nobs = np.array([3, 0, 5]), np.array([10, missing, 12])
+    res = _deprecated(
+        smprop.binom_test,
+        count,
+        nobs,
+        alternative=alternative,
+        match="nobs=0 and nan elements",
+    )
+    expected = smprop.binom_test(count[[0, 2]], nobs[[0, 2]], alternative=alternative)
+    assert_allclose(res[[0, 2]], expected, rtol=1e-13)
+    if missing == 0 and alternative != "two-sided":
+        assert res[1] == 1
+    else:
+        assert np.isnan(res[1])
+
+
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+def test_binom_test_nan_prop_element_deprecated(alternative):
+    res = _deprecated(
+        smprop.binom_test,
+        5,
+        10,
+        prop=np.array([0.5, np.nan]),
+        alternative=alternative,
+        match="nan elements",
+    )
+    assert_allclose(res[0], smprop.binom_test(5, 10, alternative=alternative))
+    assert np.isnan(res[1])
+    for bad in [np.nan, np.array([np.nan, np.nan]), np.array([np.nan, 1.5])]:
+        with pytest.raises(ValueError, match="p must be in range"):
+            smprop.binom_test(5, 10, prop=bad, alternative=alternative)
+
+
+@pytest.mark.parametrize("alternative", ["larger", "smaller"])
+def test_binom_test_no_data_one_sided_deprecated(alternative):
+    res = _deprecated(
+        smprop.binom_test, 0, 0, alternative=alternative, match="nobs=0"
+    )
+    assert res == 1
+
+
+@pytest.mark.parametrize(
+    "nobs, alternative",
+    [
+        (0, "two-sided"),
+        (np.array([0, 0]), "two-sided"),
+        (np.nan, "larger"),
+        (-1, "larger"),
+    ],
+)
+def test_binom_test_no_data_raises(nobs, alternative):
+    with pytest.raises(ValueError, match="nobs must be positive"):
+        smprop.binom_test(0, nobs, alternative=alternative)
+
+
+def test_power_binom_tost_empty_region_deprecated():
+    margin = np.array([0.0, 0.1])
+    res = _deprecated(
+        smprop.power_binom_tost, 0.5 - margin, 0.5 + margin, 100, match="low equal"
+    )
+    assert_allclose(res, [0, smprop.power_binom_tost(0.4, 0.6, 100)], rtol=1e-13)
+    res = _deprecated(
+        smprop.power_binom_tost, 0.4, 0.6, np.array([0, 100]), match="nobs=0"
+    )
+    assert_allclose(res, [0, smprop.power_binom_tost(0.4, 0.6, 100)], rtol=1e-13)
+    # a single empty region or empty sample gave a negative power
+    with pytest.raises(ValueError, match="low < upp"):
+        smprop.power_binom_tost(0.5, 0.5, 100)
+    with pytest.raises(ValueError, match="nobs must be positive"):
+        smprop.power_binom_tost(0.4, 0.6, 0)
+
+
+def test_power_binom_tost_nan_p_alt_deprecated():
+    res = _deprecated(
+        smprop.power_binom_tost,
+        0.4,
+        0.6,
+        100,
+        p_alt=np.array([0.5, np.nan]),
+        match="nan element of p_alt",
+    )
+    assert_allclose(res[0], smprop.power_binom_tost(0.4, 0.6, 100))
+    assert np.isnan(res[1])
+    for bad in [np.nan, np.array([np.nan, np.nan]), np.array([np.nan, 50])]:
+        with pytest.raises(ValueError, match="p_alt must be in the range"):
+            smprop.power_binom_tost(0.4, 0.6, 100, p_alt=bad)
+
+
+@pytest.mark.parametrize("dist", ["norm", "binom"])
+def test_power_ztost_prop_equal_limits_deprecated(dist):
+    margin = np.array([0.0, 0.1])
+    with pytest.warns(HypothesisTestWarning):
+        res = _deprecated(
+            smprop.power_ztost_prop,
+            0.5 - margin,
+            0.5 + margin,
+            500,
+            0.5,
+            dist=dist,
+            match="low equal to upp",
+        )
+    expected = smprop.power_ztost_prop(0.4, 0.6, 500, 0.5, dist=dist)
+    assert_allclose(res[0], [0, expected[0]], rtol=1e-13)
+
+
+@pytest.mark.parametrize("dist", ["norm", "binom"])
+@pytest.mark.parametrize("alpha", [0, 1])
+def test_power_ztost_prop_alpha_limits_deprecated(alpha, dist):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", HypothesisTestWarning)
+        res = _deprecated(
+            smprop.power_ztost_prop,
+            0.4,
+            0.6,
+            100,
+            0.5,
+            alpha=alpha,
+            dist=dist,
+            match="alpha equal to 0 or 1",
+        )
+    assert res[0] == alpha
+    for bad in [-0.1, 5, np.nan]:
+        with pytest.raises(ValueError, match="alpha must be in the range"):
+            smprop.power_ztost_prop(0.4, 0.6, 100, 0.5, alpha=bad)
+
+
+@pytest.mark.parametrize("dist", ["norm", "binom"])
+@pytest.mark.parametrize("missing", [0, np.nan])
+def test_power_ztost_prop_empty_or_nan_nobs_deprecated(missing, dist):
+    nobs = np.array([missing, 100, 200])
+    res = _deprecated(
+        smprop.power_ztost_prop, 0.4, 0.6, nobs, 0.5, dist=dist, match="nobs=0"
+    )
+    expected = smprop.power_ztost_prop(0.4, 0.6, nobs[1:], 0.5, dist=dist)
+    assert np.isnan(res[0][0])
+    assert_allclose(res[0][1:], expected[0], rtol=1e-13)
+    for bad in [missing, np.array([missing, missing]), -10]:
+        with pytest.raises(ValueError, match="nobs must be positive"):
+            smprop.power_ztost_prop(0.4, 0.6, bad, 0.5, dist=dist)
+
+
+def test_power_ztost_prop_nan_limit_deprecated():
+    res = _deprecated(
+        smprop.power_ztost_prop,
+        np.array([0.4, np.nan]),
+        0.6,
+        100,
+        0.5,
+        match="nan",
+    )
+    assert_allclose(res[0][0], smprop.power_ztost_prop(0.4, 0.6, 100, 0.5)[0])
+    assert np.isnan(res[0][1])
+    with pytest.raises(ValueError, match="low < upp"):
+        smprop.power_ztost_prop(np.nan, 0.6, 100, 0.5)
