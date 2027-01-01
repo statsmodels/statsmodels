@@ -457,6 +457,15 @@ def test_comparemeans_summary_pooled_and_unequal_differ():
     assert not np.allclose(pooled, unequal, rtol=0, atol=5e-4)
 
 
+def test_comparemeans_summary_value_wrong_length():
+    x = np.arange(30.0).reshape(10, 3) ** 2
+    cm = CompareMeans(DescrStatsW(x), DescrStatsW(x + 1))
+    with pytest.raises(ValueError, match="value must be a scalar or have one"):
+        cm.summary(value=[0.0, 1.0])
+    with pytest.raises(ValueError, match="value"):
+        cm.summary(value=np.zeros((3, 1)))
+
+
 def test_comparemeans_summary_default_output_unchanged():
     x1 = np.arange(15.0)
     x2 = x1 - 1

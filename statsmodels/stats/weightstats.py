@@ -1271,7 +1271,8 @@ class CompareMeans:
             Welch ttest will be used, and the degrees of freedom are those
             of Satterthwaite if ``use_t`` is True.
         value : float or array_like, optional
-            difference between the means under the Null hypothesis.
+            difference between the means under the Null hypothesis. A scalar,
+            or one value for each column of the data.
         xname : sequence of str, optional
             Names of the compared means, one for each row of the table. The
             default uses the column names of DataFrames and the names of
@@ -1291,16 +1292,18 @@ class CompareMeans:
         TypeError
             If ``xname`` is not a sequence of str.
         ValueError
-            If ``xname`` does not have one name for each row.
+            If ``xname`` does not have one name for each row, or if ``value``
+            has neither one entry nor one entry for each column.
 
         Notes
         -----
         The reported coefficient and confidence interval use the restriction
         ``mean1 - mean2 - value``, which is zero under the null hypothesis.
 
-        .. versionchanged:: 0.15.1
-           The confidence interval now uses the same null-centered scale as
-           the reported coefficient.
+        .. versionchanged:: 0.16.0
+
+           The confidence interval is that of ``mean1 - mean2 - value``, as
+           the coefficient. It was the interval of ``mean1 - mean2``.
 
         .. versionchanged:: 0.16.0
 
@@ -1314,9 +1317,16 @@ class CompareMeans:
            statsmodels 0.18 is released.
         """
         value = _check_complex(value, "value")
+        value = array_like(value, "value", dtype=None, maxdim=1)
 
         d1 = self.d1
         d2 = self.d2
+        k_vars = np.size(d1.mean)
+        if value.shape[0] not in (1, k_vars):
+            raise ValueError(
+                "value must be a scalar or have one entry for each of the "
+                f"{k_vars} columns of the data, but has {value.shape[0]} entries"
+            )
 
         if use_t:
             tstat, pvalue, _ = self.ttest_ind(usevar=usevar, value=value)
