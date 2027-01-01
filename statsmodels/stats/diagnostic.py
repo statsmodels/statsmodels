@@ -1042,8 +1042,9 @@ def acorr_ljungbox(
             ``return_df`` has no effect and will be removed in statsmodels
             0.18.0. Passing any value issues a ``FutureWarning``.
     auto_lag : bool, default False
-        Flag indicating whether to automatically determine the optimal lag
-        length based on threshold of maximum correlation value.
+        Flag indicating whether to choose the largest lag with the data-driven
+        rule of [2]_, from all lags below nobs. `lags` and `period` are ignored.
+        The p-values are not those of the test in [2]_, see Notes.
 
     Returns
     -------
@@ -1084,12 +1085,22 @@ def acorr_ljungbox(
     autocorrelation function. Ljung-Box test has better finite-sample
     properties.
 
+    The p-values assume independent observations under the null hypothesis. If
+    the variance changes over time, as with ARCH effects, the tests reject too
+    often in samples of any size.
+
+    With `auto_lag`, only the rule for the number of lags is the one of [2]_.
+    The p-values are the usual ones for a fixed number of lags and ignore that
+    it was chosen with the same data. The test in [2]_ uses autocorrelations
+    that are robust to ARCH effects and a chi-square distribution with one
+    degree of freedom.
+
     References
     ----------
     .. [1] Greene, W. "Econometric Analysis," 5th ed., Pearson, 2003.
-    .. [2] J. Carlos Escanciano, Ignacio N. Lobato
-          "An automatic Portmanteau test for serial correlation".
-          Volume 151, 2009.
+    .. [2] Escanciano, J. C. and Lobato, I. N. 2009. "An automatic Portmanteau
+          test for serial correlation." Journal of Econometrics, 151(2),
+          140-149.
 
     Examples
     --------
