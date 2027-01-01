@@ -8,6 +8,7 @@ http://www.stata.com/manuals13/xtxtgee.pdf
 """
 
 from collections import defaultdict
+from datetime import date, timedelta
 import warnings
 
 import numpy as np
@@ -1093,6 +1094,20 @@ class Stationary(CovStruct):
         return pd.DataFrame({"Lag": lag, "Cov": self.dep_params})
 
 
+def _is_dates(time):
+    """
+    Whether every time is a date or a duration that is not missing
+
+    The order of these is the order in time, unlike that of strings.
+    """
+    time = np.asarray(time)
+    if time.dtype.kind == "O":
+        dates = all(isinstance(t, (date, timedelta)) for t in time.flat)
+    else:
+        dates = time.dtype.kind in "mM"
+    return dates and not pd.isna(time).any()
+
+
 class Autoregressive(CovStruct):
     """
     A first-order autoregressive working dependence structure.
@@ -1136,6 +1151,12 @@ class Autoregressive(CovStruct):
         observations based on their `time` values. Takes two
         array_like arguments of length `k` and returns a
         non-negative float.
+
+        .. deprecated:: 0.16.0
+
+           Dates and durations that cannot be used as floats are passed to
+           `dist_func` as they are. This is deprecated and will raise in 0.18,
+           pass numeric `time` to the model.
     grid : None or bool, optional
         If True, use the grid-based implementation for equally spaced data.
         If False, estimate the dependence parameter using all available
@@ -1180,6 +1201,7 @@ class Autoregressive(CovStruct):
         super().__init__()
         grid = bool_like(grid, "grid", optional=True)
         # The function for determining distances based on time
+        self._custom_dist = dist_func is not None
         if dist_func is None:
 
             def _dist_func(x, y):
@@ -1220,15 +1242,31 @@ class Autoregressive(CovStruct):
         self._spacing = []
         self._order = []
         designx = []
+        as_float = True
         for time in model.time_li:
-            # differences of unsigned integer times wrap around
-            time = array_like(time, "time", dtype=np.floating)
+            if as_float:
+                try:
+                    # differences of unsigned integer times wrap around
+                    converted = array_like(time, "time", dtype=np.floating)
+                    dist = self._pair_distances(converted)
+                    time = converted
+                except (TypeError, ValueError) as err:
+                    # dates for a dist_func that reads them
+                    if not (self._custom_dist and _is_dates(time)):
+                        raise
+                    as_float = False
+                    error = "TypeError" if isinstance(err, TypeError) else "ValueError"
+                    warnings.warn(
+                        "Dates that dist_func cannot use as floats are "
+                        f"deprecated and will raise a {error} in statsmodels "
+                        "0.18. The times are passed to dist_func as they are. "
+                        "Pass numeric time.",
+                        FutureWarning,
+                        stacklevel=_stacklevel_outside_statsmodels(),
+                    )
+            if not as_float:
+                dist = self._pair_distances(time)
             n = time.shape[0]
-            dist = np.zeros((n, n))
-            for j1 in range(n):
-                for j2 in range(j1):
-                    dist[j1, j2] = self.dist_func(time[j1, :], time[j2, :])
-            dist += dist.T
             self._dist.append(dist)
             # The estimator regresses each observation on those before it in
             # time (the rows of time in lexicographic order), so that it does
@@ -1244,6 +1282,17 @@ class Autoregressive(CovStruct):
             else:
                 self._spacing.append(None)
         self.designx = np.concatenate(designx)
+
+    def _pair_distances(self, time):
+        """
+        The matrix of the distances between the times of one cluster
+        """
+        n = time.shape[0]
+        dist = np.zeros((n, n))
+        for j1 in range(n):
+            for j2 in range(j1):
+                dist[j1, j2] = self.dist_func(time[j1, :], time[j2, :])
+        return dist + dist.T
 
     @Appender(CovStruct.update.__doc__)
     def update(self, params):

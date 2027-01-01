@@ -94,6 +94,54 @@ def _constraint_names(results):
     return results.model.data.cov_names
 
 
+def _conf_int_alpha(alpha, se):
+    """
+    Validate the significance level of a confidence interval
+
+    Parameters
+    ----------
+    alpha : float
+        The significance level. 0, 1 and an array with one level for each
+        value of `se` are deprecated.
+    se : array_like
+        The standard errors of the values that get an interval.
+
+    Returns
+    -------
+    float or ndarray
+        The significance level.
+    """
+    if (
+        isinstance(alpha, np.ndarray)
+        and alpha.size > 1
+        and alpha.shape == np.shape(se)
+        and alpha.dtype.kind == "f"
+        and np.all((alpha > 0) & (alpha < 1))
+    ):
+        warnings.warn(
+            "An array alpha is deprecated and will raise a TypeError in "
+            "statsmodels 0.18. Each interval uses its own level. Pass a float "
+            "and compute the interval once for each level.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return alpha
+    alpha = float_like(alpha, "alpha")
+    if 0 < alpha < 1:
+        return alpha
+    # The limit intervals need positive, finite standard errors, 0 * inf is nan
+    if alpha in (0, 1) and np.all(np.isfinite(se) & (np.asarray(se) > 0)):
+        warnings.warn(
+            "alpha equal to 0 or 1 is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. The limit interval is returned. Use a value in "
+            "(0, 1).",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return alpha
+    raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+
+
 def _exog_is_one_column(model):
     # Whether the exog of model has one column, so that 1-d exog in predict
     # holds one value per observation. remove_data deletes exog and keeps
@@ -820,6 +868,11 @@ class LikelihoodModel(Model):
                 seed : int, numpy.random.Generator or numpy.random.RandomState
                     The same as `rng`, except that an integer seeds a
                     ``RandomState``. Only one of `rng` and `seed` can be given.
+
+                    .. deprecated:: 0.16.0
+
+                       ``seed=np.random`` is deprecated and will raise in 0.18.
+
                 minimizer : dict
                     Extra keyword arguments to be passed to the minimizer
                     `scipy.optimize.minimize()`, for example 'method' - the
@@ -1648,12 +1701,46 @@ class Results:
             exog_index = exog.index
 
         if exog is not None:
-            exog = array_like(exog, "exog", dtype=np.floating)
+            try:
+                exog = array_like(exog, "exog", dtype=np.floating)
+            except (TypeError, ValueError) as exc:
+                exog = self._deprecated_predict_exog(exog, exc)
             if exog.ndim == 1 and _exog_is_one_column(self.model):
                 exog = exog[:, None]
             exog = np.atleast_2d(exog)  # needed in count model shape[1]
 
         return exog, exog_index
+
+    def _deprecated_predict_exog(self, exog, error):
+        """
+        Keep exog that cannot be converted to float, if it predicted before
+
+        An object array with pd.NA gets NaN instead, and the predict method
+        of a model that is not part of statsmodels gets exog as it is. Other
+        input raises `error`.
+        """
+        values = np.asarray(exog, dtype=object)
+        is_na = np.frompyfunc(lambda value: value is pd.NA, 1, 1)(values)
+        is_na = np.asarray(is_na, dtype=bool)
+        if isinstance(error, TypeError) and is_na.any():
+            values = np.where(is_na, np.nan, values)
+            exog = array_like(values, "exog", dtype=np.floating)
+            what, action = "pd.NA in an object exog", "It is treated as NaN"
+            instead = "Use NaN or a float array"
+        elif not type(self.model).predict.__module__.startswith("statsmodels."):
+            exog = np.asarray(exog)
+            what = "exog that cannot be converted to float"
+            action = "It is passed to the predict method of the model as it is"
+            instead = "Call model.predict to predict with other data"
+        else:
+            raise error
+        warnings.warn(
+            f"{what} is deprecated and will raise a {type(error).__name__} in "
+            f"statsmodels 0.18. {action}. {instead}.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return exog
 
     def predict(self, exog=None, transform=True, *args, **kwargs):
         """
@@ -1704,6 +1791,12 @@ class Results:
 
         Notes
         -----
+        .. deprecated:: 0.16.0
+
+           ``pd.NA`` in an object array `exog`, which is treated as NaN, and
+           `exog` that cannot be converted to float for models defined
+           outside of statsmodels are deprecated and will raise in 0.18.
+
         The types of exog that are supported depends on whether a formula
         was used in the specification of the model.
 
@@ -2936,6 +3029,11 @@ class LikelihoodModelResults(Results):
             The significance level for the confidence interval. The default
             `alpha` = .05 returns a 95% confidence interval.
 
+            .. deprecated:: 0.16.0
+
+               0, 1 and an array with one level for each parameter are
+               deprecated and will raise in 0.18.
+
         Returns
         -------
         ndarray
@@ -2973,9 +3071,7 @@ class LikelihoodModelResults(Results):
         """
         bse = self.bse
 
-        alpha = float_like(alpha, "alpha")
-        if not 0 < alpha < 1:
-            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        alpha = _conf_int_alpha(alpha, bse)
 
         if self.use_t:
             dist = stats.t

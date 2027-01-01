@@ -131,7 +131,8 @@ Behavior changes
 - ``NegativeBinomial`` in ``statsmodels.discrete.discrete_model`` raises a
   ``TypeError`` if the ``alpha`` keyword is passed. The dispersion parameter
   is estimated jointly with the regression coefficients, and a value passed as
-  ``alpha`` was silently ignored. :pr:`10427`
+  ``alpha`` was silently ignored. ``alpha=None`` gives a ``FutureWarning`` and
+  will raise in 0.18. :pr:`10427`
 - The ``cov_type`` values ``"HC1"``, ``"HC2"`` and ``"HC3"`` are only
   implemented for linear regression models. For other models, for example GLM
   and the discrete models, HC0 was used silently while the results reported
@@ -832,8 +833,10 @@ Generalized linear models and discrete models
   exog frame could not be reused for any linear term that is not a plain
   column, for example ``np.log(x1)``, ``I(x1**2)``, an interaction with a
   factor, or ``C(g)``. An ``exog`` that carries the ``design_info`` of another
-  design used to be re-evaluated by the formula and now raises a
-  ``ValueError``. :issue:`9562` :pr:`10752`
+  design used to be re-evaluated by the formula. It now raises a
+  ``ValueError``, except that an ``exog`` whose columns have the variables of
+  the formula gives a ``FutureWarning`` and will raise in 0.18.
+  :issue:`9562` :pr:`10752`
 - ``cov_type`` of ``GEE.fit``, ``OrdinalGEE.fit`` and ``NominalGEE.fit`` is
   case-insensitive. A value such as ``"Bias_Reduced"`` raised an
   ``UnboundLocalError``. If the expansion of the ``"bias_reduced"`` or
@@ -1681,8 +1684,13 @@ Confidence level and significance
   ``alpha``, ignores an array or a number outside (0, 1) with a
   ``FutureWarning`` and will raise in statsmodels 0.18. ``alpha=1`` of
   ``acf`` and ``signif`` of 0 or 1 of ``test_whiteness`` are still
-  accepted, with a ``FutureWarning``. :pr:`10391`, :pr:`10433`,
-  :pr:`10392`, :pr:`10403`, :pr:`10380`,
+  accepted, with a ``FutureWarning``. In ``conf_int`` of the results of
+  the models and of their prediction results, an array with one level for
+  each value gave a correct interval, and so did 0 and 1, except in the
+  mean predictions of ``GLM`` and ``RLM`` and in the predictions of the
+  linear regression models. These values give a ``FutureWarning`` and will
+  raise in 0.18. :pr:`10391`, :pr:`10433`, :pr:`10392`, :pr:`10403`,
+  :pr:`10380`,
   :pr:`10397`, :pr:`10399`, :pr:`10379`, :pr:`10413`, :pr:`10384`,
   :pr:`10415`, :pr:`10333`, :pr:`10390`, :pr:`10338`, :pr:`10310`,
   :pr:`10410`

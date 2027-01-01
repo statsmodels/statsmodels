@@ -7937,3 +7937,31 @@ def test_get_prediction_r(name):
     for key, pred in actual.items():
         assert_allclose(pred.predicted, ref[key]["predicted"], rtol=rtol)
         assert_allclose(pred.se, ref[key]["se"], rtol=rtol)
+
+
+@pytest.mark.parametrize("name", ["score", "score_obs", "hessian"])
+def test_mnlogit_params_trailing_axis_deprecated(name):
+    rng = np.random.default_rng(4829)
+    exog = np.column_stack((np.ones(100), rng.standard_normal((100, 2))))
+    endog = rng.integers(0, 3, 100)
+    model = MNLogit(endog, exog)
+    params = rng.standard_normal((3, 2))
+    expected = getattr(model, name)(params)
+    with pytest.warns(FutureWarning, match=r"shape \(K, J - 1, 1\)"):
+        result = getattr(model, name)(params[:, :, None])
+    assert_allclose(result, expected, rtol=1e-13)
+    with pytest.raises(ValueError, match="params must have ndim <= 2"):
+        getattr(model, name)(params[None])
+
+
+def test_negativebinomial_alpha_none_deprecated():
+    rng = np.random.default_rng(4830)
+    exog = np.column_stack((np.ones(100), rng.standard_normal(100)))
+    endog = rng.poisson(np.exp(exog @ [0.5, 0.3]))
+    expected = NegativeBinomial(endog, exog).fit(disp=0)
+    with pytest.warns(FutureWarning, match="alpha=None is ignored"):
+        model = NegativeBinomial(endog, exog, alpha=None)
+    res = model.fit(disp=0)
+    assert_allclose(res.params, expected.params, rtol=1e-10)
+    with pytest.raises(TypeError, match="does not accept an alpha keyword"):
+        NegativeBinomial(endog, exog, alpha=0.5)

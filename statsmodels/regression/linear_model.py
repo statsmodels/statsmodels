@@ -4317,7 +4317,7 @@ class RegressionResults(base.LikelihoodModelResults):
             # HCx raises if any kwargs
             _warn_unknown_cov_kwds(kwargs, (*_ROBUST_COV_KWDS, "scale"))
         kwargs = _match_cov_kwds_rows(self.model, kwargs)
-        kwargs = _drop_missing_rows_cov_kwds(self.model, kwargs)
+        kwargs = _drop_missing_rows_cov_kwds(self.model, kwargs, cov_type)
         if "kernel" in kwargs:
             kwargs["weights_func"] = kwargs.pop("kernel")
         if "weights_func" in kwargs and not callable(kwargs["weights_func"]):

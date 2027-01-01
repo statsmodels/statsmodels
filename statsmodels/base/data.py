@@ -8,6 +8,7 @@ from __future__ import annotations
 from statsmodels.compat.python import lmap
 
 import sys
+import warnings
 
 import numpy as np
 from pandas import DataFrame, MultiIndex, Series, isnull
@@ -17,7 +18,10 @@ from statsmodels.tools._lstsq import numerical_rank
 from statsmodels.tools._validation import match_by_labels, string_like
 from statsmodels.tools._validation.validation import _to_float
 import statsmodels.tools.data as data_util
-from statsmodels.tools.sm_exceptions import MissingDataError
+from statsmodels.tools.sm_exceptions import (
+    MissingDataError,
+    _stacklevel_outside_statsmodels,
+)
 
 # The start of the error for endog and exog with different labels, which was
 # the whole message before they were matched by label
@@ -908,9 +912,43 @@ def handle_data_class_factory(endog, exog):
 
 
 def handle_data(endog, exog, missing="none", hasconst=None, **kwargs):
-    missing = string_like(
-        missing, "missing", options=("none", "drop", "raise"), lower=False
-    )
+    """
+    Create the data handling instance for the data of a model
+
+    Parameters
+    ----------
+    endog : array_like
+        The dependent variable data.
+    exog : array_like or None
+        The independent variable data.
+    missing : {"none", "drop", "raise"}, optional
+        How to handle missing data.
+
+        .. deprecated:: 0.16.0
+
+           Another value, for arrays without missing values, is deprecated and
+           will raise in 0.18.
+    hasconst : bool, optional
+        Whether exog includes a constant. It is checked if None.
+    **kwargs
+        Extra arrays with one row for each observation.
+
+    Returns
+    -------
+    ModelData
+        The data handling instance.
+    """
+    option_error = None
+    try:
+        missing = string_like(
+            missing, "missing", options=("none", "drop", "raise"), lower=False
+        )
+    except (TypeError, ValueError) as exc:
+        # from_formula has dropped the rows with missing values already
+        if missing is None or "formula" in kwargs:
+            raise
+        # Without missing values the option has no effect, which "raise" checks
+        option_error, missing, invalid = exc, "raise", missing
 
     # Convert Polars objects to pandas
     endog = data_util._to_pandas(endog)
@@ -923,7 +961,24 @@ def handle_data(endog, exog, missing="none", hasconst=None, **kwargs):
         exog = np.asarray(exog)
 
     klass = handle_data_class_factory(endog, exog)
-    return klass(endog, exog=exog, missing=missing, hasconst=hasconst, **kwargs)
+    try:
+        data = klass(
+            endog, exog=exog, missing=missing, hasconst=hasconst, **kwargs
+        )
+    except MissingDataError:
+        if option_error is None:
+            raise
+        raise option_error from None
+    if option_error is not None:
+        warnings.warn(
+            f"missing={invalid!r} is deprecated and will raise a "
+            f"{type(option_error).__name__} in statsmodels 0.18. The data have "
+            "no missing values, so it has no effect. Use 'none', 'drop' or "
+            "'raise'.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+    return data
 
 
 def _match_extra_rows(
