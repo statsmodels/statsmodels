@@ -1,4 +1,5 @@
 from collections import defaultdict
+from contextlib import suppress
 import warnings
 
 import numpy as np
@@ -544,6 +545,12 @@ class QIF(base.Model):
         tol : float, optional
             Convergence threshold for difference of successive
             estimates.
+
+            .. deprecated:: 0.16.0
+
+               None, which is replaced by the default, and a number in a str
+               give a ``FutureWarning``. They will raise a ``TypeError`` after
+               statsmodels 0.18 is released.
         gtol : float, optional
             Convergence threshold for gradient.
         ddof_scale : int, optional
@@ -568,6 +575,23 @@ class QIF(base.Model):
         maxiter = int_like(maxiter, "maxiter")
         if maxiter < 1:
             raise ValueError("maxiter must be at least 1")
+        # tol is only compared with the length of a step, so that None and a
+        # number in a str were accepted if the fit stopped before one
+        number = tol
+        if tol is None:
+            number = 1e-6
+        elif isinstance(tol, str):
+            with suppress(ValueError):
+                number = float(tol)
+        if number is not tol:
+            warnings.warn(
+                f"Passing tol of type {type(tol).__name__} is deprecated and "
+                "will raise a TypeError in statsmodels 0.18. It is replaced by "
+                f"{number}. Pass tol as a float.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            tol = number
         tol = float_like(tol, "tol")
         gtol = float_like(gtol, "gtol")
         ddof_scale = float_like(ddof_scale, "ddof_scale", optional=True)

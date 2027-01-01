@@ -19,6 +19,8 @@ from statsmodels.iolib.summary import Summary
 from statsmodels.tools.numdiff import approx_fprime
 from statsmodels.tools.sm_exceptions import ModelWarning
 
+from .results.results_r import load_results_r
+
 
 @pytest.fixture(params=[ConditionalLogit, ConditionalPoisson, ConditionalMNLogit])
 def conditional_model(request):
@@ -2196,3 +2198,137 @@ def test_mnlogit_info_criteria_not_available(crit):
     res = ConditionalMNLogit(endog, exog, groups=np.arange(200) // 5).fit(rng=0)
     with pytest.raises(NotImplementedError):
         res.info_criteria(crit)
+@pytest.fixture(scope="module")
+def r_conditional():
+    # Reference values from R survival, gnm and glmnet, see
+    # results/generate_results_conditional.R
+    return load_results_r("conditional")
+
+
+def test_conditional_mnlogit_r(r_conditional):
+    # survival::clogit with the distinct arrangements of the categories in a
+    # group as alternatives; three categories in groups of three to five
+    data, results = r_conditional
+    ref = results["mnlogit"]
+    with pytest.warns(ModelWarning, match="Dropped 6 groups"):
+        model = ConditionalMNLogit(data["y_cat"], data[["x1", "x2"]], groups=data["g"])
+    res = model.fit(start_params=np.zeros(4), method="newton", tol=1e-12)
+
+    params = np.asarray(res.params)
+    assert_allclose(params.ravel("F"), ref["params"], rtol=1e-8)
+    # the Hessian is numerical
+    assert_allclose(np.asarray(res.bse).ravel("F"), ref["bse"], rtol=1e-5)
+    assert_allclose(res.cov_params(), ref["cov"], rtol=1e-4)
+    assert_allclose(np.asarray(res.pvalues).ravel("F"), ref["pvalues"], rtol=1e-5)
+    conf_int = np.asarray(res.conf_int()).reshape(-1, 2)
+    assert_allclose(conf_int, ref["conf_int"], rtol=1e-5)
+    # A difference, because the level of loglike counts an arrangement more
+    # than once if a category repeats in a group
+    llr = 2 * (model.loglike(params.ravel()) - model.loglike(np.zeros(4)))
+    assert_allclose(llr, ref["llr"], rtol=1e-8)
+
+
+def test_conditional_logit_r(r_conditional):
+    data, results = r_conditional
+    ref = results["logit"]
+    exog = data[["x1", "x2", "x3"]]
+    with pytest.warns(ModelWarning, match="Dropped 13 groups"):
+        model = ConditionalLogit(data["y_bin"], exog, groups=data["g"])
+    res = model.fit(method="newton", tol=1e-12)
+    assert_allclose(res.params, ref["params"], rtol=1e-8)
+    assert_allclose(res.llf, ref["llf"], rtol=1e-10)
+    # clogit reports the log-likelihood without regressors and the LR test
+    llnull = model.loglike(np.zeros(3))
+    assert_allclose(llnull, ref["llnull"], rtol=1e-10)
+    assert_allclose(2 * (res.llf - llnull), ref["llr"], rtol=1e-8)
+    # the Hessian is numerical
+    assert_allclose(res.bse, ref["bse"], rtol=1e-6)
+    assert_allclose(res.pvalues, ref["pvalues"], rtol=1e-6)
+    assert_allclose(res.conf_int(), ref["conf_int"], rtol=1e-6)
+
+
+@pytest.mark.parametrize("use_offset", [False, True], ids=["no-offset", "offset"])
+def test_conditional_poisson_r(r_conditional, use_offset):
+    # params and bse are from gnm::gnm(eliminate=g), llf is the sum of
+    # stats::dmultinom over the groups
+    data, results = r_conditional
+    ref = results["poisson_offset" if use_offset else "poisson"]
+    kwds = {"offset": data["offset"]} if use_offset else {}
+    model = ConditionalPoisson(
+        data["y_count"], data[["x1", "x2"]], groups=data["g"], **kwds
+    )
+    res = model.fit(method="newton", tol=1e-12)
+    assert_allclose(res.params, ref["params"], rtol=1e-8)
+    assert_allclose(res.bse, ref["bse"], rtol=1e-6)
+    assert_allclose(res.llf, ref["llf"], rtol=1e-10)
+    assert_allclose(model.loglike(np.zeros(2)), ref["llnull"], rtol=1e-10)
+
+
+# fit_regularized creates models of one regressor, which warn again
+@pytest.mark.filterwarnings("ignore:Dropped 13 groups")
+@pytest.mark.parametrize("l1_wt", [1, 0.5])
+@pytest.mark.parametrize("name", ["logit", "poisson"])
+def test_conditional_elastic_net_r(r_conditional, name, l1_wt):
+    # glmnet: a stratified Cox model for the logit, a Poisson model with
+    # unpenalized group effects for the Poisson model
+    data, results = r_conditional
+    expected = np.asarray(results[f"{name}_net_{l1_wt}"])
+    exog = data[["x1", "x2", "x3"]]
+    if name == "logit":
+        model = ConditionalLogit(data["y_bin"], exog, groups=data["g"])
+        alpha = 0.03
+    else:
+        model = ConditionalPoisson(data["y_count"], exog, groups=data["g"])
+        alpha = 0.1
+    res = model.fit_regularized(alpha=alpha, L1_wt=l1_wt)
+    params = np.asarray(res.params)
+    # the lasso sets the last coefficient to zero, the elastic net does not
+    assert_allclose(params == 0, [False, False, l1_wt == 1])
+    assert_allclose(params, expected, rtol=1e-6)
+
+
+@pytest.mark.parametrize("cov_type", [None, "NonRobust", "NONROBUST"])
+@pytest.mark.parametrize(
+    "model_class", [ConditionalLogit, ConditionalPoisson, ConditionalMNLogit]
+)
+def test_conditional_cov_type_nonrobust_spellings_deprecated(model_class, cov_type):
+    rng = np.random.default_rng(6843)
+    groups = np.repeat(np.arange(40), 3)
+    exog = rng.standard_normal((120, 2))
+    kwds = {}
+    if model_class is ConditionalMNLogit:
+        endog = rng.integers(0, 3, 120)
+        # the default starting values are random
+        kwds["start_params"] = np.zeros(4)
+    else:
+        endog = rng.integers(0, 2, 120)
+    model = model_class(endog, exog, groups=groups)
+    expected = model.fit(**kwds)
+    with pytest.warns(FutureWarning, match="cov_type=.* is deprecated"):
+        res = model.fit(cov_type=cov_type, **kwds)
+    assert_allclose(res.params, expected.params, rtol=1e-10)
+    assert_allclose(res.bse, expected.bse, rtol=1e-10)
+
+
+def _logit_model(**kwds):
+    rng = np.random.default_rng(6843)
+    groups = np.repeat(np.arange(30), 4)
+    exog = rng.standard_normal((120, 2))
+    endog = rng.integers(0, 2, 120)
+    return ConditionalLogit(endog, exog, groups=groups, **kwds)
+
+
+def test_conditional_logit_loglike_columns_deprecated():
+    model = _logit_model()
+    params = np.array([[0.1, 0.5, -1.0], [0.2, 0.5, 0.3]])
+    expected = [model.loglike(col) for col in params.T]
+    with pytest.warns(FutureWarning, match="one vector in each column"):
+        llf = model.loglike(params)
+    assert_allclose(llf, expected, rtol=1e-12)
+
+
+def test_conditional_logit_loglike_columns_offset_raises():
+    # 0.15.0 added the offset to the columns of the linear predictor
+    model = _logit_model(offset=np.linspace(-1, 1, 120))
+    with pytest.raises(ValueError, match="params is required to have ndim 1"):
+        model.loglike(np.array([[0.1, 0.5], [0.2, 0.5]]))

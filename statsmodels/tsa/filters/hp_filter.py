@@ -1,5 +1,7 @@
 from statsmodels.compat.scipy import dia_array, eye_array
 
+import warnings
+
 import numpy as np
 from scipy.sparse.linalg import spsolve
 
@@ -9,6 +11,7 @@ from statsmodels.tools._validation import (
     bool_like,
     float_like,
 )
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.filters.filtertools import CycleTrendResult
 from statsmodels.tsa.statespace.kalman_filter import KalmanFilter
 
@@ -26,6 +29,12 @@ def hpfilter(x, lamb=1600, one_sided=False):
         suggested for quarterly data. Ravn and Uhlig suggest using a value
         of 6.25 (1600/4**4) for annual data and 129600 (1600*3**4) for monthly
         data.
+
+        .. deprecated:: 0.16.0
+
+           0, with which the trend is x, is accepted with a FutureWarning by
+           the two-sided filter. It will raise a ValueError in statsmodels
+           0.18.
     one_sided : bool, optional
         If True, use the one-sided HP filter where the trend at time t only
         depends on the observations up to and including t. The default is the
@@ -136,12 +145,20 @@ def hpfilter(x, lamb=1600, one_sided=False):
     pw = PandasWrapper(x)
     x = array_like(x, "x", ndim=1)
     lamb = float_like(lamb, "lamb")
-    if not lamb > 0:
+    one_sided = bool_like(one_sided, "one_sided", strict=True)
+    if lamb == 0 and not one_sided:
+        # The solution is the series itself
+        warnings.warn(
+            "lamb=0 is deprecated and will raise a ValueError in statsmodels "
+            "0.18. The trend is x and the cycle is 0. Use a positive lamb.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+    elif not lamb > 0:
         # the smoothing penalty must be positive: lamb = 0 makes the trend
         # identical to the series and negative values solve a non-convex
         # system, so both silently degenerate
         raise ValueError(f"lamb must be a positive number, got {lamb}")
-    one_sided = bool_like(one_sided, "one_sided", strict=True)
     if one_sided:
         if x.shape[0] == 0:
             raise ValueError("x must not be empty when one_sided is True")

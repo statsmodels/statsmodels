@@ -22,6 +22,8 @@ Discovery Rate via Knockoffs.  Annals of Statistics 43:5.
 https://candes.su.domains/publications/downloads/FDR_regression.pdf
 """
 
+import warnings
+
 import numpy as np
 import pandas as pd
 
@@ -29,6 +31,7 @@ from statsmodels.iolib import summary2
 from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, match_by_labels, string_like
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 class RegressionFDR:
@@ -48,6 +51,11 @@ class RegressionFDR:
     method : str, optional
         The approach used to assess and control FDR, currently
         must be 'knockoff'.
+
+        .. deprecated:: 0.16.0
+
+           'knockoff' in another case, such as 'Knockoff', gives a
+           FutureWarning and will raise a ValueError in statsmodels 0.18.
     rng : int, array_like of int, numpy.random.Generator, numpy.random.RandomState, optional
         If `rng` is None, a new ``Generator`` is created using fresh
         entropy from the operating system. If `rng` is an int or array
@@ -87,13 +95,22 @@ class RegressionFDR:
 
         A `method` other than 'knockoff', a `design_method` other than
         'equi' or 'sdp' and any other keyword argument raise. Previously
-        `method` and unknown keyword arguments were ignored.
+        `method` and unknown keyword arguments were ignored. 'knockoff' in
+        another case gives a FutureWarning until statsmodels 0.18.
     """
 
     def __init__(self, endog, exog, regeffects, method="knockoff", rng=None, **kwargs):
 
         if method != "knockoff":
-            raise ValueError(f"method must be 'knockoff', got {method!r}")
+            if not (isinstance(method, str) and method.lower() == "knockoff"):
+                raise ValueError(f"method must be 'knockoff', got {method!r}")
+            warnings.warn(
+                f"method={method!r} is deprecated and will raise a ValueError "
+                "in statsmodels 0.18. The knockoff method is used. Pass "
+                "method='knockoff'.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         design_method = string_like(
             kwargs.pop("design_method", "equi"),
             "design_method",

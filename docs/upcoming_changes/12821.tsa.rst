@@ -1,0 +1,5 @@
+- State space models with a concentrated scale and exact diffuse
+  initialization can be filtered and smoothed with memory conservation, for
+  example ``SARIMAX.fit(low_memory=True)``, which raised a ``ValueError``.
+  With ``MEMORY_CONSERVE`` and a burn-in, ``llf`` no longer includes a term
+  for the burned periods. :pr:`12821`

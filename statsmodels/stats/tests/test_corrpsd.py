@@ -8,10 +8,12 @@ Author: Josef Perktold
 from statsmodels.compat.platform import PLATFORM_OSX
 from statsmodels.compat.scipy import RANDOM_STATE_RNG
 
+from pathlib import Path
 import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
+import pandas as pd
 import pytest
 from scipy import sparse
 
@@ -26,8 +28,13 @@ from statsmodels.stats.correlation_tools import (
     cov_nearest,
     cov_nearest_factor_homog,
 )
-from statsmodels.tools.sm_exceptions import IterationLimitWarning
+from statsmodels.tools.sm_exceptions import (
+    IterationLimitWarning,
+    SpecificationWarning,
+)
 from statsmodels.tools.testing import Holder, warns_or_none
+
+from .results.results_covariance_tools import results_r
 
 ITER_LIMIT = r"\s*Maximum iteration reached"
 
@@ -476,6 +483,39 @@ class TestCorrPSD1(CheckCorrPSDMixin):
         ).reshape(6, 6)
         cls.x = x
         cls.res = cov1_r
+
+
+def test_corr_clipped_r():
+    # R sfsmisc::posdefify(method="someEVadd"), whose eps.ev is relative to the
+    # largest eigenvalue: eps.ev = threshold / max(eigenvalues)
+    res = results_r["clip"]
+    corr = np.array(res["corr"])
+    for threshold, name in zip(res["threshold"], ["corr0", "corr1"], strict=True):
+        assert_allclose(corr_clipped(corr, threshold), res[name], rtol=1e-12)
+
+
+def test_cov_nearest_clipped_r():
+    # as test_corr_clipped_r, rescaled to the variances. min_diag=2 raises the
+    # variances -0.1 and 0.25, in R before the conversion to a correlation.
+    res = results_r["clip"]
+    cov = np.array(res["corr"]) * np.outer(res["sd"], res["sd"])
+    assert_allclose(cov_nearest(cov, threshold=0.05), res["cov1"], rtol=1e-12)
+    with pytest.warns(SpecificationWarning):
+        cov = cov_nearest(np.array(res["cov_neg"]), threshold=0.05, min_diag=2)
+    assert_allclose(cov, res["cov_min_diag"], rtol=1e-12)
+
+
+@pytest.mark.parametrize("rank", [1, 2, 3])
+def test_corr_nearest_factor_r(rank):
+    # R psych::fa(fm="minres"), for a target without exact factor structure
+    target = np.array(results_r["factor"]["corr"])
+    expected = np.array(results_r["factor"][f"fit{rank}"])
+    res = corr_nearest_factor(target, rank, rng=np.random.default_rng(0))
+    assert res.Converged
+    # the communalities, 1 - diag, are the diagonal of the R result
+    fitted = res.corr.to_matrix() - np.diag(res.corr.diag)
+    # atol: both are iterative optimizers, the largest difference is 2.2e-6
+    assert_allclose(fitted, expected, rtol=0, atol=5e-6)
 
 
 @pytest.mark.parametrize("threshold", [0, 1e-15, 1e-10, 1e-6])
@@ -1029,3 +1069,63 @@ class Test_Factor:
         fcor *= np.abs(fcor) >= 0.2
 
         assert_allclose(tcor.todense(), fcor, rtol=0.25, atol=1e-3)
+
+
+@pytest.mark.parametrize("use_sparse", [False, True])
+@pytest.mark.parametrize(
+    "rank, noise, first_row",
+    [
+        (
+            1,
+            0.8686818430532447,
+            [
+                1.1404778206158828,
+                0.56503759907924422,
+                -0.17488228981311343,
+                0.45532053570614212,
+                0.35029199933495608,
+            ],
+        ),
+        (
+            2,
+            0.50489485183262151,
+            [
+                1.3542527730728264,
+                0.60561604212987807,
+                0.43788360016288674,
+                0.67302653358813236,
+                0.14190691494985647,
+            ],
+        ),
+    ],
+)
+@pytest.mark.parametrize("units", [1e-3, 1, 1e3, 1e4])
+def test_cov_nearest_factor_homog_r(units, rank, noise, first_row, use_sparse):
+    # The closed form of probabilistic PCA (Tipping and Bishop 1999) with R
+    # prcomp: k is the mean of the discarded eigenvalues
+    # > pc <- prcomp(d[c("y1", "y2", "y3", "x1", "x2")])
+    # > s2 <- mean(pc$sdev[-seq_len(k)]^2)
+    # > load <- pc$rotation[, 1:k] %*% diag(sqrt(pc$sdev[1:k]^2 - s2), k)
+    # > tcrossprod(load) + s2 * diag(5)
+    data = pd.read_csv(Path(__file__).parent / "results" / "covariance_tools_data.csv")
+    cov = np.cov(data[["y1", "y2", "y3", "x1", "x2"]].to_numpy().T) * units**2
+    if use_sparse:
+        cov = sparse.csr_array(cov)
+    res = cov_nearest_factor_homog(cov, rank, rng=np.random.default_rng(0))
+    assert_allclose(res.diag, np.full(5, noise * units**2), rtol=1e-10)
+    assert_allclose(res.to_matrix()[0], np.multiply(first_row, units**2), rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "cov, noise",
+    [
+        # the unrestricted k is negative, k is kept positive
+        (np.diag([5.0, 1, -2, -3]), 5 * np.finfo(np.float64).eps),
+        # k is equal to the leading singular value
+        (2 * np.eye(5), 2.0),
+    ],
+)
+def test_cov_nearest_factor_homog_bounds(cov, noise):
+    res = cov_nearest_factor_homog(cov, 1, rng=np.random.default_rng(0))
+    assert_allclose(res.diag, noise, rtol=1e-12)
+    assert np.all(np.isfinite(res.to_matrix()))

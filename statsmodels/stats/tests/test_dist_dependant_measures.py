@@ -5,9 +5,10 @@ import pytest
 from scipy import stats
 from scipy.spatial.distance import pdist, squareform
 
-from statsmodels.datasets import get_rdataset
+from statsmodels.datasets import get_rdataset, macrodata
 from statsmodels.datasets.tests.test_utils import IGNORED_EXCEPTIONS, USES_NETWORK
 import statsmodels.stats.dist_dependence_measures as ddm
+from statsmodels.stats.tests.results.results_diagnostics import r_values
 
 
 def _permutation_statistics(x, y, n_perm, seed):
@@ -445,3 +446,62 @@ class TestDistDependenceMeasures:
 
     def test_dvar(self):
         assert_almost_equal(ddm.distance_variance(self.x), self.dvar_x_exp, 4)
+
+
+def _macro_xy():
+    d = macrodata.load_pandas().data
+    ggdp = 400 * np.diff(np.log(d["realgdp"].to_numpy()))
+    x = np.column_stack([ggdp, d["realint"].to_numpy()[:-1]])[:40]
+    return x, d[["infl", "tbilrate"]].to_numpy()[:40]
+
+
+@pytest.mark.parametrize("case, method", [("macro", "asym"), ("long", "auto")])
+def test_asymptotic_pvalue_r(case, method):
+    # R dcortools::distcov.test(method="conservativesz"), the test of Szekely,
+    # Rizzo and Bakirov (2007), which has a chi2(1) p-value for the square of
+    # the statistic here
+    if case == "macro":
+        x, y = _macro_xy()
+    else:
+        # more than 500 observations, method="auto" uses the asymptotic p-value
+        k = np.arange(1, 601)
+        x = np.cos(k)
+        y = np.cos(np.sqrt(2) * k) + 0.3 * x**2
+    _, pvalue, chosen = ddm.distance_covariance_test(x, y, method=method)
+    assert chosen == "asym"
+    expected = r_values("distance_covariance_test")[f"{case} asym"][1]
+    assert_allclose(pvalue, expected, rtol=1e-10)
+
+
+def test_permutation_pvalue_r():
+    # R energy::dcov.test with 199999 permutations
+    x, y = _macro_xy()
+    n_perm = 3999
+    stat, pvalue, _ = ddm.distance_covariance_test(
+        x, y, method="emp", B=n_perm, rng=np.random.default_rng(20261229)
+    )
+    expected = r_values("distance_covariance_test")["macro emp"]
+    assert_allclose(stat, expected[0], rtol=1e-10)
+    # 4 standard errors of the simulated p-value, about 0.014
+    std_err = np.sqrt(expected[1] * (1 - expected[1]) / n_perm)
+    assert_allclose(pvalue, expected[1], rtol=0, atol=4 * std_err)
+
+
+@pytest.mark.parametrize("which", ["x", "y"])
+def test_distance_statistics_non_numeric_with_distances_warns(which):
+    words = np.array("a bb ccc dddd eeeee ffffff a bbb cc ddddd".split())
+    length = np.array([len(w) for w in words], dtype=float)
+    dist = np.abs(length[:, None] - length[None, :])
+    other = length + np.random.default_rng(31).standard_normal(10)
+    if which == "x":
+        args, kwds = (words, other), {"x_dist": dist}
+        expected = ddm.distance_statistics(length, other)
+    else:
+        args, kwds = (other, words.tolist()), {"y_dist": dist}
+        expected = ddm.distance_statistics(other, length)
+    with pytest.warns(FutureWarning, match="will raise a ValueError"):
+        res = ddm.distance_statistics(*args, **kwds)
+    assert_allclose(res, expected)
+    # without the distances the observations are needed
+    with pytest.raises(ValueError, match="could not convert"):
+        ddm.distance_statistics(*args)

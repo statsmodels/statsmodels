@@ -1,0 +1,2 @@
+- ``statsmodels.compat.python`` no longer provides ``asstr`` and
+  ``asunicode``. These were not public API. :pr:`12064`

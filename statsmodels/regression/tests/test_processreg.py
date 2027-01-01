@@ -1130,6 +1130,24 @@ def test_arrays_drop_missing(k, nan_in, pandas):
         ProcessMLE(**arrays, missing="raise")
 
 
+def test_pvalues_conf_int():
+    # the normal distribution, as in summary and t_test
+    rng = np.random.default_rng(2873)
+    exog = np.ones((60, 1))
+    time = np.tile(np.arange(3.0), 20)
+    groups = np.repeat(np.arange(20), 3)
+    endog = 1 + rng.standard_normal(60)
+    res = ProcessMLE(endog, exog, exog, exog, None, time, groups).fit()
+
+    assert res.use_t is False
+    zvalues = res.params / res.bse
+    assert_allclose(res.pvalues, 2 * scipy.stats.norm.sf(np.abs(zvalues)), rtol=1e-12)
+    assert_allclose(res.pvalues, res.t_test(np.eye(3)).pvalue, rtol=1e-12)
+    half_width = scipy.stats.norm.ppf(0.975) * res.bse
+    expected = np.column_stack((res.params - half_width, res.params + half_width))
+    assert_allclose(res.conf_int(), expected, rtol=1e-12)
+
+
 def test_list_groups_str_and_time_drop_missing():
     arrays = _missing_arrays(1, False)
     nobs = arrays["endog"].shape[0]

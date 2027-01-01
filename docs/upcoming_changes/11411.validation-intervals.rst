@@ -6,6 +6,8 @@
   ``data`` as one variable, and a ``mean_null`` of the wrong shape raises
   instead of returning a wrong result. ``multipletests`` raises for a
   ``pvals`` that is not 1-d (2-d input gave wrong values) and for an unknown
-  ``method``. ``powerdiscrepancy`` and ``robust.scale.iqr`` raise a
+  ``method``, with a message that lists the accepted values instead of
+  ``method not recognized``.
+  ``powerdiscrepancy`` and ``robust.scale.iqr`` raise a
   ``TypeError`` that names ``axis`` if it is not an integer (``iqr`` still
   accepts a tuple of integers). :pr:`11411`

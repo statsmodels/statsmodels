@@ -426,6 +426,13 @@ class Factor(Model):
         ``maxiter`` given in `opt` is a stop without convergence, so that the
         optimizer is restarted after it too, unless `max_restarts` is 0.
 
+        For a correlation matrix that is unchanged when some variables are
+        exchanged, for example a constructed autoregressive or block matrix,
+        the default start has the same symmetry, and ML estimation can stop at
+        a saddle point of the likelihood although the optimizer reports
+        convergence.  For such a matrix, compare with a fit from a random
+        start, see `rng`.
+
         .. versionchanged:: 0.16.0
 
            The columns of the loadings are signed so that their sums are
@@ -1635,6 +1642,12 @@ class FactorResults:
             all variables or one value per variable.  The default, 0, is the
             excess kurtosis of the normal distribution.
 
+            .. deprecated:: 0.16.0
+
+               One value per variable as a row, such as a (1, k) array, gives
+               a ``FutureWarning`` and will raise a ``ValueError`` in
+               statsmodels 0.18.
+
         Returns
         -------
         ndarray
@@ -1677,8 +1690,16 @@ class FactorResults:
         .. [3] Silvey, S. D. (1959). The Lagrangian multiplier test. Annals of
            Mathematical Statistics, 30, 389-407.
         """
-        kurt = array_like(kurt, "kurt", maxdim=1)
         k_endog = self.uniqueness.shape[0]
+        if np.shape(kurt) == (1, k_endog):
+            warnings.warn(
+                "A row of kurt is deprecated and will raise a ValueError in "
+                "statsmodels 0.18. It is used as a 1-d array. Pass a 1-d kurt.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            kurt = array_like(kurt, "kurt", ndim=2)[0]
+        kurt = array_like(kurt, "kurt", maxdim=1)
         if kurt.shape[0] not in (1, k_endog):
             raise ValueError(
                 f"kurt must be a scalar or have one value per variable ({k_endog})"

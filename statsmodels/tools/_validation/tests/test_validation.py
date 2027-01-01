@@ -813,11 +813,7 @@ INTEGRAL_FLOATS = [
 ]
 # never integers, not even under the old rules
 NOT_INTEGERS = [
-    ("bool", True),
-    ("np.bool_", np.True_),
-    ("0-d bool array", np.array(True)),
-    ("bool Series", pd.Series([True])),
-    ("bool array", np.array([False])),
+    ("2 element bool array", np.array([True, False])),
     ("fraction", 3.2),
     ("float32 fraction", np.float32(3.2)),
     ("nearly integral", 1000 ** (1 / 3)),
@@ -848,6 +844,12 @@ DEPRECATED_INTEGERS = [
     ("1x1 DataFrame", pd.DataFrame([[3]]), 3, True),
     ("Decimal", Decimal(3), 3, False),
     ("Fraction", Fraction(6, 2), 3, False),
+    # bools are converted for now, also if strict
+    ("bool", True, 1, True),
+    ("np.bool_", np.True_, 1, True),
+    ("0-d bool array", np.array(True), 1, True),
+    ("bool Series", pd.Series([True]), 1, True),
+    ("bool array", np.array([False]), 0, True),
 ]
 
 
@@ -939,7 +941,7 @@ def test_required_int_like():
         assert required_int_like(np.int64(3), "value") == 3
     with pytest.warns(FutureWarning, match=REQUIRED_DEPRECATED):
         assert required_int_like(3.0, "value") == 3
-    for value, strict in ((3.0, True), (None, False), (np.True_, False)):
+    for value, strict in ((3.0, True), (None, False), ("3", False)):
         with (
             pytest.warns(FutureWarning, match=REQUIRED_DEPRECATED),
             pytest.raises(TypeError, match="value must be integer_like"),

@@ -1,0 +1,4 @@
+- ``get_prediction(which="linear", average=True)`` of GLM, the discrete models
+  and other likelihood models returns the average prediction, with
+  ``agg_weights`` if given. Both arguments were silently ignored and one
+  prediction for each observation was returned. :pr:`12737`

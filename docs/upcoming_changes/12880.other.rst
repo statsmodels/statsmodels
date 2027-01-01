@@ -1,0 +1,3 @@
+- ``summary_col`` takes the names in a ``regressor_order`` or ``fixed_effects``
+  that is a set, a dict or ``dict.keys()``, as 0.15 did, and also those of a
+  generator, which did not order the rows before. :pr:`12880`

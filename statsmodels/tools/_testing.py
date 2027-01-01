@@ -15,6 +15,24 @@ from numpy.testing import assert_, assert_allclose
 import pandas as pd
 
 
+def is_python_float(value):
+    """
+    Whether a value is a Python float and not a NumPy scalar
+
+    Parameters
+    ----------
+    value : object
+        The value to check.
+
+    Returns
+    -------
+    bool
+        True for a float, which includes the float subclass of the scalar
+        results, and False for ``np.float64`` and other NumPy scalars.
+    """
+    return isinstance(value, float) and not isinstance(value, np.generic)
+
+
 def check_ttest_tvalues(results):
     """
     Check that `t_test` gives the same results as params, bse, tvalues, ...
