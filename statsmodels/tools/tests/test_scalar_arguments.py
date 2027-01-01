@@ -68,8 +68,7 @@ FLOAT_CASES = [
     ("confint_effectsize_oneway nobs", lambda v: confint_effectsize_oneway(3.0, (2, 30), nobs=v), 33, POSITIVE),
     ("multinomial_proportions_confint", lambda v: multinomial_proportions_confint([10, 20, 30], alpha=v), 0.1, RANGE),
     ("proportions_ztest prop_var", lambda v: proportions_ztest(10, 50, value=0.2, prop_var=v), 0.3, [NAN, 1.0, -0.1, 1.5]),
-    # alpha=1 gives the estimate, with a FutureWarning
-    ("confint_proportions_2indep", lambda v: confint_proportions_2indep(10, 50, 15, 60, alpha=v), 0.1, [NAN, 0.0, -0.1, 1.5]),
+    ("confint_proportions_2indep", lambda v: confint_proportions_2indep(10, 50, 15, 60, alpha=v), 0.1, RANGE),
     ("GLM.fit scale", lambda v: GLM(COUNT_Y, X, family=sm.families.Poisson()).fit(scale=v), 1.5, POSITIVE),
     ("mad", lambda v: mad(SERIES, c=v), 0.6745, POSITIVE),
     ("iqr", lambda v: iqr(SERIES, c=v), 1.349, POSITIVE),

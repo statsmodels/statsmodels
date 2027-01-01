@@ -73,25 +73,23 @@ _ALTERNATIVE_ALIASES = {"2s": "two-sided"}
 _POWER_ROOT_TOL = 1e-4
 
 
-def _check_alpha(alpha, nan_ok=True):
+def _check_alpha(alpha):
     """
     Check that alpha is strictly between 0 and 1
 
-    An `alpha` of exactly 0 or 1 is deprecated, and with `nan_ok` also nan
-    elements of an array `alpha` next to other elements.
+    nan elements of an array `alpha` next to other elements are deprecated.
     """
     values = np.asarray(alpha)
     inside = np.greater(values, 0) & np.less(values, 1)
     if np.all(inside):
         return
-    missing = np.isnan(values) & nan_ok
-    edge = (values == 0) | (values == 1)
-    if np.all(missing) or not np.all(inside | edge | missing):
+    missing = np.isnan(values)
+    if np.all(missing) or not np.all(inside | missing):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     warnings.warn(
-        "alpha equal to 0 or 1, or with nan elements, is deprecated and will raise "
-        "a ValueError in statsmodels 0.18. The power is 0 or 1 at alpha 0 or 1, and "
-        "nan for nan elements. Use alpha strictly between 0 and 1.",
+        "A nan element of alpha is deprecated and will raise a ValueError in "
+        "statsmodels 0.18. The power of this element is nan. Remove nan "
+        "elements.",
         FutureWarning,
         stacklevel=_stacklevel_outside_statsmodels(),
     )
@@ -216,11 +214,7 @@ def nct_sf(x, df, nc):
        give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
        is released.
     """
-    # np.negative rejects bool, also in a list
-    x, nc = (
-        _to_float(np.asarray(v) if isinstance(v, (bool, list, tuple)) else v)
-        for v in (x, nc)
-    )
+    x, nc = _to_float(x), _to_float(nc)
     return nct_cdf(np.negative(x), df, np.negative(nc))
 
 
@@ -405,11 +399,6 @@ def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
     alpha : float or array_like in interval (0,1)
         Significance level, e.g., 0.05, is the probability of a type I
         error, that is wrong rejections if the Null Hypothesis is true.
-
-        .. deprecated:: 0.16.0
-
-           An `alpha` of exactly 0 or 1 is deprecated and will raise a
-           ``ValueError`` in statsmodels 0.18. Until then the power is 0 or 1.
     df : int, float or array_like, optional
         Degrees of freedom. By default this is None, and ``df = nobs - 1``
         is used. The power is nan where ``df`` is not positive.
@@ -451,7 +440,8 @@ def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
         df = PandasWrapper(df).wrap(
             array_like(df, "df", dtype=np.floating, mindim=0, allow_complex=False)
         )
-    _check_alpha(alpha, nan_ok=False)
+    if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     d = effect_size
     if df is None:
         df = nobs - 1
@@ -521,9 +511,9 @@ def normal_power(effect_size, nobs, alpha, alternative="two-sided", sigma=1.0):
 
         .. deprecated:: 0.16.0
 
-           An `alpha` of exactly 0 or 1 is deprecated and will raise a
-           ``ValueError`` in statsmodels 0.18. Until then the power is 0 or 1. The
-           same holds for nan elements of an array `alpha`, whose power is nan.
+           nan elements of an array `alpha` next to other elements are
+           deprecated and will raise a ``ValueError`` in statsmodels 0.18.
+           Until then their power is nan.
     alternative : {'two-sided', 'larger', 'smaller'}, optional
         extra argument to choose whether the power is calculated for a
         two-sided (default) or one sided test. The one-sided test can be
@@ -615,9 +605,9 @@ def normal_power_het(
 
         .. deprecated:: 0.16.0
 
-           An `alpha` of exactly 0 or 1 is deprecated and will raise a
-           ``ValueError`` in statsmodels 0.18. Until then the power is 0 or 1. The
-           same holds for nan elements of an array `alpha`, whose power is nan.
+           nan elements of an array `alpha` next to other elements are
+           deprecated and will raise a ``ValueError`` in statsmodels 0.18.
+           Until then their power is nan.
     std_null : float or array_like, optional
         standard deviation under the Null hypothesis without division by
         sqrt(nobs)
@@ -1150,9 +1140,9 @@ def ftest_anova_power(effect_size, nobs, alpha, k_groups=2, df=None):
 
         .. deprecated:: 0.16.0
 
-           An `alpha` of exactly 0 or 1 is deprecated and will raise a
-           ``ValueError`` in statsmodels 0.18. Until then the power is 0 or 1. The
-           same holds for nan elements of an array `alpha`, whose power is nan.
+           nan elements of an array `alpha` next to other elements are
+           deprecated and will raise a ``ValueError`` in statsmodels 0.18.
+           Until then their power is nan.
     k_groups : int or array_like, optional
         Number of groups in the one-way ANOVA. Default is 2.
     df : None
@@ -1233,9 +1223,9 @@ def ftest_power(effect_size, df2, df1, alpha, ncc=1):
 
         .. deprecated:: 0.16.0
 
-           An `alpha` of exactly 0 or 1 is deprecated and will raise a
-           ``ValueError`` in statsmodels 0.18. Until then the power is 0 or 1. The
-           same holds for nan elements of an array `alpha`, whose power is nan.
+           nan elements of an array `alpha` next to other elements are
+           deprecated and will raise a ``ValueError`` in statsmodels 0.18.
+           Until then their power is nan.
     ncc : int, optional
         degrees of freedom correction for non-centrality parameter.
         see Notes
@@ -1343,9 +1333,9 @@ def ftest_power_f2(effect_size, df_num, df_denom, alpha, ncc=1):
 
         .. deprecated:: 0.16.0
 
-           An `alpha` of exactly 0 or 1 is deprecated and will raise a
-           ``ValueError`` in statsmodels 0.18. Until then the power is 0 or 1. The
-           same holds for nan elements of an array `alpha`, whose power is nan.
+           nan elements of an array `alpha` next to other elements are
+           deprecated and will raise a ``ValueError`` in statsmodels 0.18.
+           Until then their power is nan.
     ncc : int, optional
         degrees of freedom correction for non-centrality parameter.
         see Notes
@@ -1421,27 +1411,6 @@ def ftest_power_f2(effect_size, df_num, df_denom, alpha, ncc=1):
 
 # class based implementation
 # --------------------------
-
-
-class _SolvedValue(float):
-    """
-    A solution of solve_power
-
-    solve_power used to return an array with one element if fsolve found the
-    solution. Indexing the float, as one could index that array, is deprecated.
-    """
-
-    __slots__ = ()
-
-    def __getitem__(self, index):
-        warnings.warn(
-            "Indexing the result of solve_power is deprecated and will raise a "
-            "TypeError in statsmodels 0.18. The result is a float, use it without "
-            "an index.",
-            FutureWarning,
-            stacklevel=_stacklevel_outside_statsmodels(),
-        )
-        return np.array([float(self)])[index]
 
 
 class Power:
@@ -1547,11 +1516,6 @@ class Power:
 
         Notes
         -----
-        .. deprecated:: 0.16.0
-
-           Indexing the returned float, such as ``value[0]``, is deprecated and
-           will raise a ``TypeError`` in statsmodels 0.18.
-
         This method attaches the following to the instance:
 
         cache_fit_res : list
@@ -1629,10 +1593,6 @@ class Power:
 
         def func(x):
             kwds[key] = x
-            if np.any(np.isin(kwds.get("alpha"), (0, 1))):
-                # the power is 0 or 1 whatever the other arguments are, so there
-                # is nothing to solve. power() only warns for these levels
-                raise ValueError("alpha must be in the range (0, 1)")
             fval = self._power_identity(**kwds)
             self._counter += 1
             # print self._counter,
@@ -1744,10 +1704,6 @@ class Power:
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
             val = np.nan
-        else:
-            # a float that can still be indexed, as the array that fsolve
-            # returned until 0.15
-            val = _SolvedValue(val)
 
         # attach fit_res, for reading only, should be needed only for debugging
         fit_res.insert(0, success)
@@ -1945,11 +1901,6 @@ class TTestPower(Power):
         alpha : float or array_like in interval (0,1)
             significance level, e.g., 0.05, is the probability of a type I
             error, that is wrong rejections if the Null Hypothesis is true.
-
-            .. deprecated:: 0.16.0
-
-               An `alpha` of exactly 0 or 1 is deprecated and will raise a
-               ``ValueError`` in statsmodels 0.18. Until then the power is 0 or 1.
         df : int or float, optional
             degrees of freedom. By default this is None, and the df from the
             one sample or paired ttest is used, ``df = nobs1 - 1``
@@ -1976,6 +1927,8 @@ class TTestPower(Power):
             always=True,
         )
         effect_size, nobs, alpha, df = match.arrays
+        if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
         # for debugging
         # print 'calling ttest power with', (effect_size, nobs, alpha, df, alternative)
         res = ttest_power(effect_size, nobs, alpha, df=df, alternative=alternative)
@@ -2032,11 +1985,6 @@ class TTestPower(Power):
         value : float
             The value of the parameter that was set to None in the call. The
             value solves the power equation given the remaining parameters.
-
-            .. deprecated:: 0.16.0
-
-               Indexing the float, such as ``value[0]``, is deprecated and
-               will raise a ``TypeError`` in statsmodels 0.18.
 
         Notes
         -----
@@ -2135,11 +2083,6 @@ class TTestIndPower(Power):
         alpha : float in interval (0,1)
             significance level, e.g., 0.05, is the probability of a type I
             error, that is wrong rejections if the Null Hypothesis is true.
-
-            .. deprecated:: 0.16.0
-
-               An `alpha` of exactly 0 or 1 is deprecated and will raise a
-               ``ValueError`` in statsmodels 0.18. Until then the power is 0 or 1.
         ratio : float or array_like, optional
             ratio of the number of observations in sample 2 relative to
             sample 1. see description of nobs1. ``ratio`` must be
@@ -2311,11 +2254,6 @@ class TTestIndPower(Power):
             The value of the parameter that was set to None in the call. The
             value solves the power equation given the remaining parameters.
 
-            .. deprecated:: 0.16.0
-
-               Indexing the float, such as ``value[0]``, is deprecated and
-               will raise a ``TypeError`` in statsmodels 0.18.
-
         Raises
         ------
         ValueError
@@ -2414,9 +2352,9 @@ class NormalIndPower(Power):
 
             .. deprecated:: 0.16.0
 
-               An `alpha` of exactly 0 or 1 is deprecated and will raise a
-               ``ValueError`` in statsmodels 0.18. Until then the power is 0 or 1. The
-               same holds for nan elements of an array `alpha`, whose power is nan.
+               nan elements of an array `alpha` next to other elements are
+               deprecated and will raise a ``ValueError`` in statsmodels 0.18.
+               Until then their power is nan.
         ratio : float or array_like, optional
             ratio of the number of observations in sample 2 relative to
             sample 1. see description of nobs1. ``ratio`` must be
@@ -2547,11 +2485,6 @@ class NormalIndPower(Power):
             The value of the parameter that was set to None in the call. The
             value solves the power equation given the remaining parameters.
 
-            .. deprecated:: 0.16.0
-
-               Indexing the float, such as ``value[0]``, is deprecated and
-               will raise a ``TypeError`` in statsmodels 0.18.
-
         Raises
         ------
         ValueError
@@ -2676,9 +2609,9 @@ class FTestPower(Power):
 
             .. deprecated:: 0.16.0
 
-               An `alpha` of exactly 0 or 1 is deprecated and will raise a
-               ``ValueError`` in statsmodels 0.18. Until then the power is 0 or 1. The
-               same holds for nan elements of an array `alpha`, whose power is nan.
+               nan elements of an array `alpha` next to other elements are
+               deprecated and will raise a ``ValueError`` in statsmodels 0.18.
+               Until then their power is nan.
         ncc : int, optional
             degrees of freedom correction for non-centrality parameter.
             see Notes
@@ -2793,11 +2726,6 @@ class FTestPower(Power):
             The value of the parameter that was set to None in the call. The
             value solves the power equation given the remaining parameters.
 
-            .. deprecated:: 0.16.0
-
-               Indexing the float, such as ``value[0]``, is deprecated and
-               will raise a ``TypeError`` in statsmodels 0.18.
-
 
         Notes
         -----
@@ -2902,9 +2830,9 @@ class FTestPowerF2(Power):
 
             .. deprecated:: 0.16.0
 
-               An `alpha` of exactly 0 or 1 is deprecated and will raise a
-               ``ValueError`` in statsmodels 0.18. Until then the power is 0 or 1. The
-               same holds for nan elements of an array `alpha`, whose power is nan.
+               nan elements of an array `alpha` next to other elements are
+               deprecated and will raise a ``ValueError`` in statsmodels 0.18.
+               Until then their power is nan.
         ncc : int, optional
             Degrees of freedom correction for non-centrality parameter.
             see Notes
@@ -3006,11 +2934,6 @@ class FTestPowerF2(Power):
             The value of the parameter that was set to None in the call. The
             value solves the power equation given the remaining parameters.
 
-            .. deprecated:: 0.16.0
-
-               Indexing the float, such as ``value[0]``, is deprecated and
-               will raise a ``TypeError`` in statsmodels 0.18.
-
 
         Notes
         -----
@@ -3070,9 +2993,9 @@ class FTestAnovaPower(Power):
 
             .. deprecated:: 0.16.0
 
-               An `alpha` of exactly 0 or 1 is deprecated and will raise a
-               ``ValueError`` in statsmodels 0.18. Until then the power is 0 or 1. The
-               same holds for nan elements of an array `alpha`, whose power is nan.
+               nan elements of an array `alpha` next to other elements are
+               deprecated and will raise a ``ValueError`` in statsmodels 0.18.
+               Until then their power is nan.
         k_groups : int or float
             number of groups in the ANOVA or k-sample comparison. Default is 2.
 
@@ -3147,11 +3070,6 @@ class FTestAnovaPower(Power):
             The value of the parameter that was set to None in the call. The
             value solves the power equation given the remaining parameters.
 
-            .. deprecated:: 0.16.0
-
-               Indexing the float, such as ``value[0]``, is deprecated and
-               will raise a ``TypeError`` in statsmodels 0.18.
-
 
         Notes
         -----
@@ -3217,10 +3135,6 @@ class FTestAnovaPower(Power):
                 k_groups=k_groups,
                 power=power,
             )
-
-        if np.any(np.isin(alpha, (0, 1))):
-            # there is no equation to solve, and power() would only warn
-            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
         # Cohen's f is not bounded by 1. The power increases with f, so the
         # upper bound is doubled until the power at it exceeds the target.
@@ -3344,11 +3258,6 @@ class GofChisquarePower(Power):
         value : float
             The value of the parameter that was set to None in the call. The
             value solves the power equation given the remaining parameters.
-
-            .. deprecated:: 0.16.0
-
-               Indexing the float, such as ``value[0]``, is deprecated and
-               will raise a ``TypeError`` in statsmodels 0.18.
 
 
         Notes

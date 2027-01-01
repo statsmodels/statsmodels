@@ -276,9 +276,8 @@ def proportion_confint(
 
         .. deprecated:: 0.16.0
 
-           An array ``alpha``, and an ``alpha`` of 0 or 1 where the limit of the
-           interval exists, are deprecated and will raise a ``ValueError`` in
-           statsmodels 0.18.
+           An ``alpha`` of 0 or 1 where the limit of the interval exists is
+           deprecated and will raise a ``ValueError`` in statsmodels 0.18.
     method : {"normal", "agresti_coull", "beta", "wilson", "jeffreys", "binom_test"}, optional
         default: "normal"
         method to use for confidence interval. Supported methods:
@@ -411,21 +410,7 @@ def proportion_confint(
         lower=False,
     )
     two_sided = alternative == "two-sided"
-    if not is_scalar and np.ndim(alpha) > 0 and np.size(alpha) > 1:
-        alpha_a = np.asarray(alpha)
-        if not isinstance(alpha, (np.ndarray, pd.Series)) or not np.all(
-            (alpha_a > 0) & (alpha_a < 1)
-        ):
-            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
-        warnings.warn(
-            "An array alpha is deprecated and will raise a ValueError in "
-            "statsmodels 0.18. It is broadcast against count and nobs. Call "
-            "proportion_confint once for each alpha.",
-            FutureWarning,
-            stacklevel=_stacklevel_outside_statsmodels(),
-        )
-        alpha = alpha_a
-    elif not 0 < alpha < 1:
+    if not 0 < alpha < 1:
         # 1 and 0 are the limits of the intervals that exist there
         exact = (
             method[:4] == "jeff"
@@ -972,9 +957,10 @@ def samplesize_confint_proportion(proportion, half_length, alpha=0.05, method="n
     ------
     ValueError
         If a value of ``alpha`` is not in (0, 1), a value of ``half_length``
-        is zero or nan, or a value of ``proportion`` is not in [0, 1]. The
-        check of ``alpha`` also rejects nan. NumPy raises a ``ValueError`` if
-        an argument, for example a string, cannot be converted to float.
+        is not positive, or a value of ``proportion`` is not in [0, 1]. The
+        checks of ``alpha`` and ``half_length`` also reject nan. NumPy raises a
+        ``ValueError`` if an argument, for example a string, cannot be
+        converted to float.
     TypeError
         If ``proportion``, ``half_length`` or ``alpha`` is None.
     NotImplementedError
@@ -1011,9 +997,9 @@ def samplesize_confint_proportion(proportion, half_length, alpha=0.05, method="n
 
     .. deprecated:: 0.16.0
 
-       A negative ``half_length``, nan elements of ``proportion`` next to
-       other values, and a ``proportion`` above 1 by rounding error are
-       deprecated and will raise a ``ValueError`` in statsmodels 0.18.
+       nan elements of ``proportion`` next to other values, and a
+       ``proportion`` above 1 by rounding error are deprecated and will raise a
+       ``ValueError`` in statsmodels 0.18.
 
     .. versionchanged:: 0.16.0
 
@@ -1054,19 +1040,8 @@ def samplesize_confint_proportion(proportion, half_length, alpha=0.05, method="n
     # the np.all form is vector safe and rejects nan
     if not np.all(np.greater(alpha_a, 0) & np.less(alpha_a, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
-    negative = not np.all(np.greater(half_length_a, 0))
-    if negative:
-        # the formula uses the square of half_length
-        if not np.all(np.abs(half_length_a) > 0):
-            raise ValueError(f"half_length must be positive, got {half_length}")
-        warnings.warn(
-            "A negative half_length is deprecated and will raise a ValueError "
-            "in statsmodels 0.18. The absolute value is used. Pass a positive "
-            "half_length.",
-            FutureWarning,
-            stacklevel=_stacklevel_outside_statsmodels(),
-        )
-        half_length_a = np.abs(half_length_a)
+    if not np.all(np.greater(half_length_a, 0)):
+        raise ValueError(f"half_length must be positive, got {half_length}")
     missing = np.isnan(proportion_a)
     inside = np.greater_equal(proportion_a, 0) & np.less_equal(proportion_a, 1)
     if not np.all(inside):
@@ -1095,7 +1070,7 @@ def samplesize_confint_proportion(proportion, half_length, alpha=0.05, method="n
     pandas_types = (pd.Series, pd.DataFrame)
     q_ = proportion if isinstance(proportion, pandas_types) else proportion_a
     if isinstance(half_length, pandas_types):
-        half_length_a = np.abs(half_length)
+        half_length_a = half_length
     if method == "normal":
         n = q_ * (1 - q_) / (half_length_a / stats.norm.isf(alpha_a / 2.0)) ** 2
     else:
@@ -1428,9 +1403,9 @@ def binom_tost_reject_interval(low, upp, nobs, alpha=0.05):
     -----
     .. deprecated:: 0.16.0
 
-       ``low`` equal to ``upp``, ``nobs=0``, and nan elements of ``low``,
-       ``upp`` or ``nobs`` next to other values are deprecated and will raise a
-       ``ValueError`` in statsmodels 0.18.
+       ``nobs=0``, and nan elements of ``low``, ``upp`` or ``nobs`` next to
+       other values are deprecated and will raise a ``ValueError`` in
+       statsmodels 0.18.
 
     .. versionchanged:: 0.16.0
 
@@ -1459,7 +1434,7 @@ def binom_tost_reject_interval(low, upp, nobs, alpha=0.05):
     nobs = _check_complex(nobs, "nobs")
     alpha = _check_complex(alpha, "alpha")
     margin_nan = _isnan(low) | _isnan(upp)
-    if _all_of(margin_nan) or not np.all(np.less_equal(low, upp) | margin_nan):
+    if _all_of(margin_nan) or not np.all(np.less(low, upp) | margin_nan):
         raise ValueError(
             f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
         )
@@ -1468,17 +1443,12 @@ def binom_tost_reject_interval(low, upp, nobs, alpha=0.05):
     nobs_nan = _isnan(nobs)
     if _all_of(nobs_nan) or not np.all(np.greater_equal(nobs, 0) | nobs_nan):
         raise ValueError(f"nobs must be positive, got {nobs}")
-    if (
-        np.any(margin_nan)
-        or np.any(nobs_nan)
-        or np.any(np.equal(low, upp))
-        or np.any(np.equal(nobs, 0))
-    ):
+    if np.any(margin_nan) or np.any(nobs_nan) or np.any(np.equal(nobs, 0)):
         warnings.warn(
-            "low equal to upp, nobs=0 and nan elements of low, upp or nobs are "
-            "deprecated and will raise a ValueError in statsmodels 0.18. The "
-            "bounds of a nan element are nan. Use low < upp and a positive "
-            "nobs.",
+            "nobs=0 and nan elements of low, upp or nobs are deprecated and "
+            "will raise a ValueError in statsmodels 0.18. The rejection region "
+            "without data is empty, the bounds of a nan element are nan. Use a "
+            "positive nobs.",
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
         )
@@ -1652,9 +1622,8 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
     -----
     .. deprecated:: 0.16.0
 
-       ``nobs=0``, and nan elements of ``nobs`` or ``prop`` next to other
-       values, are deprecated and will raise a ``ValueError`` in statsmodels
-       0.18.
+       nan elements of ``prop`` next to other values are deprecated and will
+       raise a ``ValueError`` in statsmodels 0.18.
 
     This uses scipy.stats.binomtest for the two-sided alternative. The
     p-value is NaN if `count` or `nobs` is not integral. Floats with an
@@ -1707,38 +1676,26 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
         raise ValueError("p must be in range [0,1]")
     if np.any(np.less(count, 0)):
         raise ValueError("count must be non-negative")
-    nobs_nan = _isnan(nobs)
-    if (
-        _all_of(nobs_nan)
-        or not np.all(np.greater_equal(nobs, 0) | nobs_nan)
-        or np.any(np.equal(nobs, 0) & np.greater(count, 0))
-    ):
+    if not np.all(np.greater(nobs, 0)):
         raise ValueError("nobs must be positive")
     if np.any(np.greater(count, nobs)):
         raise ValueError("count must not exceed nobs")
-    # an element with a nan p-value or, if one-sided and nobs=0, a p-value of 1
-    empty = np.equal(nobs, 0)
-    unusable = prop_nan | nobs_nan | (empty & (alternative == "two-sided"))
-    if _all_of(unusable):
-        if np.all(empty | nobs_nan):
-            raise ValueError("nobs must be positive")
-        raise ValueError("p must be in range [0,1]")
-    if np.any(empty) or np.any(prop_nan) or np.any(nobs_nan):
+    if np.any(prop_nan):
+        # test_poisson_2indep computes prop from value and exposure
         warnings.warn(
-            "nobs=0 and nan elements of nobs or prop are deprecated and will "
-            "raise a ValueError in statsmodels 0.18. The p-value of a nan "
-            "element is nan, and without data it is 1 if one-sided and nan if "
-            "two-sided. Remove these elements.",
+            "A nan element of the proportion under the null hypothesis (prop "
+            "of binom_test, low or upp of binom_tost, value or exposure of "
+            "test_poisson_2indep) is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. The p-value of this element is nan. Remove nan "
+            "elements.",
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     if alternative == "two-sided":
-        if np.any(unusable):
+        if np.any(prop_nan):
             # binomtest raises for these, their p-values are set to nan below
-            count = np.where(unusable, 0, count)
-            nobs = np.where(unusable, 1, nobs)
-            prop = np.where(unusable, 0.5, prop)
+            prop = np.where(prop_nan, 0.5, prop)
         if SP_LT_118:
             # binomtest accepts only scalars, and only integers for k and n
             pval = np.vectorize(_binomtest_pvalue, otypes=[float])(
@@ -1752,8 +1709,8 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
                 n=np.asarray(nobs, dtype=np.float64),
                 p=np.asarray(prop, dtype=np.float64),
             ).pvalue
-        if np.any(unusable):
-            pval = np.where(unusable, np.nan, pval)[()]
+        if np.any(prop_nan):
+            pval = np.where(prop_nan, np.nan, pval)[()]
     elif alternative == "larger":
         # count - 1 of an unsigned integer count of 0 wraps around
         pval = stats.binom.sf(np.subtract(_to_float(count), 1), nobs, prop)
@@ -1799,9 +1756,9 @@ def power_binom_tost(low, upp, nobs, p_alt=None, alpha=0.05):
     -----
     .. deprecated:: 0.16.0
 
-       Elements with ``low`` equal to ``upp`` or ``nobs=0``, which have a power
-       of zero, and nan elements of ``low``, ``upp``, ``nobs`` or ``p_alt`` are
-       deprecated and will raise a ``ValueError`` in statsmodels 0.18.
+       Elements with ``nobs=0``, which have a power of zero, and nan elements
+       of ``low``, ``upp``, ``nobs`` or ``p_alt`` are deprecated and will raise
+       a ``ValueError`` in statsmodels 0.18.
 
     The power is the probability of the rejection region of the exact
     equivalence test under the alternative. The rejection region can be
@@ -1852,11 +1809,7 @@ def power_binom_tost(low, upp, nobs, p_alt=None, alpha=0.05):
                 FutureWarning,
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
-    # only some elements can have an empty equivalence region or no data
-    if _all_of(np.equal(low, upp)):
-        raise ValueError(
-            f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
-        )
+    # only some elements can have no data
     if _all_of(np.equal(nobs, 0)):
         raise ValueError(f"nobs must be positive, got {nobs}")
     x_low, x_upp = binom_tost_reject_interval(low, upp, nobs, alpha=alpha)
@@ -1995,10 +1948,9 @@ def power_ztost_prop(
     -----
     .. deprecated:: 0.16.0
 
-       ``low`` equal to ``upp``, ``alpha`` of 0 or 1, and elements of ``nobs``
-       that are 0 or nan and nan elements of ``low`` or ``upp`` next to other
-       values are deprecated and will raise a ``ValueError`` in statsmodels
-       0.18.
+       ``alpha`` of 0 or 1, and elements of ``nobs`` that are 0 or nan and nan
+       elements of ``low`` or ``upp`` next to other values are deprecated and
+       will raise a ``ValueError`` in statsmodels 0.18.
 
     In small samples the power for the ``discrete`` version, has a sawtooth
     pattern as a function of the number of observations. As a consequence,
@@ -2062,7 +2014,7 @@ def power_ztost_prop(
     alpha = _check_complex(alpha, "alpha")
     variance_prop = _check_complex(variance_prop, "variance_prop")
     margin_nan = _isnan(low) | _isnan(upp)
-    if _all_of(margin_nan) or not np.all(np.less_equal(low, upp) | margin_nan):
+    if _all_of(margin_nan) or not np.all(np.less(low, upp) | margin_nan):
         raise ValueError(
             f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
         )
@@ -2115,25 +2067,17 @@ def power_ztost_prop(
     undefined = alpha_end & np.isnan(power) & ~(margin_nan | nobs_nan | empty)
     if np.any(undefined):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
-    # a continuity correction can give power to an empty equivalence region
-    equal = np.equal(low, upp) & np.less(alpha, 0.5) & ~(nobs_nan | empty)
-    if np.any(equal & (power > _ROUNDING_TOL)):
-        raise ValueError(
-            f"the equivalence interval must satisfy low < upp, got low={low}, "
-            f"upp={upp}"
-        )
     if (
         np.any(margin_nan)
         or np.any(nobs_nan)
         or np.any(empty)
-        or np.any(np.equal(low, upp))
         or np.any(alpha_end)
     ):
         warnings.warn(
-            "low equal to upp, alpha equal to 0 or 1, and nobs=0 or nan "
-            "elements of low, upp or nobs are deprecated and will raise a "
-            "ValueError in statsmodels 0.18. The power is 0 for low equal to "
-            "upp, 0 or 1 at alpha 0 or 1, and nan for nobs=0 and nan elements.",
+            "alpha equal to 0 or 1, and nobs=0 or nan elements of low, upp or "
+            "nobs are deprecated and will raise a ValueError in statsmodels "
+            "0.18. The power is 0 or 1 at alpha 0 or 1, and nan for nobs=0 and "
+            "nan elements.",
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
         )
@@ -2436,9 +2380,9 @@ def proportions_ztost(count, nobs, low, upp, prop_var="sample"):
 
     .. deprecated:: 0.16.0
 
-       ``low`` equal to ``upp``, ``low`` or ``upp`` outside [0, 1] with one
-       sample, and ``upp=1`` with ``prop_var='limits'`` are deprecated and will
-       raise a ``ValueError`` in statsmodels 0.18.
+       ``low`` equal to ``upp``, and ``low`` or ``upp`` outside [0, 1] with one
+       sample, are deprecated and will raise a ``ValueError`` in statsmodels
+       0.18.
     """
     # more than two samples raise NotImplementedError in proportions_ztest,
     # without pairing the labels first
@@ -2483,24 +2427,6 @@ def proportions_ztost(count, nobs, low, upp, prop_var="sample"):
             f"got {prop_var!r}"
         )
 
-    # the variance at a limit of 1 is zero, so that the statistic of the upper
-    # test is -inf if not all trials are successes
-    upp_is_one = (
-        prop_var == "limits"
-        and np.ndim(upp) == 0
-        and upp == 1
-        and np.all(np.less(count, nobs))
-    )
-    if upp_is_one:
-        warnings.warn(
-            "upp=1 with prop_var='limits' is deprecated and will raise a "
-            "ValueError in statsmodels 0.18. The p-value of the upper test is "
-            "0. Use prop_var='sample'.",
-            FutureWarning,
-            stacklevel=_stacklevel_outside_statsmodels(),
-        )
-        prop_var_upp = False
-
     # the inputs are paired already, so that proportions_ztest does not pair
     # them again or warn
     with _inputs_paired(not matched):
@@ -2510,20 +2436,17 @@ def proportions_ztost(count, nobs, low, upp, prop_var="sample"):
         tt2 = proportions_ztest(
             count, nobs, alternative="smaller", prop_var=prop_var_upp, value=upp
         )
-    if upp_is_one:
-        stat = np.full_like(tt2[0], -np.inf, dtype=float)[()]
-        tt2 = (stat, np.zeros_like(tt2[1])[()])
     pvalue = np.maximum(tt1[1], tt2[1])
     # a deprecated limit must not go with a nan p-value, e.g., 0/0 for count=0
-    # at a limit of 0
-    deprecated = upp_is_one or np.any(
-        np.equal(low, upp) | np.less(low, 0) | np.greater(upp, 1)
+    # at a limit of 0. With two samples, limits are differences in [-1, 1]
+    deprecated = np.any(np.equal(low, upp)) or (
+        np.broadcast(count, nobs).size == 1
+        and np.any(np.less(low, 0) | np.greater(upp, 1))
     )
-    missing = _isnan(low) | _isnan(upp) | _isnan(count) | _isnan(nobs)
-    if deprecated and np.any(np.isnan(pvalue) & ~missing):
+    if deprecated and np.any(np.isnan(pvalue) & ~(_isnan(low) | _isnan(upp))):
         raise ValueError(
             "the test is undefined, the equivalence interval must satisfy "
-            f"0 <= low < upp <= 1, got low={low}, upp={upp}"
+            f"low < upp, got low={low}, upp={upp}"
         )
     return (
         pvalue,
@@ -2648,34 +2571,6 @@ def proportions_chisquare(count, nobs, value=None):
     return chi2stat, pval, (table, expected)
 
 
-def _pairwise_chisquare(count, nobs, all_pairs):
-    """
-    p-values of proportions_chisquare for pairs of samples
-
-    A pair with an empty sample, nobs=0, has a nan p-value, which is
-    deprecated.
-    """
-    empty = (count == 0) & (nobs == 0)
-    skip = [bool(empty[list(pair)].any()) for pair in all_pairs]
-    if all(skip):
-        # no pair can be tested, proportions_chisquare raises
-        skip = [False] * len(all_pairs)
-    elif any(skip):
-        warnings.warn(
-            "A sample with nobs=0 is deprecated and will raise a ValueError in "
-            "statsmodels 0.18. The p-values of the pairs with this sample are "
-            "nan. Remove empty samples.",
-            FutureWarning,
-            stacklevel=_stacklevel_outside_statsmodels(),
-        )
-    return [
-        np.nan
-        if skipped
-        else proportions_chisquare(count[list(pair)], nobs[list(pair)])[1]
-        for pair, skipped in zip(all_pairs, skip, strict=True)
-    ]
-
-
 def proportions_chisquare_allpairs(count, nobs, multitest_method="hs"):
     """
     Chisquare test of proportions for all pairs of k samples
@@ -2712,11 +2607,6 @@ def proportions_chisquare_allpairs(count, nobs, multitest_method="hs"):
        Complex ``count`` and ``nobs`` with a nonzero imaginary part are deprecated and
        give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
        is released.
-
-    .. deprecated:: 0.16.0
-
-       A sample with ``nobs=0``, whose pairs have a nan p-value, is deprecated
-       and will raise a ``ValueError`` in statsmodels 0.18.
     """
     count, nobs = _match_elementwise(
         count, nobs, names=["count", "nobs"], func="proportions_chisquare_allpairs"
@@ -2725,7 +2615,10 @@ def proportions_chisquare_allpairs(count, nobs, multitest_method="hs"):
     nobs = np.broadcast_to(np.asarray(nobs), count.shape)
     # all_pairs = lmap(list, lzip(*np.triu_indices(4, 1)))
     all_pairs = lzip(*np.triu_indices(len(count), 1))
-    pvals = _pairwise_chisquare(count, nobs, all_pairs)
+    pvals = [
+        proportions_chisquare(count[list(pair)], nobs[list(pair)])[1]
+        for pair in all_pairs
+    ]
     return AllPairsResults(pvals, all_pairs, multitest_method=multitest_method)
 
 
@@ -2777,11 +2670,6 @@ def proportions_chisquare_pairscontrol(
        Complex ``count`` and ``nobs`` with a nonzero imaginary part are deprecated and
        give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
        is released.
-
-    .. deprecated:: 0.16.0
-
-       A sample with ``nobs=0``, whose pairs have a nan p-value, is deprecated
-       and will raise a ``ValueError`` in statsmodels 0.18.
     """
     _ = string_like(
         alternative,
@@ -2800,7 +2688,14 @@ def proportions_chisquare_pairscontrol(
     nobs = np.broadcast_to(np.asarray(nobs), count.shape)
     # all_pairs = lmap(list, lzip(*np.triu_indices(4, 1)))
     all_pairs = [(0, k) for k in range(1, len(count))]
-    pvals = _pairwise_chisquare(count, nobs, all_pairs)
+    pvals = [
+        proportions_chisquare(
+            count[list(pair)],
+            nobs[list(pair)],
+            # alternative=alternative)[1]
+        )[1]
+        for pair in all_pairs
+    ]
     return AllPairsResults(pvals, all_pairs, multitest_method=multitest_method)
 
 
@@ -2916,9 +2811,8 @@ def confint_proportions_2indep(
     .. deprecated:: 0.16.0
 
        These are deprecated and will raise an error in statsmodels 0.18: an
-       array ``alpha``; ``alpha=1``; samples with ``nobs=0`` next to samples
-       with data, with the methods "wald", "newcomb", "log" and "logit"; and
-       zero or full cells next to other cells with method "logit".
+       array ``alpha``, and samples with ``nobs=0`` next to samples with data,
+       with the methods "wald", "newcomb" and "log".
 
     Status: experimental, API and defaults might still change.
         more ``methods`` will be added.
@@ -2975,10 +2869,14 @@ def confint_proportions_2indep(
     ):
         raise ValueError("nobs1 and nobs2 must be positive")
     # some methods broadcast an array alpha, which is checked below
-    alpha_array = isinstance(alpha, (np.ndarray, pd.Series)) and np.size(alpha) > 1
+    alpha_array = (
+        isinstance(alpha, (np.ndarray, pd.Series))
+        and np.size(alpha) > 1
+        and np.asarray(alpha).dtype.kind != "b"
+    )
     if not alpha_array:
         alpha = float_like(alpha, "alpha")
-        if not (0 < alpha < 1 or alpha == 1):
+        if not 0 < alpha < 1:
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     # NumPy integer counts, such as the sum of a uint8 indicator, overflow or
     # wrap around in the products and negations of the score methods
@@ -3018,22 +2916,9 @@ def confint_proportions_2indep(
             stacklevel=_stacklevel_outside_statsmodels(),
         )
         alpha = alpha_a
-    elif alpha == 1:
-        if method == "score":
-            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
-        warnings.warn(
-            "alpha equal to 1 is deprecated and will raise a ValueError in "
-            "statsmodels 0.18. Both limits are the estimate. Use alpha "
-            "strictly between 0 and 1.",
-            FutureWarning,
-            stacklevel=_stacklevel_outside_statsmodels(),
-        )
     if np.any(empty):
-        nan_if_empty = {
-            "diff": ("wald", "newcomb", "newcombe"),
-            "ratio": ("log",),
-            "odds-ratio": ("logit",),
-        }
+        # "logit" raises for the zero cells of an empty sample
+        nan_if_empty = {"diff": ("wald", "newcomb", "newcombe"), "ratio": ("log",)}
         if method not in nan_if_empty.get(compare, ()):
             raise ValueError("nobs1 and nobs2 must be positive")
         warnings.warn(
@@ -3043,9 +2928,13 @@ def confint_proportions_2indep(
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
         )
-        # nan arithmetic does not warn
-        nobs1 = np.where(empty1, np.nan, nobs1)[()]
-        nobs2 = np.where(empty2, np.nan, nobs2)[()]
+        # nan arithmetic does not warn, pandas objects keep their index
+        nobs1, nobs2 = (
+            n.where(~e)
+            if isinstance(n, (pd.Series, pd.DataFrame))
+            else np.where(e, np.nan, n)[()]
+            for n, e in ((nobs1, empty1), (nobs2, empty2))
+        )
 
     p1 = count1 / nobs1
     p2 = count2 / nobs2
@@ -3122,21 +3011,13 @@ def confint_proportions_2indep(
         # odds_ratio = p1 / (1 - p1) / p2 * (1 - p2)
         if method in ["logit", "logit-adjusted", "logit-smoothed"]:
             c1, n1, c2, n2 = map(np.asarray, (count1, nobs1, count2, nobs2))
-            not_finite = (c1 == 0) | (c1 == n1) | (c2 == 0) | (c2 == n2)
-            if method == "logit" and _all_of(not_finite):
+            if method == "logit" and np.any(
+                (c1 == 0) | (c1 == n1) | (c2 == 0) | (c2 == n2)
+            ):
                 raise ValueError(
                     'method "logit" needs counts strictly between 0 and nobs. The '
                     "log odds ratio or its variance is not finite if a count is 0 "
                     'or equal to nobs. Use method "logit-adjusted" instead.'
-                )
-            if method == "logit" and np.any(not_finite & ~empty):
-                warnings.warn(
-                    'A count of 0 or equal to nobs with method "logit" is '
-                    "deprecated and will raise a ValueError in statsmodels "
-                    "0.18. The limits of these elements are 0, inf or nan. Use "
-                    'method "logit-adjusted" instead.',
-                    FutureWarning,
-                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
             if method == "logit-smoothed" and np.any(
                 ((c1 == 0) & (c2 == 0)) | ((c1 == n1) & (c2 == n2))
@@ -3159,24 +3040,17 @@ def confint_proportions_2indep(
                 count2_, nobs2_ = count2 + addhalf, nobs2 + 2 * addhalf
             p1_ = count1_ / nobs1_
             p2_ = count2_ / nobs2_
-            # only method "logit" can have zero or full cells here
-            errstate = (
-                {"divide": "ignore", "invalid": "ignore"}
-                if method == "logit" and np.any(not_finite)
-                else {}
+            odds_ratio_ = p1_ / (1 - p1_) / p2_ * (1 - p2_)
+            var = (
+                1 / count1_
+                + 1 / (nobs1_ - count1_)
+                + 1 / count2_
+                + 1 / (nobs2_ - count2_)
             )
-            with np.errstate(**errstate):
-                odds_ratio_ = p1_ / (1 - p1_) / p2_ * (1 - p2_)
-                var = (
-                    1 / count1_
-                    + 1 / (nobs1_ - count1_)
-                    + 1 / count2_
-                    + 1 / (nobs2_ - count2_)
-                )
-                z = stats.norm.isf(alpha / 2)
-                d_log = z * np.sqrt(var)
-                low = np.exp(np.log(odds_ratio_) - d_log)
-                upp = np.exp(np.log(odds_ratio_) + d_log)
+            z = stats.norm.isf(alpha / 2)
+            d_log = z * np.sqrt(var)
+            low = np.exp(np.log(odds_ratio_) - d_log)
+            upp = np.exp(np.log(odds_ratio_) + d_log)
 
         elif method == "score":
             if count1 in (0, nobs1) or count2 in (0, nobs2):
@@ -4454,9 +4328,8 @@ def power_proportions_2indep(
     -----
     .. deprecated:: 0.16.0
 
-       nan elements of ``diff`` and ``prop2`` next to other values, and an
-       ``alpha`` of 0 or 1, are deprecated and will raise a ``ValueError`` in
-       statsmodels 0.18.
+       nan elements of ``diff`` and ``prop2`` next to other values are
+       deprecated and will raise a ``ValueError`` in statsmodels 0.18.
 
     The power is based on the normal distribution of the difference of the
     sample proportions, with the standard deviation ``std_null`` under the

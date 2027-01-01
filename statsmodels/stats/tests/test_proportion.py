@@ -32,6 +32,7 @@ from statsmodels.stats.proportion import (
     samplesize_proportions_2indep_onetail,
     score_test_proportions_2indep,
 )
+from statsmodels.stats.rates import nonequivalence_poisson_2indep
 from statsmodels.stats.tests.results.results_proportion import (
     res_binom,
     res_binom_methods,
@@ -3878,9 +3879,11 @@ def test_binom_tost_helpers_nobs_raises(func, args):
         ({"alpha": np.array([0.05, np.nan])}, "alpha must be in the range"),
         ({"alpha": pd.Series([0.05, 0.0])}, "alpha must be in the range"),
         ({"alpha": [0.05, 2]}, "alpha must be in the range"),
-        # a zero width has no sample size
+        # a negative half_length returned a positive sample size
+        ({"half_length": -0.1}, "half_length must be positive"),
         ({"half_length": 0}, "half_length must be positive"),
         ({"half_length": np.nan}, "half_length must be positive"),
+        ({"half_length": np.array([0.1, -0.1])}, "half_length must be positive"),
         ({"half_length": np.array([0.1, np.nan])}, "half_length must be positive"),
         ({"half_length": pd.Series([0.1, 0.0])}, "half_length must be positive"),
         ({"half_length": [0.1, 0]}, "half_length must be positive"),
@@ -5025,55 +5028,6 @@ def test_proportions_ztost_nan_limit_deprecated():
     assert np.isnan(res[0][1])
 
 
-@pytest.mark.parametrize("count", [0, 90, np.array([90])])
-def test_proportions_ztost_upp_one_limits_deprecated(count):
-    res = _deprecated(
-        smprop.proportions_ztost,
-        count,
-        100,
-        0.8,
-        1,
-        prop_var="limits",
-        match="upp=1 with prop_var",
-    )
-    tt1 = smprop.proportions_ztest(
-        count, 100, 0.8, alternative="larger", prop_var=0.8
-    )
-    assert_allclose(res[0], tt1[1], rtol=1e-13)
-    assert_allclose(res[1], tt1, rtol=1e-13)
-    assert_equal(res[2][0], -np.inf)
-    assert_equal(res[2][1], 0)
-
-
-def test_proportions_ztost_upp_one_limits_all_success_raises():
-    # 0/0 gave nan
-    with pytest.raises(ValueError, match="prop_var must be in the range"):
-        smprop.proportions_ztost(100, 100, 0.8, 1, prop_var="limits")
-
-
-@pytest.mark.parametrize(
-    "func",
-    [smprop.proportions_chisquare_allpairs, smprop.proportions_chisquare_pairscontrol],
-)
-def test_proportions_chisquare_pairs_empty_sample_deprecated(func):
-    count, nobs = np.array([30, 0, 45, 50]), np.array([100, 0, 110, 120])
-    res = _deprecated(func, count, nobs, match="sample with nobs=0")
-    expected = func(count[[0, 2, 3]], nobs[[0, 2, 3]])
-    has_empty = np.array([1 in pair for pair in res.all_pairs])
-    pvals = np.asarray(res.pvals_raw)
-    assert np.isnan(pvals[has_empty]).all()
-    assert_allclose(pvals[~has_empty], expected.pvals_raw, rtol=1e-13)
-    assert np.isnan(res.pval_corrected()[has_empty]).all()
-    assert np.isfinite(res.pval_corrected()[~has_empty]).all()
-    # no pair can be tested
-    with pytest.raises(ValueError, match="nobs must be positive"):
-        func([0, 45], [0, 110])
-    with pytest.raises(ValueError, match="nobs must be positive"):
-        func([3, 45, 50], [0, 110, 120])
-    with pytest.raises(ValueError, match="count must not exceed nobs"):
-        func([30, 0, 200], [100, 0, 110])
-
-
 @pytest.mark.parametrize(
     "method", ["normal", "wilson", "beta", "jeffreys", "agresti_coull", "binom_test"]
 )
@@ -5178,27 +5132,6 @@ def test_proportion_confint_alpha_one_binom_test_raises():
         proportion_confint(3, 10, alpha=1, method="binom_test")
 
 
-@pytest.mark.parametrize("method", ["normal", "wilson"])
-def test_proportion_confint_array_alpha_deprecated(method):
-    alpha = np.array([0.05, 0.1])
-    res = _deprecated(
-        proportion_confint,
-        np.array([3, 5]),
-        10,
-        alpha=alpha,
-        method=method,
-        match="array alpha",
-    )
-    expected = [
-        proportion_confint(c, 10, alpha=a, method=method)
-        for c, a in zip([3, 5], alpha, strict=True)
-    ]
-    assert_allclose(res, np.array(expected).T, rtol=1e-13)
-    for bad in [np.array([0.05, 1.0]), np.array([0.05, np.nan]), [0.05, 0.1]]:
-        with pytest.raises((ValueError, TypeError)):
-            proportion_confint(np.array([3, 5]), 10, alpha=bad, method=method)
-
-
 @pytest.mark.parametrize("container", [np.array, pd.Series])
 def test_samplesize_confint_proportion_nan_element_deprecated(container):
     res = _deprecated(
@@ -5225,23 +5158,6 @@ def test_samplesize_confint_proportion_rounding_deprecated():
     assert res == 0
     with pytest.raises(ValueError, match="proportion must be in the range"):
         smprop.samplesize_confint_proportion(1.001, 0.05)
-
-
-@pytest.mark.parametrize(
-    "half_length", [-0.05, np.array([-0.05, 0.1]), pd.Series([-0.05, 0.1])]
-)
-def test_samplesize_confint_proportion_negative_half_length_deprecated(half_length):
-    res = _deprecated(
-        smprop.samplesize_confint_proportion,
-        0.3,
-        half_length,
-        match="negative half_length",
-    )
-    expected = smprop.samplesize_confint_proportion(0.3, np.abs(half_length))
-    assert_allclose(res, expected, rtol=1e-13)
-    for bad in [0, [-0.05, 0], [-0.05, np.nan]]:
-        with pytest.raises(ValueError, match="half_length must be positive"):
-            smprop.samplesize_confint_proportion(0.3, bad)
 
 
 @pytest.mark.parametrize("container", [np.array, pd.Series])
@@ -5290,24 +5206,6 @@ def test_binom_tost_equal_limits_deprecated():
     expected = smprop.binom_tost(50, 100, 0.4, 0.6)
     p_equal = stats.binom.sf(49, 100, 0.5)
     assert_allclose(res[0], [p_equal, expected[0]], rtol=1e-13)
-
-
-def test_binom_tost_reject_interval_equal_limits_deprecated():
-    margin = np.array([0.0, 0.1])
-    res = _deprecated(
-        smprop.binom_tost_reject_interval,
-        0.5 - margin,
-        0.5 + margin,
-        100,
-        match="low equal to upp",
-    )
-    expected = smprop.binom_tost_reject_interval(0.4, 0.6, 100)
-    assert res[0][0] > res[1][0]
-    assert_equal([res[0][1], res[1][1]], expected)
-    res = _deprecated(
-        smprop.binom_tost_reject_interval, 0.5, 0.5, 100, match="low equal to upp"
-    )
-    assert res[0] > res[1]
 
 
 @pytest.mark.parametrize("arg", ["low", "upp", "nobs"])
@@ -5359,25 +5257,6 @@ def test_binom_test_reject_interval_nobs_zero_deprecated(alternative, expected):
 
 
 @pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
-@pytest.mark.parametrize("missing", [0, np.nan])
-def test_binom_test_empty_or_nan_nobs_deprecated(alternative, missing):
-    count, nobs = np.array([3, 0, 5]), np.array([10, missing, 12])
-    res = _deprecated(
-        smprop.binom_test,
-        count,
-        nobs,
-        alternative=alternative,
-        match="nobs=0 and nan elements",
-    )
-    expected = smprop.binom_test(count[[0, 2]], nobs[[0, 2]], alternative=alternative)
-    assert_allclose(res[[0, 2]], expected, rtol=1e-13)
-    if missing == 0 and alternative != "two-sided":
-        assert res[1] == 1
-    else:
-        assert np.isnan(res[1])
-
-
-@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
 def test_binom_test_nan_prop_element_deprecated(alternative):
     res = _deprecated(
         smprop.binom_test,
@@ -5392,14 +5271,6 @@ def test_binom_test_nan_prop_element_deprecated(alternative):
     for bad in [np.nan, np.array([np.nan, np.nan]), np.array([np.nan, 1.5])]:
         with pytest.raises(ValueError, match="p must be in range"):
             smprop.binom_test(5, 10, prop=bad, alternative=alternative)
-
-
-@pytest.mark.parametrize("alternative", ["larger", "smaller"])
-def test_binom_test_no_data_one_sided_deprecated(alternative):
-    res = _deprecated(
-        smprop.binom_test, 0, 0, alternative=alternative, match="nobs=0"
-    )
-    assert res == 1
 
 
 @pytest.mark.parametrize(
@@ -5417,16 +5288,12 @@ def test_binom_test_no_data_raises(nobs, alternative):
 
 
 def test_power_binom_tost_empty_region_deprecated():
-    margin = np.array([0.0, 0.1])
-    res = _deprecated(
-        smprop.power_binom_tost, 0.5 - margin, 0.5 + margin, 100, match="low equal"
-    )
-    assert_allclose(res, [0, smprop.power_binom_tost(0.4, 0.6, 100)], rtol=1e-13)
     res = _deprecated(
         smprop.power_binom_tost, 0.4, 0.6, np.array([0, 100]), match="nobs=0"
     )
     assert_allclose(res, [0, smprop.power_binom_tost(0.4, 0.6, 100)], rtol=1e-13)
-    # a single empty region or empty sample gave a negative power
+    # a single empty region or empty sample gave a negative power, equal limits
+    # raise as in binom_tost_reject_interval
     with pytest.raises(ValueError, match="low < upp"):
         smprop.power_binom_tost(0.5, 0.5, 100)
     with pytest.raises(ValueError, match="nobs must be positive"):
@@ -5447,23 +5314,6 @@ def test_power_binom_tost_nan_p_alt_deprecated():
     for bad in [np.nan, np.array([np.nan, np.nan]), np.array([np.nan, 50])]:
         with pytest.raises(ValueError, match="p_alt must be in the range"):
             smprop.power_binom_tost(0.4, 0.6, 100, p_alt=bad)
-
-
-@pytest.mark.parametrize("dist", ["norm", "binom"])
-def test_power_ztost_prop_equal_limits_deprecated(dist):
-    margin = np.array([0.0, 0.1])
-    with pytest.warns(HypothesisTestWarning):
-        res = _deprecated(
-            smprop.power_ztost_prop,
-            0.5 - margin,
-            0.5 + margin,
-            500,
-            0.5,
-            dist=dist,
-            match="low equal to upp",
-        )
-    expected = smprop.power_ztost_prop(0.4, 0.6, 500, 0.5, dist=dist)
-    assert_allclose(res[0], [0, expected[0]], rtol=1e-13)
 
 
 @pytest.mark.parametrize("dist", ["norm", "binom"])
@@ -5519,7 +5369,7 @@ def test_power_ztost_prop_nan_limit_deprecated():
 
 @pytest.mark.parametrize(
     "compare, method",
-    [("diff", "wald"), ("diff", "newcomb"), ("ratio", "log"), ("odds-ratio", "logit")],
+    [("diff", "wald"), ("diff", "newcomb"), ("ratio", "log")],
 )
 def test_confint_2indep_empty_sample_deprecated(compare, method):
     count1, nobs1 = np.array([12, 0, 7]), np.array([20, 0, 20])
@@ -5542,12 +5392,14 @@ def test_confint_2indep_empty_sample_deprecated(compare, method):
         ("diff", "agresti-caffo"),
         ("diff", "score"),
         ("ratio", "log-adjusted"),
+        ("odds-ratio", "logit"),
         ("odds-ratio", "logit-adjusted"),
     ],
 )
 def test_confint_2indep_empty_sample_raises(compare, method):
-    # pseudo counts gave an interval without data
-    with pytest.raises(ValueError, match="must be positive"):
+    # pseudo counts gave an interval without data, "logit" raises as for
+    # other zero cells
+    with pytest.raises(ValueError, match=r"must be positive|strictly between"):
         confint_proportions_2indep(
             np.array([12, 0]),
             np.array([20, 0]),
@@ -5581,45 +5433,11 @@ def test_confint_2indep_array_alpha_deprecated(container, compare, method):
         confint_proportions_2indep(
             12, 20, 5, 25, alpha=container([0.05, 1.0]), **kwds
         )
-
-
-@pytest.mark.parametrize(
-    "compare, method, estimate",
-    [
-        ("diff", "wald", 0.4),
-        ("diff", "newcomb", 0.4),
-        ("ratio", "log", 3.0),
-        ("odds-ratio", "logit", 6.0),
-    ],
-)
-def test_confint_2indep_alpha_one_deprecated(compare, method, estimate):
-    with warnings.catch_warnings(record=True) as record:
-        warnings.simplefilter("always")
-        res = confint_proportions_2indep(
-            12, 20, 5, 25, compare=compare, method=method, alpha=1
-        )
-    assert {w.category for w in record} == {FutureWarning}
-    assert_allclose(res, (estimate, estimate), rtol=1e-13)
-    for bad in [0, 1.5, np.nan]:
-        with pytest.raises(ValueError, match="alpha must be in the range"):
-            confint_proportions_2indep(12, 20, 5, 25, alpha=bad)
-
-
-def test_confint_2indep_logit_zero_cell_deprecated():
-    kwds = {"compare": "odds-ratio", "method": "logit"}
-    with pytest.warns(FutureWarning, match="count of 0 or equal to nobs"):
-        low, upp = confint_proportions_2indep(
-            np.array([12, 0, 20]), 20, 5, 25, **kwds
-        )
-    expected = confint_proportions_2indep(12, 20, 5, 25, **kwds)
-    assert_allclose((low[0], upp[0]), expected, rtol=1e-13)
-    # the limits of the estimate 0 and inf
-    assert low[1] == 0
-    assert np.isnan(upp[1])
-    assert np.isnan(low[2])
-    assert upp[2] == np.inf
-    with pytest.raises(ValueError, match="strictly between 0 and nobs"):
-        confint_proportions_2indep(np.array([0, 20]), 20, 5, 25, **kwds)
+    for alpha in [0, 1, True]:
+        with pytest.raises((TypeError, ValueError), match="alpha"):
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", FutureWarning)
+                confint_proportions_2indep(12, 20, 5, 25, alpha=alpha, **kwds)
 
 
 @pytest.mark.parametrize("value", [0, 0.05])
@@ -5664,14 +5482,6 @@ def test_samplesize_proportions_2indep_nan_element_deprecated(arg, value):
 
 
 @pytest.mark.parametrize("alpha", [0, 1])
-def test_power_proportions_2indep_alpha_limits_deprecated(alpha):
-    res = _deprecated(
-        power_proportions_2indep, 0.2, 0.5, 100, alpha=alpha, match="alpha equal"
-    )
-    assert_allclose(res.power, alpha, atol=1e-12)
-
-
-@pytest.mark.parametrize("alpha", [0, 1])
 @pytest.mark.parametrize("low, upp", [(0.0, 0.5), (0.5, 1.0), (0.0, 1.0)])
 @pytest.mark.parametrize("dist", ["norm", "binom"])
 def test_power_ztost_prop_alpha_limits_no_variance_raises(alpha, low, upp, dist):
@@ -5687,20 +5497,11 @@ def test_proportion_confint_agresti_coull_no_data_alpha_one_raises():
         proportion_confint(0, 0, alpha=1, method="agresti_coull")
 
 
-def test_power_ztost_prop_equal_limits_continuity_raises():
-    # the exact power is 0, no warning may go with a positive value
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", FutureWarning)
-        with pytest.raises(ValueError, match="low < upp"):
-            smprop.power_ztost_prop(0.5, 0.5, 1, 0.5, continuity=3)
-
-
 @pytest.mark.parametrize(
     "count, low, upp, prop_var",
     [
         (0, -0.1, 0.0, "sample"),
         (0, 0.0, 0.0, "limits"),
-        (0, 0.0, 1.0, "limits"),
         (50, 1.0, 1.1, "sample"),
     ],
 )
@@ -5725,3 +5526,70 @@ def test_proportions_ztost_deprecated_limits_nan_raises(count, low, upp, prop_va
 def test_alpha_bool_raises(func, alpha):
     with pytest.raises(ValueError, match="alpha must be in the range"):
         func(alpha)
+
+
+@pytest.mark.parametrize("container", [np.array, pd.Series])
+def test_confint_2indep_empty_sample_keeps_pandas(container):
+    # the index comes from the only pandas argument
+    nobs1 = pd.Series([0, 10], index=["a", "b"])
+    with pytest.warns(FutureWarning, match="nobs1=0 and nobs2=0"):
+        low, upp = confint_proportions_2indep(container([0, 5]), nobs1, 3, 10)
+    expected = confint_proportions_2indep(5, 10, 3, 10)
+    for res, value in zip((low, upp), expected, strict=True):
+        assert isinstance(res, pd.Series)
+        assert list(res.index) == ["a", "b"]
+        assert np.isnan(res["a"])
+        assert_allclose(res["b"], value, rtol=1e-13)
+
+
+def test_proportions_ztost_two_sample_limits():
+    # limits of two samples are differences, three margins broadcast with the
+    # two samples of count
+    margin = np.array([0.1, 0.2, 0.3])
+    res = smprop.proportions_ztost([10, 12], [100, 100], -margin, margin)
+    expected = [
+        smprop.proportions_ztost([10, 12], [100, 100], -m, m)[0] for m in margin
+    ]
+    assert_allclose(res[0], expected, rtol=1e-13)
+    # nan, without an error or a deprecation
+    res = smprop.proportions_ztost([0, 0], [10, 10], -0.1, 0.0)
+    assert np.isnan(res[0])
+
+
+@pytest.mark.parametrize(
+    "func",
+    [
+        lambda: smprop.proportion_confint(3, 10, alpha=np.array([0.05, 0.1])),
+        lambda: smprop.binom_test(0, 0, alternative="larger"),
+        # reaches binom_test with nobs=0, the p-value was 2
+        lambda: nonequivalence_poisson_2indep(
+            0, 10.0, 0, 12.0, 0.5, 2.0, method="exact-cond"
+        ),
+        lambda: smprop.binom_test(np.array([3, 0]), np.array([10, 0])),
+        lambda: smprop.binom_tost_reject_interval(0.5, 0.5, 100),
+        lambda: smprop.power_ztost_prop(0.5, 0.5, 100, 0.5),
+        lambda: smprop.proportions_chisquare_allpairs([3, 0, 5], [10, 0, 12]),
+        lambda: smprop.proportions_ztost(5, 10, 0.5, 1, prop_var="limits"),
+        lambda: smprop.power_proportions_2indep(0.1, 0.4, 50, alpha=1),
+        lambda: smprop.confint_proportions_2indep(
+            np.array([0, 5]), 10, 3, 10, compare="odds-ratio", method="logit"
+        ),
+    ],
+    ids=[
+        "confint-array-alpha",
+        "binom_test-no-data",
+        "binom_test-some-no-data",
+        "rates-no-data",
+        "tost-reject-equal-limits",
+        "ztost-prop-equal-limits",
+        "chisquare-pairs-empty",
+        "ztost-upp-one",
+        "power-2indep-alpha-one",
+        "confint-2indep-logit-zero",
+    ],
+)
+def test_inputs_without_a_right_result_raise(func):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        with pytest.raises((TypeError, ValueError)):
+            func()

@@ -46,9 +46,7 @@ def test_solve_power_fsolve():
     kwds = {"df_num": 2, "df_denom": 50, "alpha": 0.05}
     solver = power.FTestPowerF2()
     res = solver.solve_power(effect_size=None, power=0.8, **kwds)
-    # a float subclass that warns if it is indexed as the array was
-    assert isinstance(res, float)
-    assert np.ndim(res) == 0
+    assert type(res) is float
     assert_allclose(solver.power(effect_size=res, **kwds), 0.8, rtol=1e-6)
 
 
