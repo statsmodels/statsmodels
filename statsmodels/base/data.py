@@ -683,7 +683,15 @@ class PandasData(ModelData):
         # cannot be converted to float: convert the columns, NA becomes NaN
         endog = np.asarray(_to_float(endog))
         if exog is not None:
-            exog = np.asarray(_to_float(exog), dtype=float)
+            exog = _to_float(exog)
+            if isinstance(exog, DataFrame):
+                # np.asarray reads the dtypes of a DataFrame, which is slow
+                values = exog.to_numpy()
+                # other dtypes, such as dates with a time zone, convert
+                # differently
+                if values.dtype.kind == "f":
+                    exog = values
+            exog = np.asarray(exog, dtype=float)
         if endog.dtype == object:
             raise ValueError(
                 "Pandas data cast to numpy dtype of object. "
