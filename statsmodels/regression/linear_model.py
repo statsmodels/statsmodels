@@ -3612,6 +3612,10 @@ class RegressionResults(base.LikelihoodModelResults):
 
         full = np.asarray(self.model.wexog, dtype=float)
         small = np.asarray(restricted.model.wexog, dtype=float)
+        # usually the restricted model has some of the columns of the full
+        # model, and then no decomposition is needed
+        if all((full == column[:, None]).all(axis=0).any() for column in small.T):
+            return True
         return column_scaled_rank(np.column_stack((full, small))) == full_rank
 
     def _warn_if_not_nested(self, restricted):
