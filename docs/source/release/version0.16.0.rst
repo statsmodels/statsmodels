@@ -1673,6 +1673,10 @@ Confidence level and significance
   :pr:`10397`, :pr:`10399`, :pr:`10379`, :pr:`10413`, :pr:`10384`,
   :pr:`10415`, :pr:`10333`, :pr:`10390`, :pr:`10338`, :pr:`10310`,
   :pr:`10410`
+  An ``alpha`` of 0 or 1 is still accepted by ``tukeyhsd``, the ``Table2x2``
+  confidence intervals and ``conf_int`` of the contrast results where the
+  limits are defined, with a ``FutureWarning``, and will raise in statsmodels
+  0.18.
 - The power functions and classes of ``statsmodels.stats.power``
   (``TTestPower``, ``TTestIndPower``, ``NormalIndPower``, ``FTestPower``,
   ``FTestPowerF2``, ``FTestAnovaPower``, ``ttest_power``, ``normal_power``,
@@ -1684,6 +1688,9 @@ Confidence level and significance
   and ``samplesize_proportions_2indep_onetail`` checks ``alpha`` and
   ``power``. :pr:`10393`, :pr:`10447`, :pr:`10386`, :pr:`10385`,
   :pr:`10388`
+  ``nobs=0`` and an ``alpha`` of 0 or 1 of ``chisquare_power`` give a
+  ``FutureWarning`` where the power is defined, and will raise in statsmodels
+  0.18.
 
 Counts, sample sizes, weights and probabilities
 -----------------------------------------------
@@ -1714,6 +1721,8 @@ Counts, sample sizes, weights and probabilities
   be positive. :pr:`10422`, :pr:`10426`, :pr:`10357`
 - The cell counts of ``Table``, ``StratifiedTable`` and ``mcnemar`` have to be
   finite and non-negative. :pr:`10332`, :pr:`10350`, :pr:`10370`
+  A nan on the diagonal of a ``mcnemar`` table, which is not used, gives a
+  ``FutureWarning`` and will raise in statsmodels 0.18.
 - ``probs`` of ``DescrStatsW.quantile`` has to be in [0, 1] and ``ddof`` of
   ``ztest`` and ``zconfint`` has to be non-negative. :pr:`10404`,
   :pr:`10405`
@@ -1757,6 +1766,10 @@ Intervals, tuning parameters and shapes
   ``cohens_kappa`` and ``to_table`` check the shape of their input.
   :pr:`10342`, :pr:`10369`, :pr:`10351`, :pr:`10314`, :pr:`10315`,
   :pr:`10316`
+  A negative ``split`` that gives two large enough subsamples, and a table
+  with a single row or column for which ``cohens_kappa`` with
+  ``return_results=False`` is 0, give a ``FutureWarning`` and will raise in
+  statsmodels 0.18.
 - The tuning constants of the robust norms in ``statsmodels.robust.norms`` are
   validated. ``t`` of ``HuberT``, ``a`` of ``RamsayE`` and ``AndrewWave``,
   ``c`` of ``TrimmedMean``, ``TukeyBiweight``, ``TukeyQuartic`` and
