@@ -2688,13 +2688,11 @@ def test_diagnostics_vs_formulas(austourists_model):
     # h = round(68 / 3) = 23
     het = res.test_heteroskedasticity(None)
     assert_allclose(het[0], breakvar(errors, 23), rtol=1e-10)
-    # use_f=False refers h H(h) to chi2(h)
-    with pytest.warns(FutureWarning, match="use_f=False is deprecated") as record:
-        het = res.test_heteroskedasticity("breakvar", use_f=False)
-    # The warning points at the caller
-    assert record[0].filename == __file__
-    stat = het[0, 0] * 23
-    expected = 2 * min(scipy.stats.chi2.cdf(stat, 23), scipy.stats.chi2.sf(stat, 23))
+    # use_f=False refers the log of H(h) to the normal distribution
+    het = res.test_heteroskedasticity("breakvar", use_f=False)
+    squares = np.r_[errors[:23], errors[-23:]] ** 2
+    std_err = np.sqrt(2 * squares.var() / squares.mean() ** 2 / 23)
+    expected = 2 * scipy.stats.norm.sf(abs(np.log(het[0, 0])) / std_err)
     assert_allclose(het[0, 1], expected, rtol=1e-10)
     assert_allclose(res.test_normality(None)[0], jarque_bera(errors), rtol=1e-10)
 

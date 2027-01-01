@@ -670,14 +670,16 @@ class _MLEResultsBase(tsbase.TimeSeriesModelResults):
             This specifies the alternative for the p-value calculation. Default
             is two-sided.
         use_f : bool, optional
-            If True (default), compare against the F distribution. If False,
-            compare :math:`h H(h)` against the chi-squared distribution with
-            :math:`h` degrees of freedom, which is not valid (see Notes).
+            If True (default), compare the statistic against the F distribution,
+            which assumes normally distributed residuals. If False, use a test
+            based on the log of the ratio of the variances, which is valid in
+            large samples without that assumption (see Notes).
 
-            .. deprecated:: 0.16.0
+            .. versionchanged:: 0.16.0
 
-               ``use_f=False`` gives a ``FutureWarning`` and will be removed
-               after statsmodels 0.18 is released.
+               ``use_f=False`` no longer compares :math:`h H(h)` against a
+               chi-squared distribution, which rejected a true null hypothesis
+               too often in samples of any size.
         subset_length : int or float, optional
             Length of the subsets to test (h in Notes below). A float in
             0 < subset_length < 1 is a fraction of the T - d residuals that
@@ -732,14 +734,21 @@ class _MLEResultsBase(tsbase.TimeSeriesModelResults):
         :math:`h` is that number; if it is a fraction, :math:`h` is the
         fraction of :math:`T - d` rounded to the nearest integer.
 
-        This statistic is tested against an :math:`F(h,h)` distribution, which
-        is exact for independent and normally distributed residuals.
+        This statistic is tested against an :math:`F(h,h)` distribution, which is
+        exact for independent and normally distributed residuals. With fat tails,
+        the test rejects a true null hypothesis too often, also in large samples.
 
-        With ``use_f=False``, :math:`h H(h)` is referred to a
-        :math:`\chi_h^2` distribution. That treats the denominator as known,
-        although it is a sum of as many squares as the numerator, and so the
-        test rejects a true null hypothesis too often in samples of any size,
-        about 17% of the time at the 5% level in the two-sided test.
+        With ``use_f=False``, the p-value is instead that of
+
+        .. math::
+
+            z = \frac{\log H(h)}{\sqrt{2 (\hat\kappa - 1) / h}}
+
+        in the standard normal distribution, where :math:`\hat\kappa` is the
+        kurtosis of the residuals in the two subsets, the mean of
+        :math:`\tilde v_t^4` divided by the square of the mean of
+        :math:`\tilde v_t^2` [2]_. This needs independent residuals with a finite
+        fourth moment, but not a normal distribution.
 
         See section 5.4 of [1]_ for the above formula and discussion, as well
         as additional details.
@@ -748,6 +757,9 @@ class _MLEResultsBase(tsbase.TimeSeriesModelResults):
         ----------
         .. [1] Harvey, Andrew C. 1990. *Forecasting, Structural Time Series*
                *Models and the Kalman Filter.* Cambridge University Press.
+        .. [2] Layard, M. W. J. 1973. "Robust Large-Sample Tests for
+               Homogeneity of Variances." *Journal of the American Statistical
+               Association* 68 (341): 195-198.
         """
         if method is None:
             method = "breakvar"

@@ -1,6 +1,0 @@
-- ``use_f=False`` in ``breakvar_heteroskedasticity_test`` and in the
-  ``test_heteroskedasticity`` method of the state space and exponential
-  smoothing results is deprecated and will be removed after statsmodels 0.18
-  is released. The chi-squared distribution is not valid for this statistic:
-  the test rejected a true null hypothesis about 17% of the time at the 5%
-  level. :pr:`12753`
