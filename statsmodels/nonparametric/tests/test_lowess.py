@@ -9,6 +9,7 @@ The delta tests utilize Silverman's motorcycle collision data,
 available in R's MASS package.
 """
 
+from decimal import Decimal
 from itertools import pairwise
 from pathlib import Path
 import warnings
@@ -1154,8 +1155,13 @@ def test_lowess_rejects_non_1d(endog, exog, name):
 
 @pytest.mark.parametrize(
     "xvals, ndim",
-    [(np.array([[5.0], [10.0]]), 2), (np.array([[5.0, 10.0]]), 2), (5.0, 0)],
-    ids=["column", "row", "scalar"],
+    [
+        (np.array([[5.0], [10.0]]), 2),
+        (np.array([[5.0, 10.0]]), 2),
+        (np.nan, 0),
+        (np.inf, 0),
+    ],
+    ids=["column", "row", "scalar-nan", "scalar-inf"],
 )
 def test_lowess_rejects_non_1d_xvals(xvals, ndim):
     # The message named exog_predict, which is not an argument of lowess
@@ -1163,6 +1169,40 @@ def test_lowess_rejects_non_1d_xvals(xvals, ndim):
     msg = f"xvals must have 1 dimension, but has {ndim}"
     with pytest.raises(ValueError, match=msg):
         lowess(np.sin(x), x, xvals=xvals)
+
+
+@pytest.mark.parametrize(
+    "xvals",
+    [5.0, 5, np.float64(2.5), np.array(5.0)],
+    ids=["float", "int", "float64", "0-d"],
+)
+def test_lowess_xvals_scalar_deprecated(xvals):
+    x = np.arange(20.0)
+    y = np.sin(x)
+    with pytest.warns(FutureWarning, match="A scalar xvals is deprecated"):
+        res = lowess(y, x, xvals=xvals)
+    assert res.shape == (1,)
+    assert_allclose(res, lowess(y, x, xvals=[float(xvals)]), rtol=1e-14)
+
+
+@pytest.mark.parametrize("name", ["frac", "delta"])
+def test_lowess_decimal_deprecated(name):
+    x = np.arange(20.0)
+    y = np.sin(x)
+    with pytest.warns(FutureWarning, match=f"A decimal.Decimal {name}"):
+        res = lowess(y, x, **{name: Decimal("0.5")})
+    assert_allclose(res, lowess(y, x, **{name: 0.5}), rtol=1e-14)
+
+
+@pytest.mark.parametrize(
+    "name, value",
+    [("frac", Decimal("NaN")), ("delta", Decimal("inf"))],
+)
+def test_lowess_decimal_rejected(name, value):
+    # a nan or inf Decimal is not converted
+    x = np.arange(20.0)
+    with pytest.raises(TypeError, match=f"{name} must be"):
+        lowess(np.sin(x), x, **{name: value})
 
 
 @pytest.mark.parametrize("convert", [list, pd.Series, np.asarray, tuple])
