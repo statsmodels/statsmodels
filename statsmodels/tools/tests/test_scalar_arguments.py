@@ -95,6 +95,8 @@ INT_IDS = [c[0] for c in INT_CASES]
 ALL_BAD_TYPES = ("array", "list", "str", "None", "bool")
 NOT_BAD = {
     "GLM.fit scale": ("str", "None", "bool"),
+    # an array of levels warns, see test_contrast.py
+    "t_test.conf_int": ("array",),
     # an array raises ValueError in the truth test that selects the default
     "proportions_ztest prop_var": ("array", "None"),
     "KDEUnivariate.fit bw": ("str",),

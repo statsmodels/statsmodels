@@ -6,7 +6,9 @@
   ``linear_harvey_collier`` must be a permutation of the positions 0, ..., nobs
   - 1 and raises ValueError otherwise. Regressor values (non-integer values
   were truncated), repeated positions and, in ``linear_rainbow``, a short array
-  gave statistics of the wrong observations. :pr:`12168`
+  gave statistics of the wrong observations. The positions -nobs, ..., -1,
+  counted from the end, give a FutureWarning and will raise in statsmodels
+  0.18.0. :pr:`12168`
 - ``omni_normtest`` of 2-d data with fewer than 8 observations returns nan
   arrays with one element per series instead of a scalar nan. :pr:`12168`
 - ``medcouple`` with the default ``use_fast=True`` returns nan for data with an

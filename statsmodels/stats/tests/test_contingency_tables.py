@@ -845,14 +845,51 @@ class CheckStratifiedMixin:
     @pytest.mark.parametrize(
         "alpha, error",
         [
-            (0, ValueError),
-            (1, ValueError),
+            (-0.1, ValueError),
+            (1.5, ValueError),
             ("x", TypeError),
         ],
     )
     def test_confint_invalid_alpha(self, method, alpha, error):
         with pytest.raises(error, match="alpha"):
             getattr(self.rslt, method)(alpha=alpha)
+
+    @pytest.mark.parametrize(
+        "method", ["logriskratio_pooled_confint", "riskdiff_pooled_confint"]
+    )
+    @pytest.mark.parametrize("alpha", [0, 1])
+    def test_confint_alpha_end_points_raise(self, method, alpha):
+        # these intervals are new, the end points never worked
+        with pytest.raises(ValueError, match="alpha"):
+            getattr(self.rslt, method)(alpha=alpha)
+
+    @pytest.mark.parametrize("alpha", [0, 1])
+    def test_odds_confint_alpha_end_points_warn(self, alpha):
+        lor = np.log(self.rslt.oddsratio_pooled)
+        expected = (-np.inf, np.inf) if alpha == 0 else (lor, lor)
+        match = "will raise a ValueError"
+        with pytest.warns(FutureWarning, match=match):
+            res = self.rslt.logodds_pooled_confint(alpha=alpha)
+        assert_allclose(res, expected)
+        with pytest.warns(FutureWarning, match=match):
+            res = self.rslt.oddsratio_pooled_confint(alpha=alpha)
+        assert_allclose(res, np.exp(expected))
+
+    @pytest.mark.parametrize(
+        "method", ["logodds_pooled_confint", "oddsratio_pooled_confint"]
+    )
+    @pytest.mark.parametrize("convert", [np.asarray, pd.Series])
+    def test_odds_confint_alpha_array_warns(self, method, convert):
+        confint = getattr(self.rslt, method)
+        expected = np.array([confint(alpha=0.05), confint(alpha=0.1)]).T
+        with pytest.warns(FutureWarning, match="will raise a TypeError"):
+            res = confint(alpha=convert([0.05, 0.1]))
+        assert_allclose(res, expected)
+
+    @pytest.mark.parametrize("alpha", [[0.05, 1.5], [0.05, 0.0], [0.05, np.nan]])
+    def test_odds_confint_alpha_array_invalid(self, alpha):
+        with pytest.raises(TypeError, match="alpha must be float_like"):
+            self.rslt.oddsratio_pooled_confint(alpha=np.array(alpha))
 
     def test_pandas(self):
         with expect_breslow_day_warnings(self.zero_cells):
@@ -1537,8 +1574,18 @@ def test_nonfinite_counts_rejected(bad):
         ctab.StratifiedTable(np.stack([table, [[3.0, 1], [1, 3]]], axis=2))
 
 
-@pytest.mark.parametrize("bad", [np.nan, np.inf, -np.inf])
-@pytest.mark.parametrize("position", [(0, 0), (0, 1), (1, 0), (1, 1)])
+@pytest.mark.parametrize(
+    "bad, position",
+    [
+        (np.nan, (0, 1)),
+        (np.nan, (1, 0)),
+        *[
+            (bad, position)
+            for bad in [np.inf, -np.inf]
+            for position in [(0, 0), (0, 1), (1, 0), (1, 1)]
+        ],
+    ],
+)
 @pytest.mark.parametrize("exact", [True, False])
 def test_mcnemar_nonfinite_counts_rejected(bad, position, exact):
     # for exact=True this was an obscure error of int() for NaN and inf, and
@@ -1572,7 +1619,7 @@ def test_table2x2_confint_invalid_alpha_raises():
         with pytest.raises(ValueError, match="alpha must be in the range"):
             confint(alpha=2)
         with pytest.raises(ValueError, match="alpha must be in the range"):
-            confint(alpha=0)
+            confint(alpha=-0.05)
     lo, hi = t2.oddsratio_confint()
     assert np.isfinite([lo, hi]).all()
     assert 0 < lo < hi
@@ -1986,3 +2033,50 @@ def test_homogeneity_r(k, bhapkar, pvalue_bhapkar, pvalue_stuart):
     assert_allclose(res.statistic, bhapkar, rtol=1e-11)
     assert_allclose(res.pvalue, pvalue_bhapkar, rtol=1e-9)
     assert_allclose(table.homogeneity().pvalue, pvalue_stuart, rtol=1e-9)
+
+
+@pytest.mark.parametrize("alpha", [0, 1])
+@pytest.mark.parametrize(
+    "name, attr, transform",
+    [
+        ("oddsratio_confint", "log_oddsratio", np.exp),
+        ("log_oddsratio_confint", "log_oddsratio", np.asarray),
+        ("riskratio_confint", "log_riskratio", np.exp),
+        ("log_riskratio_confint", "log_riskratio", np.asarray),
+    ],
+)
+def test_table2x2_confint_alpha_end_points_warn(name, attr, transform, alpha):
+    t2 = ctab.Table2x2(np.array([[10.0, 5.0], [8.0, 12.0]]))
+    estimate = getattr(t2, attr)
+    expected = (-np.inf, np.inf) if alpha == 0 else (estimate, estimate)
+    with pytest.warns(FutureWarning, match="will raise a ValueError"):
+        res = getattr(t2, name)(alpha=alpha)
+    assert_allclose(res, transform(expected))
+
+
+def test_table2x2_confint_alpha_end_points_degenerate_raises():
+    # all events in both rows: the log risk ratio has no variance, the limits
+    # would be nan
+    t2 = ctab.Table2x2(np.array([[10.0, 0.0], [8.0, 0.0]]), shift_zeros=False)
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        t2.riskratio_confint(alpha=0)
+
+
+@pytest.mark.parametrize("alpha", [True, False])
+def test_table2x2_confint_alpha_bool_raises(alpha):
+    t2 = ctab.Table2x2(np.array([[10.0, 5.0], [8.0, 12.0]]))
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        t2.oddsratio_confint(alpha=alpha)
+
+
+@pytest.mark.parametrize("exact", [True, False])
+@pytest.mark.parametrize("diagonal", [(0,), (1,), (0, 1)])
+def test_mcnemar_nan_diagonal_warns(diagonal, exact):
+    # the test does not use the diagonal
+    table = np.array([[5.0, 3.0], [9.0, 6.0]])
+    expected = ctab.mcnemar(table, exact=exact)
+    table[diagonal, diagonal] = np.nan
+    with pytest.warns(FutureWarning, match="will raise a ValueError"):
+        res = ctab.mcnemar(table, exact=exact)
+    assert_allclose(res.statistic, expected.statistic)
+    assert_allclose(res.pvalue, expected.pvalue)

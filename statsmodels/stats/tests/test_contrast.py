@@ -767,3 +767,56 @@ def test_contrastfromcols_bad_shape(shape):
     D = rng.standard_normal((8, 3))
     with pytest.raises(ValueError, match="L must be 2-d"):
         smc.contrastfromcols(np.ones(shape), D)
+
+
+@pytest.fixture(scope="module")
+def t_test_res():
+    rng = np.random.default_rng(918276)
+    exog = sm.add_constant(rng.standard_normal((40, 2)))
+    endog = exog @ [1.0, 0.5, 0.0] + rng.standard_normal(40)
+    return sm.OLS(endog, exog).fit().t_test(np.eye(3))
+
+
+def test_contrast_conf_int_alpha_array_warns(t_test_res):
+    alpha = np.array([0.05, 0.1, 0.2])
+    expected = [t_test_res.conf_int(alpha=a)[i] for i, a in enumerate(alpha)]
+    with pytest.warns(FutureWarning, match="will raise a TypeError"):
+        res = t_test_res.conf_int(alpha=alpha)
+    assert_allclose(res, expected)
+
+
+@pytest.mark.parametrize("alpha", [[0.05, 1.5, 0.1], [0.05, 0.0, 0.1]])
+def test_contrast_conf_int_alpha_array_invalid(t_test_res, alpha):
+    with pytest.raises(TypeError, match="alpha must be float_like"):
+        t_test_res.conf_int(alpha=np.array(alpha))
+
+
+@pytest.mark.parametrize("method", ["summary", "summary_frame"])
+@pytest.mark.parametrize("r_matrix", [np.eye(3), np.eye(3)[:1]])
+def test_contrast_summary_alpha_array_raises(t_test_res, method, r_matrix):
+    # the table has one pair of limits for each constraint
+    res = smc.ContrastResults(
+        effect=t_test_res.effect[: len(r_matrix)],
+        sd=t_test_res.sd[: len(r_matrix)],
+        t=t_test_res.statistic[: len(r_matrix)],
+        df_denom=t_test_res.df_denom,
+    )
+    with pytest.raises(TypeError, match="alpha must be float_like"):
+        getattr(res, method)(alpha=np.array([0.05, 0.1, 0.2]))
+
+
+@pytest.mark.parametrize(
+    "effect, sd, df_denom",
+    [
+        # no residual degrees of freedom, the limits would be nan
+        (np.ones(3), np.ones(3), 0),
+        (np.ones(3), np.array([1.0, np.nan, 1.0]), 10),
+        # a column of effects does not give one interval per row
+        (np.ones((3, 1)), np.ones((3, 1)), 10),
+        (np.ones(2), np.ones(2), 10),
+    ],
+)
+def test_contrast_conf_int_alpha_array_no_intervals(effect, sd, df_denom):
+    res = smc.ContrastResults(effect=effect, sd=sd, t=effect, df_denom=df_denom)
+    with pytest.raises(TypeError, match="alpha must be float_like"):
+        res.conf_int(alpha=np.array([0.05, 0.1, 0.2]))

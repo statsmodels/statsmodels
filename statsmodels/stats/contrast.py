@@ -143,15 +143,42 @@ class ContrastResults:
             The significance level for the confidence interval.
             ie., The default `alpha` = .05 returns a 95% confidence interval.
 
+            .. deprecated:: 0.16.0
+
+               A 1-d array of several `alpha` values gives a
+               ``FutureWarning`` and will raise a ``TypeError`` in statsmodels
+               0.18. `summary` and `summary_frame` do not accept it.
+
         Returns
         -------
         ci : ndarray, (k_constraints, 2)
             The array has the lower and the upper limit of the confidence
             interval in the columns.
         """
-        alpha = float_like(alpha, "alpha")
-        if not 0 < alpha < 1:
-            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        if (
+            isinstance(alpha, (np.ndarray, pd.Series))
+            and alpha.ndim == 1
+            and alpha.size > 1
+            and alpha.dtype.kind == "f"
+            and np.all((alpha > 0) & (alpha < 1))
+            # one interval per level, and no nan limits, as with df_denom=0
+            and np.ndim(self.effect) == 1
+            and len(self.effect) in (1, alpha.size)
+            and np.all(np.isfinite(self.effect) & np.isfinite(self.sd))
+            and np.all(np.isfinite(self.dist.ppf(alpha / 2, *self.dist_args)))
+        ):
+            warnings.warn(
+                "An array of alpha values is deprecated and will raise a "
+                "TypeError in statsmodels 0.18. The values are broadcast "
+                "against the constraints. Call conf_int once for each alpha.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            alpha = np.asarray(alpha)
+        else:
+            alpha = float_like(alpha, "alpha")
+            if not 0 < alpha < 1:
+                raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
         if self.effect is not None:
             # confidence intervals
@@ -215,7 +242,8 @@ class ContrastResults:
                     self.sd,
                     self.statistic,
                     pvalues,
-                    self.conf_int(alpha),
+                    # one level only, the table has one pair of limits
+                    self.conf_int(float_like(alpha, "alpha")),
                 ),
                 xname=xname,
                 use_t=use_t,
@@ -266,7 +294,7 @@ class ContrastResults:
                     self.sd,
                     self.statistic,
                     self.pvalue,
-                    self.conf_int(alpha),
+                    self.conf_int(float_like(alpha, "alpha")),
                 ),
                 xname=xname,
                 use_t=use_t,
