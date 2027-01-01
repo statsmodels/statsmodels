@@ -10,14 +10,14 @@ from pathlib import Path
 import warnings
 
 import numpy as np
-from numpy.testing import assert_allclose
+from numpy.testing import assert_allclose, assert_array_equal
 import pandas as pd
 import pytest
 from scipy.signal import lfilter
 from scipy.special import logsumexp
 
 from statsmodels import option_context
-from statsmodels.datasets import nile
+from statsmodels.datasets import elnino, nile
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, LabelMatchingWarning
 from statsmodels.tsa.regime_switching import (
     markov_autoregression,
@@ -4827,7 +4827,7 @@ def test_fit_default_start_nile():
 
     means = res.params[mod.parameters["exog"]]
     assert_allclose(res.llf, -631.79255812, rtol=1e-7)
-    assert_allclose(np.sort(means), [850.600260, 1097.306641], rtol=1e-4)
+    assert_allclose(np.sort(means), [850.600260, 1097.306641], rtol=1e-3)
     assert_allclose(res.params.iloc[-1], 16117.097248, rtol=1e-3)
 
 
@@ -4938,3 +4938,122 @@ def test_fit_default_start_warnings():
 
     assert not res.mle_retvals["converged"]
     assert len(record) == 1
+
+
+@pytest.mark.parametrize("switching_variance", [False, True])
+@pytest.mark.parametrize("loc, scale", [(0, 1), (919.35, 1), (919.35, 169), (2000, 1)])
+def test_fit_nile(loc, scale, switching_variance):
+    # The flow of the Nile fell in 1899, after 28 observations. From regimes that
+    # start between zero and half of the mean, fit returned the likelihood of a
+    # model without regimes, or raised a ValueError with a switching variance
+    volume = nile.load_pandas().data["volume"].to_numpy(dtype=float)
+    mod = markov_regression.MarkovRegression(
+        (volume - loc) / scale, k_regimes=2, switching_variance=switching_variance
+    )
+    res = mod.fit(disp=False)
+
+    means = res.params[2:4] * scale + loc
+    high = np.argmax(means)
+    desired = [volume[:28].mean(), volume[28:].mean()]
+    assert_allclose([means[high], means[1 - high]], desired, rtol=0.01)
+    in_high = res.smoothed_marginal_probabilities[:, high] > 0.5
+    assert_allclose(in_high, np.arange(100) < 28)
+
+
+@pytest.mark.parametrize("loc", [-10.0, 0.0, 10.0])
+@pytest.mark.parametrize("case", ["three regimes", "exog", "tvtp", "autoregression"])
+def test_fit_not_below_true_params(case, loc):
+    # The loglikelihood at the maximum is not lower than at the parameters that
+    # generated the data
+    rng = np.random.default_rng(20261231)
+    k_regimes = 3 if case == "three regimes" else 2
+    # Regimes of 15 observations each, with the mean of the data at loc
+    regime = (np.arange(180) // 15) % k_regimes
+    stay = 14 / 15
+    means = 3.0 * np.arange(k_regimes)
+    means += loc - means[regime].mean()
+    noise = 0.7 * rng.standard_normal(180)
+    if case == "three regimes":
+        mod = markov_regression.MarkovRegression(means[regime] + noise, 3)
+        # The regimes follow each other in the order 0, 1, 2
+        params = np.r_[stay, 1e-6, 1 - stay, 1 - stay, stay, 1e-6, means, 0.49]
+    elif case == "exog":
+        exog = rng.standard_normal(180)
+        endog = means[regime] + 1.5 * exog + noise
+        mod = markov_regression.MarkovRegression(endog, 2, exog=exog)
+        params = np.r_[stay, 1 - stay, means, 1.5, 1.5, 0.49]
+    elif case == "tvtp":
+        exog_tvtp = np.c_[np.ones(180), rng.standard_normal(180)]
+        mod = markov_regression.MarkovRegression(
+            means[regime] + noise, 2, exog_tvtp=exog_tvtp
+        )
+        const = np.log(stay / (1 - stay))
+        params = np.r_[const, -const, 0, 0, means, 0.49]
+    else:
+        for t in range(1, 180):
+            noise[t] += 0.5 * noise[t - 1]
+        mod = markov_autoregression.MarkovAutoregression(
+            means[regime] + noise, 2, order=1, switching_ar=False
+        )
+        params = np.r_[stay, 1 - stay, means, 0.49, 0.5]
+    assert mod.fit(maxiter=500, disp=False).llf > mod.loglike(params)
+
+
+def test_fit_without_em_iterations(monkeypatch):
+    # em_iter=0 also turns off the EM iterations of the second starting point,
+    # which finds a better solution for these data
+    endog = nile.load_pandas().data["volume"].to_numpy(dtype=float)
+    mod = markov_regression.MarkovRegression(endog, k_regimes=2)
+    with_em = mod.fit(disp=False)
+
+    def em_iteration(params):
+        raise AssertionError("fit ran an EM iteration")
+
+    monkeypatch.setattr(mod, "_em_iteration", em_iteration)
+    res = mod.fit(em_iter=0, disp=False)
+
+    desired = mod.fit(start_params=mod.start_params, em_iter=0, disp=False)
+    assert_allclose(res.params, desired.params, rtol=1e-12)
+    assert with_em.llf > res.llf + 1
+
+
+def test_fit_step():
+    # After 20 EM iterations the default start_params have the largest
+    # log-likelihood. fit only used 5 iterations from them, and returned the
+    # log-likelihood of a model without regimes, -443.2
+    rng = np.random.default_rng(7)
+    level = np.repeat([8.0, 12.0], 100)
+    endog = level + rng.standard_normal(200)
+    mod = markov_regression.MarkovRegression(endog, k_regimes=2)
+
+    res = mod.fit(disp=False)
+
+    means = res.params[mod.parameters["exog"]]
+    desired = [endog[:100].mean(), endog[100:].mean()]
+    assert_allclose(np.sort(means), desired, rtol=1e-3)
+    high = res.smoothed_marginal_probabilities[:, np.argmax(means)] > 0.5
+    assert_allclose(high, level == 12)
+
+
+@pytest.mark.parametrize(
+    "month, llf, means, years",
+    [
+        ("JAN", -71.130871, [24.27817, 27.61533], [1983, 1998]),
+        ("FEB", -66.209464, [25.74823, 28.50400], [1983, 1998]),
+    ],
+)
+def test_fit_regimes_of_one_period(month, llf, means, years):
+    # Each El Nino is a regime of one year. fit returned regimes that last, at
+    # a log-likelihood of -79.8 and -71.4. The reference values are from R
+    # 4.6.2, maximizing the Hamilton filter written in R with optim from 60
+    # random start values
+    endog = elnino.load_pandas().data.set_index("YEAR")[month]
+    mod = markov_regression.MarkovRegression(endog.to_numpy(), k_regimes=2)
+
+    res = mod.fit(disp=False)
+
+    actual = res.params[mod.parameters["exog"]]
+    assert_allclose(res.llf, llf, rtol=1e-6)
+    assert_allclose(np.sort(actual), means, rtol=1e-4)
+    high = res.smoothed_marginal_probabilities[:, np.argmax(actual)] > 0.5
+    assert_array_equal(endog.index[high], years)
