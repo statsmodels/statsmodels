@@ -400,6 +400,14 @@ class DescrStatsW:
            Integer data at exact cumulative-weight boundaries return
            floating-point midpoints instead of truncating fractional parts.
 
+           Observations with zero weight are ignored. They shifted the
+           quantiles at cumulative-weight boundaries.
+
+           Whether pW equals s_j is decided relative to W. The absolute
+           tolerance of 1e-10 gave midpoints for small weights, and missed
+           the midpoint for some `probs` that are rounded, for example from
+           ``np.linspace``.
+
            Complex ``probs`` with a nonzero imaginary part is deprecated and gives a
            ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
            released.
@@ -465,8 +473,8 @@ class DescrStatsW:
 
         # Exact hits. Compare neighboring cumulative boundaries because a
         # target rounded slightly above a boundary selects the next index.
-        # The tolerance scales with the weights and accumulation length.
-        tol = 4 * np.finfo(float).eps * len(cweights) * totwt
+        # The tolerance scales with the weights.
+        tol = 4 * np.finfo(float).eps * totwt
         upper_dist = np.abs(targets - cweights[ii])
         lower_dist = np.full_like(targets, np.inf, dtype=float)
         lower = ii > 0

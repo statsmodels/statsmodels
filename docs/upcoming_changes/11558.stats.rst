@@ -1,3 +1,0 @@
-- ``DescrStatsW.quantile`` excludes zero-weight observations when computing
-  weighted quantiles, so zero-weight observations no longer affect interpolated
-  quantile values. :pr:`11558`

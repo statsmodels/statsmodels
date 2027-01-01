@@ -1358,6 +1358,20 @@ def test_quantile_exact_hit_with_rounded_probability():
     assert_allclose(result, expected, rtol=0, atol=0)
 
 
+def test_quantile_many_observations_no_false_midpoint():
+    # a tolerance that grows with the number of observations took targets
+    # close to a cumulative weight for exact hits
+    nobs = 10**6
+    data = np.arange(nobs, dtype=float)
+    index = np.array([1000, 250000, 500000, 999998])
+    below = DescrStatsW(data).quantile((index - 1e-4) / nobs, return_pandas=False)
+    assert_allclose(below, index - 1.0, rtol=0, atol=0)
+    above = DescrStatsW(data).quantile((index + 1e-4) / nobs, return_pandas=False)
+    assert_allclose(above, index, rtol=0, atol=0)
+    exact = DescrStatsW(data).quantile(index / nobs, return_pandas=False)
+    assert_allclose(exact, index - 0.5, rtol=0, atol=0)
+
+
 def test_quantile_probs_out_of_range():
     # probs outside [0, 1] previously silently extrapolated quantiles
     # beyond the data range
