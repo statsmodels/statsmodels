@@ -769,8 +769,12 @@ def test_promax():
     np.testing.assert_allclose(T_list, T, rtol=1e-12)
     with np.testing.assert_raises_regex(ValueError, "k must be positive"):
         promax(A, 0)
-    with np.testing.assert_raises_regex(TypeError, "k must be float_like"):
-        promax(A, True)
+    with pytest.warns(FutureWarning, match="Passing k of type bool") as record:
+        L_bool, T_bool = promax(A, True)
+    assert record[0].filename == __file__
+    L_one, T_one = promax(A, 1)
+    np.testing.assert_allclose(L_bool, L_one, rtol=1e-12)
+    np.testing.assert_allclose(T_bool, T_one, rtol=1e-12)
 
 
 class TestGPARotation(unittest.TestCase):
