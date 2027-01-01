@@ -17,6 +17,7 @@ from numpy.testing import (
     assert_,
     assert_allclose,
     assert_almost_equal,
+    assert_array_equal,
     assert_equal,
 )
 import pandas as pd
@@ -26,6 +27,7 @@ from scipy.linalg import toeplitz
 from scipy.signal import lfilter
 from scipy.stats import chi2, laplace, t as student_t
 
+from statsmodels.base.elastic_net import fit_elasticnet
 from statsmodels.datasets import longley, sunspots
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.iolib.summary import Summary
@@ -5804,12 +5806,13 @@ def test_compare_f_test_same_model():
 
 
 @pytest.mark.parametrize(
-    "dataset, endog_name, names, L1_wt, desired",
+    "dataset, endog_name, names, alpha, L1_wt, desired",
     [
         (
             "macrodata",
             "realcons",
             ["realgdp", "realdpi", "realinv", "realgovt", "tbilrate", "unemp"],
+            0.1,
             0.5,
             [
                 0.32600674337704,
@@ -5821,21 +5824,37 @@ def test_compare_f_test_same_model():
             ],
         ),
         (
+            "macrodata",
+            "realcons",
+            ["realgdp", "realdpi", "realinv", "realgovt", "tbilrate", "unemp"],
+            0.01,
+            0.5,
+            [
+                0.39520965389008,
+                0.46606107646093,
+                0.10717532247065,
+                0.02526962005753,
+                -0.01781231552211,
+                0.00316807730161,
+            ],
+        ),
+        (
             "longley",
             "TOTEMP",
             ["GNPDEFL", "GNP", "UNEMP", "ARMED", "POP", "YEAR"],
+            0.1,
             1.0,
             [0.0, 0.88355161117967, 0.0, 0.0, 0.0, 0.0],
         ),
     ],
-    ids=["macrodata", "longley"],
+    ids=["macrodata", "macrodata-small-alpha", "longley"],
 )
 def test_fit_regularized_correlated_regressors(
-    dataset, endog_name, names, L1_wt, desired
+    dataset, endog_name, names, alpha, L1_wt, desired
 ):
     # Coordinate descent stopped after 50 iterations, without a warning, far
     # from the estimates. desired is from R 4.6.2, glmnet 5.2,
-    # glmnet(X, y, alpha=L1_wt, lambda=0.1, standardize=FALSE,
+    # glmnet(X, y, alpha=L1_wt, lambda=alpha, standardize=FALSE,
     # intercept=FALSE, control=list(thresh=1e-20))
     from statsmodels import datasets
 
@@ -5844,7 +5863,7 @@ def test_fit_regularized_correlated_regressors(
     data = (data - data.mean()) / data.std(ddof=0)
 
     mod = OLS(data[endog_name], data[names])
-    res = mod.fit_regularized(alpha=0.1, L1_wt=L1_wt)
+    res = mod.fit_regularized(alpha=alpha, L1_wt=L1_wt)
 
     assert res.converged
     assert_allclose(res.params, desired, rtol=1e-6)
@@ -5862,3 +5881,32 @@ def test_fit_regularized_not_converged_warns(model):
 
     assert len(record) == 1
     assert record[0].filename == __file__
+
+
+@pytest.mark.parametrize("nobs, k_exog", [(60, 5), (12, 16)])
+@pytest.mark.parametrize("L1_wt", [0.3, 1.0])
+@pytest.mark.parametrize("use_start", [False, True])
+def test_fit_regularized_same_as_model_updates(nobs, k_exog, L1_wt, use_start):
+    # The updates for the residual sum of squares give the minimum that the
+    # coordinate descent for any model finds
+    rng = np.random.default_rng(20270101)
+    exog = rng.standard_normal((nobs, k_exog)) + rng.standard_normal((nobs, 1))
+    exog[:, 3] = 0
+    endog = 5 + exog[:, :2] @ [1.0, -2.0] + rng.standard_normal(nobs)
+    alpha = np.linspace(0.3, 0.5, k_exog)
+    start_params = rng.standard_normal(k_exog) if use_start else None
+    kwds = {"alpha": alpha, "L1_wt": L1_wt, "start_params": start_params}
+    mod = OLS(endog, exog)
+
+    res = mod.fit_regularized(**kwds)
+    names = ["loglike_kwds", "score_kwds", "hess_kwds"]
+    likelihood_kwds = {name: {"scale": 1} for name in names}
+    desired = fit_elasticnet(
+        mod, maxiter=5000, cnvrg_tol=1e-10, check_step=False, **kwds, **likelihood_kwds
+    )
+
+    assert res.converged
+    assert desired.converged
+    assert_allclose(res.params, desired.params, rtol=1e-6, atol=1e-8)
+    assert_array_equal(res.params == 0, desired.params == 0)
+    assert 0 < np.sum(res.params != 0) < k_exog

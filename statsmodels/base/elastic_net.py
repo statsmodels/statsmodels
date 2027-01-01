@@ -1,3 +1,4 @@
+import math
 import warnings
 
 import numpy as np
@@ -294,6 +295,66 @@ def _coord_descent(model, alpha, L1_wt, start_params, maxiter, cnvrg_tol,
     return params, itr + 1, converged
 
 
+def _coord_descent_rss(model, alpha, L1_wt, start_params, maxiter, cnvrg_tol,
+                       zero_tol):
+    """
+    Coordinate descent for the residual sum of squares of a linear model
+
+    The same updates as `_coord_descent` if the log-likelihood is minus half
+    of the residual sum of squares, without a model for each of them. Returns
+    the same values.
+    """
+    # wendog is endog - offset if the model has an offset
+    endog, exog = model.wendog, model.exog
+    nobs, k_exog = exog.shape
+    if nobs > k_exog:
+        # Only changes the residual sum of squares by a constant
+        q, exog = np.linalg.qr(exog)
+        endog = q.T @ endog
+    # alpha can be a list, or a Series with the labels 0, 1, ... in any order
+    alpha = np.array([alpha[k] for k in range(k_exog)], dtype=float)
+    mean_squares = np.sum(exog**2, axis=0) / nobs
+    curvature = (mean_squares + alpha * (1 - L1_wt)).tolist()
+    threshold = (alpha * L1_wt).tolist()
+    # Lists, since Python floats are faster than elements of arrays
+    mean_squares = mean_squares.tolist()
+    columns = list(np.ascontiguousarray(exog.T))
+    params = [0.0] * k_exog if start_params is None else start_params.tolist()
+
+    active = range(k_exog)
+    converged = False
+    itr = 0
+    while itr < maxiter and not converged:
+        itr += 1
+        full_sweep = len(active) == k_exog
+        change = 0.0
+        resid = endog - exog @ np.array(params)
+        for k in active:
+            old = params[k]
+            # Minus the derivative of the loss at params[k] = 0
+            slope = float(columns[k] @ resid) / nobs + mean_squares[k] * old
+            if abs(slope) <= threshold[k]:
+                new = 0.0
+            else:
+                new = (slope - math.copysign(threshold[k], slope)) / curvature[k]
+            if new != old:
+                params[k] = new
+                resid -= (new - old) * columns[k]
+                change = max(change, abs(new - old))
+
+        converged = full_sweep and change < cnvrg_tol
+        # Parameters that are zero are skipped, except in every tenth sweep and
+        # if the others have converged
+        if change < cnvrg_tol or (itr % 10 == 0 and not full_sweep):
+            active = range(k_exog)
+        else:
+            active = [k for k in range(k_exog) if params[k] != 0]
+
+    params = np.array(params)
+    params[np.abs(params) < zero_tol] = 0
+    return params, itr, converged
+
+
 def _l1_slsqp(model, alpha, start_params, maxiter, loglike_kwds, score_kwds,
               trim_mode="auto", auto_trim_tol=0.01, size_trim_tol=1e-4,
               qc_tol=0.03, qc_verbose=False, acc=1e-10):
@@ -347,7 +408,7 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
                    zero_tol=1e-8, refit=False, check_step=True,
                    loglike_kwds=None, score_kwds=None, hess_kwds=None,
                    trim_mode="auto", auto_trim_tol=0.01, size_trim_tol=1e-4,
-                   qc_tol=0.03, qc_verbose=False, acc=1e-10):
+                   qc_tol=0.03, qc_verbose=False, acc=1e-10, *, _rss=False):
     """
     Return an elastic net regularized fit to a regression model.
 
@@ -456,6 +517,10 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
     acc : float, optional
         (for method='l1_slsqp')
         Requested accuracy for slsqp.
+    _rss : bool, optional
+        (for method='coord_descent')
+        If True, the log-likelihood with `loglike_kwds` is minus half of the
+        residual sum of squares, plus a constant, which allows faster updates.
 
     Returns
     -------
@@ -587,7 +652,10 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
     if np.isscalar(alpha):
         alpha = alpha * np.ones(k_exog)
 
-    if coord_descent:
+    if coord_descent and _rss:
+        params, itr, converged = _coord_descent_rss(
+            model, alpha, L1_wt, start_params, maxiter, cnvrg_tol, zero_tol)
+    elif coord_descent:
         params, itr, converged = _coord_descent(
             model, alpha, L1_wt, start_params, maxiter, cnvrg_tol,
             zero_tol, check_step, loglike_kwds, score_kwds, hess_kwds)
