@@ -29,6 +29,8 @@ Freq, Weight in SAS seems redundant since they always show up as product, SPSS
 has only weights.
 """
 
+import warnings
+
 import numpy as np
 import pandas as pd
 from scipy import stats
@@ -37,6 +39,7 @@ from statsmodels.tools._decorators import _returns_python_scalars, cache_readonl
 from statsmodels.tools._validation import array_like, match_by_labels, string_like
 from statsmodels.tools._validation.labels import _match_elementwise
 from statsmodels.tools._validation.validation import _check_complex, _to_float
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # Undocumented short forms accepted for backwards compatibility by
 # _tstat_generic, _tconfint_generic, _zstat_generic, _zstat_generic2,
@@ -356,6 +359,12 @@ class DescrStatsW:
         probs : array_like
             A vector of probability points at which to calculate the
             quantiles.  Each element of `probs` should fall in [0, 1].
+
+            .. deprecated:: 0.16.0
+
+               A value below 0 by rounding error, not less than -1e-10, gives
+               a ``FutureWarning`` and will raise a ``ValueError`` in
+               statsmodels 0.18.
         return_pandas : bool, optional
             If True, return value is a Pandas DataFrame or Series.
             Otherwise returns a ndarray.
@@ -414,10 +423,20 @@ class DescrStatsW:
 
         import pandas as pd
 
-        if np.any(probs < 0) or np.any(probs > 1):
-            # the docstring requires [0, 1]; out-of-range values previously
-            # silently extrapolated beyond the data range
+        # the docstring requires [0, 1]; out-of-range values previously
+        # silently extrapolated beyond the data range. A probability below 0
+        # by rounding error, such as 1 - sum([0.1] * 10), gave the quantile of
+        # 0 and is deprecated
+        if np.any(probs < -1e-10) or np.any(probs > 1):
             raise ValueError("probs must be in the range [0, 1]")
+        if np.any(probs < 0):
+            warnings.warn(
+                "probs below 0 by rounding error is deprecated and will raise "
+                "a ValueError in statsmodels 0.18. The quantile of 0 is "
+                "returned. Clip probs to [0, 1].",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
         if self.data.ndim == 1:
             rslt = self._quantile(self.data, probs)
