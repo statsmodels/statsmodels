@@ -1,0 +1,4 @@
+- The one-sided intervals of ``proportion_confint`` were reversed.
+  ``alternative="larger"`` and ``alternative="smaller"`` now return each
+  other's former interval: ``"larger"`` gives ``(ci_low, 1)`` and ``"smaller"``
+  gives ``(0, ci_upp)``. :issue:`12768`, :pr:`12791`

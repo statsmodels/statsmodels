@@ -252,6 +252,10 @@ def proportion_confint(
 
     .. versionchanged:: 0.16.0
 
+       One-sided intervals now follow the alternative hypothesis: ``"larger"``
+       returns a lower-bounded interval and ``"smaller"`` an upper-bounded
+       interval. The bounds were reversed before.
+
        Complex ``alpha`` with a nonzero imaginary part is deprecated and gives a
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
@@ -291,7 +295,13 @@ def proportion_confint(
 
     alternative : {"two-sided", "larger", "smaller"}, optional
         default: "two-sided"
-        specifies whether to calculate a two-sided or one-sided confidence interval.
+        Specifies the alternative hypothesis and confidence interval:
+
+        - ``"two-sided"`` gives the two-sided interval ``(ci_low, ci_upp)``.
+        - ``"larger"`` corresponds to ``H1: p > p0`` and gives the lower-bounded
+          interval ``(ci_low, 1)``.
+        - ``"smaller"`` corresponds to ``H1: p < p0`` and gives the upper-bounded
+          interval ``(0, ci_upp)``.
 
     Returns
     -------
@@ -299,9 +309,9 @@ def proportion_confint(
         larger and smaller confidence level with coverage (approximately) 1-alpha.
         When a pandas object is returned, then the index is taken from `count`.
         For DataFrames, columns are also taken from `count` when the output has
-        the same number of columns. When side is not "two-sided", lower or upper
-        bound is set to 0 or 1 respectively, with the same type and shape as the
-        other bound.
+        the same number of columns. For one-sided intervals, the unbounded
+        endpoint is 1 for ``alternative="larger"`` and 0 for
+        ``alternative="smaller"``, with the same type and shape as the other bound.
 
         .. versionchanged:: 0.16.0
            DataFrame columns are preserved when the output has the same number of
@@ -569,9 +579,9 @@ def proportion_confint(
         ci_low = np.clip(ci_low, 0, 1)
         ci_upp = np.clip(ci_upp, 0, 1)
     if alternative == "larger":
-        ci_low = np.zeros(np.shape(ci_upp))
-    elif alternative == "smaller":
         ci_upp = np.ones(np.shape(ci_low))
+    elif alternative == "smaller":
+        ci_low = np.zeros(np.shape(ci_upp))
     if is_pandas:
         # count labels the axes of the result that it spans. An axis that count
         # is broadcast along, as next to a larger nobs, is numbered from 0
