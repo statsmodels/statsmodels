@@ -2715,6 +2715,11 @@ class VECMResults:
             Number of autocovariances of the residuals in the statistic. The
             test has ``neqs**2 * (nlags - k_ar + 1) - neqs * coint_rank``
             degrees of freedom.
+
+            .. versionchanged:: 0.16.0
+
+               A ``ValueError`` is raised if the degrees of freedom are not
+               positive.
         signif : float, 0 < `signif` < 1, optional
             Significance level of the critical value and the conclusion.
         adjusted : bool, optional

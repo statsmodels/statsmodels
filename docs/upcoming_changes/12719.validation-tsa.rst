@@ -1,2 +1,4 @@
 - ``VECMResults.test_whiteness`` raises a ``ValueError`` if ``nlags`` does not
-  give positive degrees of freedom. :pr:`12719`
+  give positive degrees of freedom. A call with too few ``nlags`` used to
+  return a ``nan`` p-value with the conclusion "reject". :issue:`12717`,
+  :pr:`12719`
