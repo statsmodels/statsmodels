@@ -1768,7 +1768,10 @@ Intervals, tuning parameters and shapes
   constants of ``Hampel`` failed in every method. The check applies to the
   constructor and to ``_set_tuning_param``, attributes that are assigned later
   are not checked. Arguments of the wrong type, for example ``None``, a string
-  or a complex number, raise a ``TypeError``. :pr:`10418`
+  or a complex number, raise a ``TypeError``. A negative number ``c`` of
+  ``StudentT``, bool and object arrays of numbers and, where a scalar is
+  required, arrays with one element warn and will raise in 0.18.
+  :pr:`10418`
 
 Time series
 -----------
