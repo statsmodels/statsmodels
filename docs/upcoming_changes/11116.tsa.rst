@@ -3,4 +3,7 @@
   three periods, when memory conservation had been used to avoid
   storing the Kalman gain and the predicted state or forecast error
   covariance matrices (for example ``memory_conserve=True``). It
-  raises a ``ValueError`` that says so. :pr:`11116`
+  raises a ``ValueError`` that says so, except for a single observation
+  without missing values or exact diffuse initialization that the
+  multivariate filter processed, where the gain is still returned with a
+  ``FutureWarning``. :pr:`11116`

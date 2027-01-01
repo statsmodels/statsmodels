@@ -391,6 +391,42 @@ def test_kalman_gain_not_stored(conserve_memory, nobs):
         _ = res.filter_results.kalman_gain
 
 
+@pytest.mark.parametrize(
+    "conserve_memory",
+    [
+        MEMORY_CONSERVE,
+        MEMORY_NO_GAIN | MEMORY_NO_PREDICTED_COV,
+        MEMORY_NO_GAIN | MEMORY_NO_FORECAST_COV,
+    ],
+    ids=["conserve", "no-gain-predicted-cov", "no-gain-forecast-cov"],
+)
+def test_kalman_gain_not_stored_one_observation(conserve_memory):
+    # The stored matrices are those of the only period
+    mod = sarimax.SARIMAX(dta["infl"].iloc[:1], order=(2, 0, 0))
+    params = [0.5, 0.2, 2.0]
+    desired = mod.filter(params, cov_type="none").filter_results.kalman_gain
+    res = mod.filter(params, conserve_memory=conserve_memory, cov_type="none")
+    with pytest.warns(FutureWarning, match="after memory conservation"):
+        actual = res.filter_results.kalman_gain
+    assert_allclose(actual, desired, rtol=1e-10)
+
+
+@pytest.mark.parametrize("kind", ["missing", "diffuse", "univariate"])
+def test_kalman_gain_not_stored_one_observation_raises(kind):
+    # The gain cannot be computed from the covariance matrices in these cases
+    endog = [np.nan] if kind == "missing" else [1.0]
+    mod = sarimax.SARIMAX(
+        endog, order=(2, 0, 0), use_exact_diffuse=kind == "diffuse",
+        enforce_stationarity=kind != "diffuse",
+    )
+    if kind == "univariate":
+        mod.ssm.filter_univariate = True
+    mod.update([0.5, 0.2, 2.0])
+    res = mod.ssm.filter(conserve_memory=MEMORY_CONSERVE)
+    with pytest.raises(ValueError, match="The Kalman gain is not available"):
+        _ = res.kalman_gain
+
+
 @pytest.mark.parametrize("nobs", [2, 20])
 def test_kalman_gain_computed(nobs):
     # With the covariance matrices, the gain that was not stored is computed,
