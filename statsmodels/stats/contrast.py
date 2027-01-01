@@ -20,15 +20,15 @@ from statsmodels.tools.sm_exceptions import (
 from statsmodels.tools.tools import clean0, fullrank
 
 
-def _apply_flat(res, flat, method):
+def _apply_future_shape(res, future_shape, method):
     """
-    Shapes of a result with one statistic, as selected by the keyword flat
+    Shapes of a result with one statistic, as selected by future_shape
 
     Parameters
     ----------
     res : ContrastResults
         The results, with 1-d arrays of shape (1,). Changed in place.
-    flat : bool or None
+    future_shape : bool or None
         True keeps these shapes. False and None give the shapes of
         statsmodels 0.15: ``sd``, ``tvalue``, ``fvalue`` and ``statistic``
         have shape (1, 1) and ``pvalue`` is a 0-d array. None also warns.
@@ -40,36 +40,55 @@ def _apply_flat(res, flat, method):
     ContrastResults
         `res`.
     """
-    if flat:
+    if future_shape:
         return res
     for name in ("sd", "tvalue", "fvalue", "statistic"):
         value = getattr(res, name, None)
         if value is not None:
             setattr(res, name, value.reshape(1, 1))
     res.pvalue = res.pvalue.reshape(())
-    if flat is None:
-        if method == "t_test":
-            call = "t_test with a single restriction"
-            new = (
-                "sd, tvalue, statistic and pvalue will be 1-d arrays with one "
-                "element per restriction, shape (1,), instead of shape (1, 1) "
-                "and a 0-d pvalue"
-            )
-        else:
-            call = "wald_test with scalar=False"
-            new = (
-                "statistic and pvalue will be 1-d arrays with one element, "
-                "shape (1,), instead of shape (1, 1) and a 0-d pvalue"
-            )
-        warnings.warn(
-            f"The shapes of the results of {call} are deprecated. In "
-            f"statsmodels 0.18, {new}. Pass flat=True to get the new shapes "
-            "now, or flat=False to keep the old shapes until then without "
-            "this warning.",
-            FutureWarning,
-            stacklevel=_stacklevel_outside_statsmodels(),
-        )
+    if future_shape is None:
+        _warn_future_shape(method)
     return res
+
+
+def _warn_future_shape(method):
+    """
+    Warn that the shapes of a result with one statistic will change
+
+    Parameters
+    ----------
+    method : {"t_test", "wald_test", "wald_test_terms"}
+        The method that the user called.
+    """
+    if method == "t_test":
+        call = "t_test with a single restriction"
+        new = (
+            "sd, tvalue, statistic and pvalue will be 1-d arrays with one "
+            "element per restriction, shape (1,), instead of shape (1, 1) "
+            "and a 0-d pvalue"
+        )
+    elif method == "wald_test":
+        call = "wald_test with scalar=False"
+        new = (
+            "statistic and pvalue will be 1-d arrays with one element, "
+            "shape (1,), instead of shape (1, 1) and a 0-d pvalue"
+        )
+    else:
+        call = "wald_test_terms with scalar=False"
+        new = (
+            "the statistic and the p-value of each term will be 1-d arrays "
+            "with one element, shape (1,), instead of shape (1, 1) and a 0-d "
+            "p-value"
+        )
+    warnings.warn(
+        f"The shapes of the results of {call} are deprecated. In statsmodels "
+        f"0.18, {new}. Pass future_shape=True to get the new shapes now, or "
+        "future_shape=False to keep the old shapes until then without this "
+        "warning.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
 
 
 # TODO: should this be public if it's just a container?
@@ -786,8 +805,8 @@ def t_test_multi(
         for multiplicity corrected p-values and boolean indicator for whether
         the Null hypothesis is rejected.
     """
-    # the same table and p-values for both shapes, flat=True does not warn
-    tt = result.t_test(contrasts, flat=True)
+    # the same table and p-values for both shapes, and True does not warn
+    tt = result.t_test(contrasts, future_shape=True)
     res_df = tt.summary_frame(xname=contrast_names)
 
     if type(method) is not list:

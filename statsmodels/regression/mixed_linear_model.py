@@ -3832,7 +3832,7 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         r_matrix = np.pad(r_matrix, ((0, 0), (0, self.k_re2 + self.k_vc)))
         return (r_matrix, q_matrix) if is_tuple else r_matrix
 
-    def t_test(self, r_matrix, use_t=None, *, flat=None):
+    def t_test(self, r_matrix, use_t=None, *, future_shape=None):
         """
         Compute a t-test for each linear hypothesis of the form Rb = q
 
@@ -3856,13 +3856,13 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             distribution.
             If use_t is False, then the p-values are based on the normal
             distribution.
-        flat : bool, optional
+        future_shape : bool, optional
             The shapes of ``sd``, ``tvalue``, ``statistic`` and ``pvalue`` for
             a single restriction. If True, they are 1-d arrays of shape (1,),
             as ``effect``. If False, ``sd``, ``tvalue`` and ``statistic`` have
             shape (1, 1) and ``pvalue`` is a 0-d array. None, the default,
             gives the same shapes as False with a ``FutureWarning``. With
-            several restrictions, `flat` has no effect.
+            several restrictions, `future_shape` has no effect.
 
             .. versionadded:: 0.16.0
 
@@ -3918,7 +3918,7 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         z0 = np.zeros((r_matrix.shape[0], d))
         r_matrix = np.concatenate((r_matrix, z0), axis=1)
         constraints = r_matrix if q_matrix is None else (r_matrix, q_matrix)
-        return super().t_test(constraints, use_t=use_t, flat=flat)
+        return super().t_test(constraints, use_t=use_t, future_shape=future_shape)
 
     def f_test(self, r_matrix, cov_p=None, invcov=None):
         """
@@ -3966,7 +3966,7 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         df_constraints=None,
         scalar=True,
         *,
-        flat=None,
+        future_shape=None,
     ):
         """
         Compute a Wald-test for a joint linear hypothesis
@@ -4002,13 +4002,14 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         scalar : bool, optional
             Flag indicating whether the Wald test statistic and its p-value
             should be returned as floats (the default) or as arrays, see
-            `flat`.
-        flat : bool, optional
+            `future_shape`.
+        future_shape : bool, optional
             The shapes of the statistic and the p-value with ``scalar=False``.
             If True, they are 1-d arrays of shape (1,). If False, the
             statistic has shape (1, 1) and the p-value is a 0-d array. None,
             the default, gives the same shapes as False with a
-            ``FutureWarning``. With ``scalar=True``, `flat` has no effect.
+            ``FutureWarning``. With ``scalar=True``, `future_shape` has no
+            effect.
 
             .. versionadded:: 0.16.0
 
@@ -4040,7 +4041,7 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             use_f=use_f,
             df_constraints=df_constraints,
             scalar=scalar,
-            flat=flat,
+            future_shape=future_shape,
         )
 
     def summary(self, yname=None, xname_fe=None, xname_re=None, title=None, alpha=0.05):

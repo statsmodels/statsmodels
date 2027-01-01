@@ -319,7 +319,7 @@ def test_hypothesis_tests(name, convert):
             chi2_test = res.wald_test(np.eye(j, k_params), use_f=False, scalar=True)
             assert_allclose(f_test.pvalue, chi2_test.pvalue, rtol=1e-10)
             assert_allclose(f_test.statistic * j, chi2_test.statistic, rtol=1e-10)
-        test = res.t_test(np.eye(j, k_effects), flat=True)
+        test = res.t_test(np.eye(j, k_effects), future_shape=True)
         for attr in ("effect", "sd", "statistic", "tvalue", "pvalue"):
             assert_equal(np.shape(getattr(test, attr)), (j,), err_msg=attr)
         assert_equal(test.conf_int().shape, (j, 2))
@@ -334,7 +334,7 @@ def test_hypothesis_tests(name, convert):
         joint = res.wald_test(np.eye(2, k_params), scalar=False)
     assert_equal(np.shape(joint.statistic), (1, 1))
     assert_equal(np.shape(joint.pvalue), ())
-    joint = res.wald_test(np.eye(2, k_params), scalar=False, flat=True)
+    joint = res.wald_test(np.eye(2, k_params), scalar=False, future_shape=True)
     assert_equal(np.shape(joint.statistic), (1,))
     assert_equal(np.shape(joint.pvalue), (1,))
 

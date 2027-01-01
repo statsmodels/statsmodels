@@ -4965,7 +4965,7 @@ def test_hc_leverage_one(cov_type, n_dummies, scale, weighted):
     assert np.all(np.isnan(cov[2:, :]))
     assert np.all(np.isnan(cov[:, 2:]))
     # nan of the dummies does not propagate to tests that do not use them
-    tt = res.t_test(np.eye(exog.shape[1])[1], flat=True)
+    tt = res.t_test(np.eye(exog.shape[1])[1], future_shape=True)
     assert_allclose(tt.sd, res_drop.bse[1:2], rtol=1e-8)
     assert np.isnan(res.fvalue)
     res.summary()

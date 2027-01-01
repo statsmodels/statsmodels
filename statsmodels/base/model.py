@@ -23,8 +23,9 @@ from statsmodels.formula._manager import (
 from statsmodels.stats.contrast import (
     ContrastResults,
     WaldTestResults,
-    _apply_flat,
+    _apply_future_shape,
     _get_formula_param_offset,
+    _warn_future_shape,
     t_test_pairwise,
 )
 from statsmodels.tools._decorators import (
@@ -2303,7 +2304,7 @@ class LikelihoodModelResults(Results):
         else:  # if r_matrix is None and column is None:
             return cov_p
 
-    def t_test(self, r_matrix, cov_p=None, use_t=None, *, flat=None):
+    def t_test(self, r_matrix, cov_p=None, use_t=None, *, future_shape=None):
         """
         Compute a t-test for each linear hypothesis of the form Rb = q
 
@@ -2332,13 +2333,13 @@ class LikelihoodModelResults(Results):
             is True, then the p-values are based on the t distribution. If
             use_t is False, then the p-values are based on the normal
             distribution.
-        flat : bool, optional
+        future_shape : bool, optional
             The shapes of ``sd``, ``tvalue``, ``statistic`` and ``pvalue`` for
             a single restriction. If True, they are 1-d arrays of shape (1,),
             as ``effect``. If False, ``sd``, ``tvalue`` and ``statistic`` have
             shape (1, 1) and ``pvalue`` is a 0-d array. None, the default,
             gives the same shapes as False with a ``FutureWarning``. With
-            several restrictions, `flat` has no effect.
+            several restrictions, `future_shape` has no effect.
 
             .. versionadded:: 0.16.0
 
@@ -2350,7 +2351,7 @@ class LikelihoodModelResults(Results):
             in `summary()`. With several restrictions, ``effect``, ``sd``,
             ``tvalue``, ``statistic`` and ``pvalue`` are 1-d arrays with one
             element for each restriction. With one restriction, their shapes
-            depend on `flat`.
+            depend on `future_shape`.
 
         See Also
         --------
@@ -2365,7 +2366,7 @@ class LikelihoodModelResults(Results):
            With a single restriction, the shapes (1, 1) of ``sd``, ``tvalue``
            and ``statistic`` and the 0-d ``pvalue`` are deprecated. In
            statsmodels 0.18 these will be 1-d arrays of shape (1,), which
-           ``flat=True`` returns now.
+           ``future_shape=True`` returns now.
 
         Examples
         --------
@@ -2382,7 +2383,7 @@ class LikelihoodModelResults(Results):
         r tests that the coefficients on the 5th and 6th independent
         variable are the same.
 
-        >>> T_test = results.t_test(r, flat=True)
+        >>> T_test = results.t_test(r, future_shape=True)
         >>> print(T_test)
                                      Test for Constraints
         ==============================================================================
@@ -2418,7 +2419,9 @@ class LikelihoodModelResults(Results):
         ==============================================================================
         """
         use_t = bool_like(use_t, "use_t", strict=True, optional=True)
-        flat = bool_like(flat, "flat", strict=True, optional=True)
+        future_shape = bool_like(
+            future_shape, "future_shape", strict=True, optional=True
+        )
         names = _constraint_names(self)
         mgr = FormulaManager()
         lc = mgr.get_linear_constraints(
@@ -2470,7 +2473,7 @@ class LikelihoodModelResults(Results):
                 distribution="norm",
             )
         if num_ttests == 1:
-            res = _apply_flat(res, flat, "t_test")
+            res = _apply_future_shape(res, future_shape, "t_test")
         return res
 
     def f_test(self, r_matrix, cov_p=None, invcov=None):
@@ -2595,7 +2598,7 @@ class LikelihoodModelResults(Results):
         df_constraints=None,
         scalar=True,
         *,
-        flat=None,
+        future_shape=None,
     ):
         """
         Compute a Wald-test for a joint linear hypothesis
@@ -2635,13 +2638,14 @@ class LikelihoodModelResults(Results):
         scalar : bool, optional
             Flag indicating whether the Wald test statistic and its p-value
             should be returned as floats (the default) or as arrays, see
-            `flat`.
-        flat : bool, optional
+            `future_shape`.
+        future_shape : bool, optional
             The shapes of the statistic and the p-value with ``scalar=False``.
             If True, they are 1-d arrays of shape (1,). If False, the
             statistic has shape (1, 1) and the p-value is a 0-d array. None,
             the default, gives the same shapes as False with a
-            ``FutureWarning``. With ``scalar=True``, `flat` has no effect.
+            ``FutureWarning``. With ``scalar=True``, `future_shape` has no
+            effect.
 
             .. versionadded:: 0.16.0
 
@@ -2681,11 +2685,13 @@ class LikelihoodModelResults(Results):
 
            With ``scalar=False``, the shape (1, 1) of the statistic and the
            0-d p-value are deprecated. In statsmodels 0.18 both will be 1-d
-           arrays of shape (1,), which ``flat=True`` returns now.
+           arrays of shape (1,), which ``future_shape=True`` returns now.
         """
         use_f = bool_like(use_f, "use_f", strict=True, optional=True)
         scalar = bool_like(scalar, "scalar", strict=True)
-        flat = bool_like(flat, "flat", strict=True, optional=True)
+        future_shape = bool_like(
+            future_shape, "future_shape", strict=True, optional=True
+        )
         if use_f is None:
             # switch to use_t false if undefined
             use_f = hasattr(self, "use_t") and self.use_t
@@ -2772,11 +2778,17 @@ class LikelihoodModelResults(Results):
                 chi2=F, df_denom=J, statistic=F, distribution="chi2", dist_args=(J,)
             )
         if not scalar:
-            res = _apply_flat(res, flat, "wald_test")
+            res = _apply_future_shape(res, future_shape, "wald_test")
         return res
 
     def wald_test_terms(
-        self, skip_single=False, extra_constraints=None, combine_terms=None, scalar=True
+        self,
+        skip_single=False,
+        extra_constraints=None,
+        combine_terms=None,
+        scalar=True,
+        *,
+        future_shape=None,
     ):
         """
         Compute a sequence of Wald tests for terms over multiple columns
@@ -2827,6 +2839,15 @@ class LikelihoodModelResults(Results):
         scalar : bool, optional
             Flag indicating whether the Wald test statistic should be
             returned as a scalar float (the default) or as an array.
+        future_shape : bool, optional
+            The shapes of the statistic and the p-value of each term with
+            ``scalar=False``. If True, they are 1-d arrays of shape (1,). If
+            False, the statistic has shape (1, 1) and the p-value is a 0-d
+            array. None, the default, gives the same shapes as False with a
+            ``FutureWarning``. With ``scalar=True``, `future_shape` has no
+            effect.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -2882,6 +2903,9 @@ class LikelihoodModelResults(Results):
         """
         # lazy import
         mgr = FormulaManager()
+        future_shape = bool_like(
+            future_shape, "future_shape", strict=True, optional=True
+        )
 
         result = self
         if extra_constraints is None:
@@ -2952,8 +2976,10 @@ class LikelihoodModelResults(Results):
         res_wald = []
         index = []
         for name, constraint in constraints + combined_constraints + extra_constraints:
-            # flat only matters for scalar=False: the shapes of 0.15
-            wt = result.wald_test(constraint, scalar=scalar, flat=False)
+            # the warning for the default is given once below
+            wt = result.wald_test(
+                constraint, scalar=scalar, future_shape=bool(future_shape)
+            )
             # Use rank-adjusted df from wald_test instead of
             # constraint.shape[0] which ignores rank deficiency.
             if use_t:
@@ -2975,6 +3001,8 @@ class LikelihoodModelResults(Results):
 
         table = DataFrame(res_wald, index=index, columns=col_names)
         res = WaldTestResults(None, distribution, None, table=table)
+        if not scalar and future_shape is None:
+            _warn_future_shape("wald_test_terms")
         return res
 
     def t_test_pairwise(self, term_name, method="hs", alpha=0.05, factor_labels=None):

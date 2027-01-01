@@ -2222,9 +2222,11 @@ class ETSResults(base.StateSpaceMLEResults):
             data.cov_names = cov_names
 
     @Appender(base.StateSpaceMLEResults.t_test.__doc__)
-    def t_test(self, r_matrix, cov_p=None, use_t=None, *, flat=None):
+    def t_test(self, r_matrix, cov_p=None, use_t=None, *, future_shape=None):
         with self._constraint_names():
-            return super().t_test(r_matrix, cov_p=cov_p, use_t=use_t, flat=flat)
+            return super().t_test(
+                r_matrix, cov_p=cov_p, use_t=use_t, future_shape=future_shape
+            )
 
     @Appender(base.StateSpaceMLEResults.wald_test.__doc__)
     def wald_test(
@@ -2236,7 +2238,7 @@ class ETSResults(base.StateSpaceMLEResults):
         df_constraints=None,
         scalar=True,
         *,
-        flat=None,
+        future_shape=None,
     ):
         with self._constraint_names():
             return super().wald_test(
@@ -2246,7 +2248,7 @@ class ETSResults(base.StateSpaceMLEResults):
                 use_f=use_f,
                 df_constraints=df_constraints,
                 scalar=scalar,
-                flat=flat,
+                future_shape=future_shape,
             )
 
     def _get_prediction_params(self, start_idx):

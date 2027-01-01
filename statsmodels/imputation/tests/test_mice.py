@@ -1127,7 +1127,7 @@ class TestMICE:
         dfcom = "57" if complete_df else "inf"
         datasets = results_barnard_rubin.imputed_datasets()
         r = _pooled_ols(datasets, use_t=True, complete_df=complete_df)
-        t = r.t_test(hypothesis, flat=True)
+        t = r.t_test(hypothesis, future_shape=True)
         assert t.distribution == "t"
         assert_allclose(t.effect, [expected["effect"]], rtol=1e-10)
         assert_allclose(t.sd, [expected["sd"]], rtol=1e-10)
@@ -1217,8 +1217,8 @@ class TestMICE:
         assert_allclose(t.pvalue, r.pvalues, rtol=1e-12)
         z = expected["tvalue"]
         for t in (
-            r.t_test("Intercept - x1 = 1", flat=True),
-            r_t.t_test("Intercept - x1 = 1", use_t=False, flat=True),
+            r.t_test("Intercept - x1 = 1", future_shape=True),
+            r_t.t_test("Intercept - x1 = 1", use_t=False, future_shape=True),
         ):
             assert t.distribution == "norm"
             assert_allclose(t.effect, [expected["effect"]], rtol=1e-10)
@@ -1247,7 +1247,7 @@ class TestMICE:
         with pytest.warns(FutureWarning, match="t_test with a single") as record:
             old = r.t_test("x1 = 0")
         assert record[0].filename == __file__
-        new = r.t_test("x1 = 0", flat=True)
+        new = r.t_test("x1 = 0", future_shape=True)
         assert old.sd.shape == old.tvalue.shape == (1, 1)
         assert new.sd.shape == new.tvalue.shape == (1,)
         assert old.pvalue.shape == ()
@@ -1255,7 +1255,7 @@ class TestMICE:
         assert_allclose(old.pvalue, new.pvalue[0], rtol=1e-12)
         with pytest.warns(FutureWarning, match="wald_test with scalar=False"):
             old = r.wald_test("x1 = 0", scalar=False)
-        new = r.wald_test("x1 = 0", scalar=False, flat=True)
+        new = r.wald_test("x1 = 0", scalar=False, future_shape=True)
         assert old.statistic.shape == (1, 1)
         assert new.statistic.shape == (1,)
         assert old.pvalue.shape == ()
@@ -1279,10 +1279,10 @@ class TestMICE:
         assert_allclose(w.pvalue, stats.chi2.sf(stat, 3), rtol=1e-9)
         assert isinstance(r.wald_test(r_matrix).statistic, float)
         assert isinstance(r.wald_test(r_matrix, use_f=True).fvalue, float)
-        w = r.wald_test(r_matrix, scalar=False, flat=True)
+        w = r.wald_test(r_matrix, scalar=False, future_shape=True)
         assert w.statistic.shape == w.pvalue.shape == (1,)
         assert_allclose(w.statistic, [stat], rtol=1e-10)
-        w = r.wald_test(r_matrix, use_f=True, scalar=False, flat=True)
+        w = r.wald_test(r_matrix, use_f=True, scalar=False, future_shape=True)
         assert w.fvalue.shape == w.pvalue.shape == (1,)
         assert_allclose(w.fvalue, [res.d1["x1 = 0, x2 = 0"]["F"]], rtol=1e-10)
         t = r.t_test(r_matrix, cov_p=2 * cov)
