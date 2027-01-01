@@ -4307,6 +4307,36 @@ class PowerProportionsResult(NamedTuple):
     alpha: float
 
 
+def _check_props_2indep(diff, prop2):
+    """
+    Check that prop2 and prop1 = prop2 + diff are proportions
+
+    nan elements next to other values are deprecated.
+    """
+    prop1 = np.add(prop2, diff)
+    nan2 = _isnan(prop2)
+    nan1 = _isnan(prop1)
+    if _all_of(nan2) or not np.all(
+        (np.greater_equal(prop2, 0) & np.less_equal(prop2, 1)) | nan2
+    ):
+        raise ValueError(f"prop2 must be in the range [0, 1], got {prop2}")
+    if _all_of(nan1) or not np.all(
+        (np.greater_equal(prop1, 0) & np.less_equal(prop1, 1)) | nan1
+    ):
+        raise ValueError(
+            f"diff must keep prop1 = prop2 + diff inside [0, 1], got "
+            f"prop2={prop2}, diff={diff}"
+        )
+    if np.any(nan1):
+        warnings.warn(
+            "A nan element of diff or prop2 is deprecated and will raise a "
+            "ValueError in statsmodels 0.18. The result of this element is "
+            "nan. Remove nan elements.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+
+
 @_returns_python_scalars
 def power_proportions_2indep(
     diff,
@@ -4394,6 +4424,12 @@ def power_proportions_2indep(
 
     Notes
     -----
+    .. deprecated:: 0.16.0
+
+       nan elements of ``diff`` and ``prop2`` next to other values, and an
+       ``alpha`` of 0 or 1, are deprecated and will raise a ``ValueError`` in
+       statsmodels 0.18.
+
     The power is based on the normal distribution of the difference of the
     sample proportions, with the standard deviation ``std_null`` under the
     null hypothesis and ``std_alt`` under the alternative.
@@ -4463,14 +4499,7 @@ def power_proportions_2indep(
     diff, prop2, nobs1, alpha = converted
     ratio = _check_complex(ratio, "ratio")
     value = _check_complex(value, "value")
-    if not np.all(np.greater_equal(prop2, 0) & np.less_equal(prop2, 1)):
-        raise ValueError(f"prop2 must be in the range [0, 1], got {prop2}")
-    prop1 = np.add(prop2, diff)
-    if not np.all(np.greater_equal(prop1, 0) & np.less_equal(prop1, 1)):
-        raise ValueError(
-            f"diff must keep prop1 = prop2 + diff inside [0, 1], got "
-            f"prop2={prop2}, diff={diff}"
-        )
+    _check_props_2indep(diff, prop2)
 
     p_pooled, std_null, std_alt = _std_2prop_power(
         diff, prop2, ratio=ratio, alpha=alpha, value=value
@@ -4555,6 +4584,11 @@ def samplesize_proportions_2indep_onetail(
 
     Notes
     -----
+    .. deprecated:: 0.16.0
+
+       nan elements of ``diff``, ``prop2`` and ``power`` next to other values
+       are deprecated and will raise a ``ValueError`` in statsmodels 0.18.
+
     .. versionchanged:: 0.16.0
 
        ``value`` can be different from zero. This raised a
@@ -4607,16 +4641,20 @@ def samplesize_proportions_2indep_onetail(
     )
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
-    if not np.all(np.greater(power, 0) & np.less(power, 1)):
+    power_nan = _isnan(power)
+    if _all_of(power_nan) or not np.all(
+        (np.greater(power, 0) & np.less(power, 1)) | power_nan
+    ):
         raise ValueError(f"power must be in the range (0, 1), got {power}")
-    if not np.all(np.greater_equal(prop2, 0) & np.less_equal(prop2, 1)):
-        raise ValueError(f"prop2 must be in the range [0, 1], got {prop2}")
-    prop1 = np.add(prop2, diff)
-    if not np.all(np.greater_equal(prop1, 0) & np.less_equal(prop1, 1)):
-        raise ValueError(
-            f"diff must keep prop1 = prop2 + diff inside [0, 1], got "
-            f"prop2={prop2}, diff={diff}"
+    if np.any(power_nan):
+        warnings.warn(
+            "A nan element of power is deprecated and will raise a ValueError "
+            "in statsmodels 0.18. The sample size of this element is nan. "
+            "Remove nan elements.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
+    _check_props_2indep(diff, prop2)
 
     if alternative == "two-sided":
         alpha = alpha / 2

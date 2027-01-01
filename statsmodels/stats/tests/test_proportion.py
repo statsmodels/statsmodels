@@ -5619,3 +5619,52 @@ def test_confint_2indep_logit_zero_cell_deprecated():
     assert upp[2] == np.inf
     with pytest.raises(ValueError, match="strictly between 0 and nobs"):
         confint_proportions_2indep(np.array([0, 20]), 20, 5, 25, **kwds)
+
+
+@pytest.mark.parametrize("value", [0, 0.05])
+@pytest.mark.parametrize("arg", ["diff", "prop2"])
+def test_power_proportions_2indep_nan_element_deprecated(arg, value):
+    kwds = {"diff": 0.2, "prop2": 0.5}
+    expected = power_proportions_2indep(0.2, 0.5, 100, value=value).power
+    kwds[arg] = np.array([kwds[arg], np.nan])
+    res = _deprecated(
+        power_proportions_2indep,
+        nobs1=100,
+        value=value,
+        match="nan element of diff or prop2",
+        **kwds,
+    )
+    assert_allclose(res.power[0], expected, rtol=1e-13)
+    assert np.isnan(res.power[1])
+    for bad in [np.nan, np.array([np.nan, np.nan]), np.array([np.nan, 0.9])]:
+        kwds[arg] = bad
+        with pytest.raises(ValueError, match="must"):
+            power_proportions_2indep(nobs1=100, value=value, **kwds)
+
+
+@pytest.mark.parametrize("value", [0, 0.05])
+@pytest.mark.parametrize("arg", ["diff", "prop2", "power"])
+def test_samplesize_proportions_2indep_nan_element_deprecated(arg, value):
+    kwds = {"diff": 0.2, "prop2": 0.5, "power": 0.8}
+    expected = samplesize_proportions_2indep_onetail(value=value, **kwds)
+    kwds[arg] = np.array([kwds[arg], np.nan])
+    res = _deprecated(
+        samplesize_proportions_2indep_onetail,
+        value=value,
+        match="nan element",
+        **kwds,
+    )
+    assert_allclose(res[0], expected, rtol=1e-13)
+    assert np.isnan(res[1])
+    for bad in [np.nan, np.array([np.nan, np.nan])]:
+        kwds[arg] = bad
+        with pytest.raises(ValueError, match="must"):
+            samplesize_proportions_2indep_onetail(value=value, **kwds)
+
+
+@pytest.mark.parametrize("alpha", [0, 1])
+def test_power_proportions_2indep_alpha_limits_deprecated(alpha):
+    res = _deprecated(
+        power_proportions_2indep, 0.2, 0.5, 100, alpha=alpha, match="alpha equal"
+    )
+    assert_allclose(res.power, alpha, atol=1e-12)
