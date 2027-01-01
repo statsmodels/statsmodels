@@ -731,3 +731,17 @@ def test_tawn_integer_t(box):
     expected = dep.transform_tawn(np.array([0.0, 1.0]), 1.0, 1.0, 0.5)
     assert_allclose(res, expected, rtol=1e-14)
     assert_allclose(res, [1.0, 1.0], rtol=1e-14)
+
+
+@pytest.mark.parametrize(
+    "t",
+    [
+        None,
+        np.array(["2020-01-01"], dtype="datetime64[D]"),
+        np.array([1], dtype="timedelta64[ns]"),
+    ],
+    ids=["None", "datetime64", "timedelta64"],
+)
+def test_tawn_t_not_numbers(t):
+    with pytest.raises(TypeError):
+        dep.transform_tawn(t, 1, 1, 0.5)

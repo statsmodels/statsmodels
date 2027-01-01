@@ -113,7 +113,7 @@ def test_eval_env_frames(engine, case, eval_env, expected):
 
 
 @pytest.mark.thread_unsafe(reason="changes the global formula engine")
-@pytest.mark.parametrize("case", [case for case in CASES if case != "ols"])
+@pytest.mark.parametrize("case", CASES)
 def test_eval_env_true_deprecated(engine, case):
     # True was used as 1, the namespace that calls from_formula
     with pytest.warns(FutureWarning, match="bool eval_env is deprecated"):
@@ -129,6 +129,36 @@ def test_eval_env_bool_data_deprecated(engine, eval_env):
     with pytest.warns(FutureWarning, match="bool eval_env is deprecated"):
         res = smf.ols("y ~ x", DATA, eval_env=eval_env).fit()
     np.testing.assert_allclose(res.params, expected.params, rtol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+@pytest.mark.parametrize("name", ["scale", "center", "log"])
+def test_eval_env_true_user_function(engine, name):
+    # A function of the caller that has the name of a builtin of the engine
+    def func(v):
+        return v / 100.0
+
+    namespace = {"smf": smf, "DATA": DATA, name: func}
+    call = f"smf.ols('y ~ {name}(x)', DATA, eval_env="
+    expected = eval(call + "1)", namespace)
+    with pytest.warns(FutureWarning, match="bool eval_env is deprecated"):
+        res = eval(call + "True)", namespace)
+    np.testing.assert_allclose(res.exog, expected.exog)
+    np.testing.assert_allclose(res.exog[:, 1], DATA["x"] / 100.0)
+
+
+@pytest.mark.thread_unsafe(reason="changes the global formula engine")
+@pytest.mark.parametrize("name", ["w", "depth"])
+def test_eval_env_false_frame(engine, name):
+    # False is 0, which does not look in the namespace of the caller
+    namespace = {"smf": smf, "DATA": DATA, name: CALLER}
+    call = f"smf.ols('y ~ x + I({name} + 0 * x)', DATA, eval_env="
+    error = FormulaManager().factor_evaluation_error
+    with pytest.raises(error):
+        eval(call + "0)", namespace)
+    with pytest.warns(FutureWarning, match="It is used as 0"):
+        with pytest.raises(error):
+            eval(call + "False)", namespace)
 
 
 def _matrices_w(eval_env):

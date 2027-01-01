@@ -38,14 +38,16 @@ def _align_subsets(x, trace, response):
         return series
     warnings.warn(
         "x, trace and response with different rows are deprecated and will "
-        "raise a ValueError in statsmodels 0.18. They are matched by label, "
-        "rows without x or trace are dropped and a missing response is NaN. "
-        "Pass Series with the same index.",
+        "raise a ValueError in statsmodels 0.18. They are matched by label and "
+        "only the rows that all three have are used. Pass Series with the same "
+        "index.",
         FutureWarning,
         stacklevel=_stacklevel_outside_statsmodels(),
     )
     rows = x.index.union(trace.index).union(response.index)
-    rows = rows[rows.isin(x.index) & rows.isin(trace.index)]
+    rows = rows[
+        rows.isin(x.index) & rows.isin(trace.index) & rows.isin(response.index)
+    ]
     return tuple(v.reindex(rows) for v in series)
 
 
@@ -142,9 +144,9 @@ def interaction_plot(
 
        Series with different rows, all of them rows of the longest one and
        none of the shorter ones with a default index, are still matched by
-       label and give a ``FutureWarning``. This includes
-       ``response.dropna()``. It will raise a ``ValueError`` in statsmodels
-       0.18.
+       label and give a ``FutureWarning``. Only the rows that all three have
+       are used. This includes ``response.dropna()``. It will raise a
+       ``ValueError`` in statsmodels 0.18.
 
     Examples
     --------

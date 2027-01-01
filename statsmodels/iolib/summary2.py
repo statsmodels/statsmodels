@@ -1,6 +1,6 @@
 from statsmodels.compat.python import lzip
 
-from collections.abc import KeysView, Mapping, Set as AbstractSet, ValuesView
+from collections.abc import KeysView, Mapping, ValuesView
 import datetime as dt
 from functools import reduce
 import textwrap
@@ -528,6 +528,11 @@ def summary_params(results, yname=_UNUSED, xname=None, alpha=.05, use_t=True,
         .. versionchanged:: 0.16.0
 
            An ndarray or an Index is accepted, as well as a list.
+
+        .. deprecated:: 0.16.0
+
+           Tuples, and the keys or values of a dict, give a ``FutureWarning``
+           and will raise a ``ValueError`` in statsmodels 0.18.
     alpha : float, optional
         significance level for the confidence intervals, in (0, 1)
 
@@ -828,6 +833,12 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
         Must have same length as the number of results. If the names are not
         unique, a roman number will be appended to all model names. The
         category is appended to the name of a multinomial model.
+
+        .. deprecated:: 0.16.0
+
+           Unique tuples of the same length, for models with 1-d `params`,
+           give a ``FutureWarning`` and will raise a ``ValueError`` in
+           statsmodels 0.18.
     stars : bool, optional
         print significance stars
     info_dict : dict, optional
@@ -887,16 +898,6 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
             info_dict = None
     info_dict = dict_like(info_dict, "info_dict", optional=True)
     regressor_order = _name_list(regressor_order, "regressor_order")
-    unordered_types = (AbstractSet, Mapping, ValuesView)
-    if isinstance(fixed_effects, unordered_types) and fixed_effects:
-        warnings.warn(
-            "A set, a dict or a view of a dict as fixed_effects is deprecated "
-            "and will raise a TypeError in statsmodels 0.18. Each name is "
-            "used. Pass list(fixed_effects).",
-            FutureWarning,
-            stacklevel=_stacklevel_outside_statsmodels(),
-        )
-        fixed_effects = list(fixed_effects)
     fixed_effects = [
         string_like(fe, "fixed_effects", lower=False)
         for fe in _name_list(fixed_effects, "fixed_effects")

@@ -1336,12 +1336,3 @@ def test_summary_col_model_names_tuples_deprecated(ols_res):
     with pytest.raises(ValueError, match="model_names"):
         summary_col([ols_res] * 2, model_names=[("a", "1")] * 2)
 
-
-@pytest.mark.parametrize("kind", ["set", "dict", "keys"])
-def test_summary_col_fixed_effects_unordered_deprecated(ols_res, kind):
-    mapping = {"g": 0}
-    given = {"set": {"g"}, "dict": mapping, "keys": mapping.keys()}[kind]
-    expected = summary_col([ols_res] * 2, fixed_effects=["g"]).tables[0]
-    with pytest.warns(FutureWarning, match="as fixed_effects is deprecated"):
-        tab = summary_col([ols_res] * 2, fixed_effects=given).tables[0]
-    pd.testing.assert_frame_equal(tab, expected)

@@ -15,7 +15,11 @@ from statsmodels.base.data import handle_data
 from statsmodels.base.optimizer import Optimizer
 import statsmodels.base.wrapper as wrap
 from statsmodels.formula import handle_formula_data
-from statsmodels.formula._manager import FormulaManager, _match_constraint_labels
+from statsmodels.formula._manager import (
+    FormulaManager,
+    _deprecate_bool_eval_env,
+    _match_constraint_labels,
+)
 from statsmodels.stats.contrast import (
     ContrastResults,
     WaldTestResults,
@@ -427,7 +431,7 @@ class Model:
         data = _check_complex(data, "data")
         if subset is not None:
             data = data.loc[subset]
-        eval_env = kwargs.pop("eval_env", None)
+        eval_env = _deprecate_bool_eval_env(kwargs.pop("eval_env", None))
         if eval_env is None:
             eval_env = 2
         elif eval_env == -1:

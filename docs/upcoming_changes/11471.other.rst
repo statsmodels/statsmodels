@@ -2,7 +2,7 @@
   instead of one per character, accepts any sequence of results
   and of names (tuples, arrays, ``Index``, ``Series``), and
   raises ``ValueError`` for empty ``results`` and for fewer
-  ``model_names`` than results. A set or a dict of ``fixed_effects``, unique
+  ``model_names`` than results. Unique
   tuples as ``model_names`` of single-equation models, and tuples or the keys
   or values of a dict as ``xname`` of ``summary_params`` are still used, with
   a ``FutureWarning``, and will raise in statsmodels 0.18. :pr:`11471`

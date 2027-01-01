@@ -317,8 +317,8 @@ def _interaction_label_data():
     return x, trace, response
 
 
-def _lines(x, trace, response):
-    fig = interaction_plot(x, trace, response)
+def _lines(x, trace, response, func="mean"):
+    fig = interaction_plot(x, trace, response, func=func)
     lines = {line.get_label(): line.get_xydata() for line in fig.axes[0].lines}
     plt.close(fig)
     return lines
@@ -426,6 +426,24 @@ def test_interaction_plot_rows_missing_deprecated(close_figures, missing, str_x)
         response = response[keep]
     with pytest.warns(FutureWarning, match="with different rows are deprecated"):
         actual = _lines(x, trace, response)
+    _assert_lines_equal(actual, expected)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("func", [np.median, len, max, "mean"])
+def test_interaction_plot_rows_missing_func(close_figures, func):
+    # A row without a response does not reach func, which would count it or
+    # return NaN
+    x, trace, response = _interaction_label_data()
+    x = pd.Series(x, index=LABEL_INDEX)
+    trace = pd.Series(trace, index=LABEL_INDEX)
+    response = pd.Series(response, index=LABEL_INDEX)
+    keep = np.ones(24, dtype=bool)
+    keep[[1, 2, 14]] = False
+    expected = _lines(x[keep], trace[keep], response[keep], func=func)
+    with pytest.warns(FutureWarning, match="with different rows are deprecated"):
+        actual = _lines(x, trace, response[keep], func=func)
     _assert_lines_equal(actual, expected)
 
 

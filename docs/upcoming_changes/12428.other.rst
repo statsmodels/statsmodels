@@ -2,5 +2,5 @@
   labels in different orders it paired them wrongly, and with different labels
   or a default index next to labels it raised a pandas error. Series that are
   missing rows of the longest one, such as ``response.dropna()``, are still
-  matched by label, with a ``FutureWarning``, and will raise in statsmodels
-  0.18. :pr:`12428`
+  matched by label and only the rows that all three have are used, with a
+  ``FutureWarning``; this will raise in statsmodels 0.18. :pr:`12428`
