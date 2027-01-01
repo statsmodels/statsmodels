@@ -679,12 +679,10 @@ def test_set_unset_int_like_index(to_key):
     assert_allclose(diffuse_cov, np.zeros((2, 2)), rtol=1e-15)
 
 
-@pytest.mark.parametrize(
-    "index", [True, np.True_, 1.0], ids=["True", "np.True_", "float"]
-)
+@pytest.mark.parametrize("index", [np.True_, 1.0], ids=["np.True_", "float"])
 @pytest.mark.parametrize("method", ["set", "unset"])
 def test_set_unset_bool_float_index(index, method):
-    # A bool or a float does not select a state: True selected state 1
+    # A NumPy bool or a float does not select a state
     init = Initialization(2)
     init.set(1, "diffuse")
     with pytest.raises(ValueError, match="Invalid index"):
@@ -692,6 +690,22 @@ def test_set_unset_bool_float_index(index, method):
             init.set(index, "diffuse")
         else:
             init.unset(index)
+
+
+@pytest.mark.parametrize("index", [True, False])
+def test_set_unset_bool_index_deprecated(index):
+    # A Python bool is still used as the state 0 or 1
+    init = Initialization(2)
+    match = "A bool as the index of a state is deprecated"
+    with pytest.warns(FutureWarning, match=match):
+        init.set(index, "diffuse")
+    assert list(init.blocks) == [(int(index),)]
+    with pytest.warns(FutureWarning, match=match):
+        init[index] = "approximate_diffuse"
+    assert init.blocks[(int(index),)].initialization_type == "approximate_diffuse"
+    with pytest.warns(FutureWarning, match=match):
+        init.unset(index)
+    assert list(init.blocks) == []
 
 
 def _set_object_reference(kind):

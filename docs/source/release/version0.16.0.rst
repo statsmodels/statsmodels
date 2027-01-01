@@ -1077,7 +1077,9 @@ Time series analysis
   so that it did not depend on them. They are now included as controls, and
   the statistic matches R's ``ARDL::bounds_f_test``. A model that uses
   ``deterministic`` raises a ``NotImplementedError`` instead of ignoring the
-  process. :pr:`10579`
+  process. If the process holds only a constant and a time trend, it warns
+  with a ``FutureWarning`` for now and will raise in statsmodels 0.18.
+  :pr:`10579`
 - ``x13_arima_analysis`` reads a ``rawspec`` file as UTF-8 independent of the
   locale. Before, the file was decoded with the locale encoding, so that text
   with non-ASCII characters was garbled or failed, for example on Windows.
@@ -1825,9 +1827,15 @@ Time series
   2, ``order`` of ``detrend`` has to be non-negative (-1 is still accepted,
   with a ``FutureWarning``), ``lamb`` of ``hpfilter``
   has to be positive, ``bkfilter`` requires ``low < high`` and more than
-  ``2 * K`` observations, and ``cffilter`` requires ``low < high``.
+  ``2 * K`` observations, and ``cffilter`` requires ``low < high``. ``lamb=0``
+  in the two-sided ``hpfilter`` warns with a ``FutureWarning`` for now and
+  will raise in statsmodels 0.18. With ``deseasonalize=False``, where
+  ``ThetaModel`` does not use ``period``, a ``period`` below 2 also warns
+  for now.
   :pr:`10309`, :pr:`10359`, :pr:`10323`, :pr:`10305`, :pr:`10304`
 - The smoothing and damping parameters of ``ExponentialSmoothing.fit`` have to
-  be in [0, 1]. :pr:`10387`
+  be in [0, 1]. For a model without trend and seasonal components, a
+  ``smoothing_level`` between 1 and 2 warns with a ``FutureWarning`` for now
+  and will raise in statsmodels 0.18. :pr:`10387`
 
 .. include:: _upcoming_changes.rst

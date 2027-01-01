@@ -216,6 +216,16 @@ def test_theta_invalid_period_raises():
         ThetaModel(y, period=1)
 
 
+@pytest.mark.parametrize("period", [1, 0, -3])
+def test_theta_unused_period_deprecated(period):
+    # Without deseasonalizing, the period is not used
+    y = np.random.default_rng(20261121).standard_normal(60).cumsum()
+    with pytest.warns(FutureWarning, match="A period less than 2 is deprecated"):
+        res = ThetaModel(y, period=period, deseasonalize=False).fit()
+    expected = ThetaModel(y, deseasonalize=False).fit()
+    np.testing.assert_allclose(res.forecast(8), expected.forecast(8), rtol=1e-14)
+
+
 def test_period_from_inferred_freq():
     # A DatetimeIndex without a freq gives the period of its inferred freq,
     # without the warning pandas 3.1 gives when inferred_freq is read
