@@ -2783,8 +2783,9 @@ def test_rainbow_order_by_column_named_index(name):
     assert_allclose(actual[1], stats.f.sf(fstat, 100, 97), rtol=1e-10)
 
 
+@pytest.mark.parametrize("closest", [False, True])
 @pytest.mark.parametrize("add_const", [False, True])
-def test_rainbow_use_distance_order_invariant(add_const):
+def test_rainbow_use_distance_order_invariant(add_const, closest):
     # GH#9103: with use_distance=True the observations are ordered by their
     # Mahalanobis distance to the exog centroid (the multivariate mean), so
     # the statistic must not depend on the order of the rows of the data.
@@ -2798,16 +2799,17 @@ def test_rainbow_use_distance_order_invariant(add_const):
         x = add_constant(x)
     y = x @ np.ones(x.shape[1]) + 0.5 * x[:, -1] ** 2 + rs.standard_normal(nobs)
     res = OLS(y, x).fit()
-    ref = smsdia.linear_rainbow(res, use_distance=True)
+    ref = smsdia.linear_rainbow(res, use_distance=True, closest=closest)
 
     for seed in (0, 1, 2):
         perm = np.random.RandomState(seed).permutation(nobs)
         res_perm = OLS(y[perm], x[perm]).fit()
-        stat = smsdia.linear_rainbow(res_perm, use_distance=True)
+        stat = smsdia.linear_rainbow(res_perm, use_distance=True, closest=closest)
         assert_allclose(stat, ref)
 
 
-def test_rainbow_use_distance_order_invariant_discrete():
+@pytest.mark.parametrize("closest", [False, True])
+def test_rainbow_use_distance_order_invariant_discrete(closest):
     # GH#9103: with discrete / duplicated regressors many Mahalanobis
     # distances tie. The non-stable argsort previously used to order the
     # observations made which of the tied rows landed in the central subset
@@ -2821,19 +2823,19 @@ def test_rainbow_use_distance_order_invariant_discrete():
     rs = np.random.RandomState(7)
     y = grid @ np.ones(3) + rs.standard_normal(nobs)
     res = OLS(y, grid).fit()
-    ref = smsdia.linear_rainbow(res, use_distance=True)
+    ref = smsdia.linear_rainbow(res, use_distance=True, closest=closest)
 
     for seed in range(10):
         perm = np.random.RandomState(1000 + seed).permutation(nobs)
         res_perm = OLS(y[perm], grid[perm]).fit()
-        stat = smsdia.linear_rainbow(res_perm, use_distance=True)
+        stat = smsdia.linear_rainbow(res_perm, use_distance=True, closest=closest)
         assert_allclose(stat, ref)
 
 
 def test_rainbow_use_distance_matches_manual_ordering():
-    # GH#9103: use_distance=True must be equivalent to ordering the data by
-    # the Mahalanobis distance to the exog centroid and running the standard
-    # order_by path. The centroid and covariance are recomputed here via an
+    # GH#9103: use_distance=True with closest=False must be equivalent to
+    # ordering the data by the Mahalanobis distance to the exog centroid and
+    # running the standard order_by path. The centroid and covariance are recomputed here via an
     # independent route (np.cov + einsum) as a reference.
     rs = np.random.RandomState(11223344)
     nobs = 400
@@ -2849,8 +2851,20 @@ def test_rainbow_use_distance_matches_manual_ordering():
     order = np.argsort(d2)
 
     manual = smsdia.linear_rainbow(res, order_by=order)
-    dist = smsdia.linear_rainbow(res, use_distance=True)
+    dist = smsdia.linear_rainbow(res, use_distance=True, closest=False)
     assert_allclose(dist, manual)
+
+
+def test_rainbow_closest_default_deprecated(macro_growth):
+    # closest=False until statsmodels 0.18
+    ginv, ggdp, lint = macro_growth
+    res = OLS(ginv, add_constant(np.column_stack([ggdp, lint]))).fit()
+    with pytest.warns(FutureWarning, match="closest=True to use them now") as record:
+        default = smsdia.linear_rainbow(res, use_distance=True)
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    assert default == smsdia.linear_rainbow(res, use_distance=True, closest=False)
+    assert default != smsdia.linear_rainbow(res, use_distance=True, closest=True)
 
 
 @pytest.mark.parametrize("center", [0.33, 300])
@@ -2861,9 +2875,9 @@ def test_rainbow_center_deprecated(center):
     y = x @ np.ones(3) + rs.standard_normal(500)
     res = OLS(y, x).fit()
 
-    ref = smsdia.linear_rainbow(res, use_distance=True)
+    ref = smsdia.linear_rainbow(res, use_distance=True, closest=True)
     with pytest.warns(FutureWarning, match="The center parameter is deprecated"):
-        stat = smsdia.linear_rainbow(res, 0.5, None, True, center)
+        stat = smsdia.linear_rainbow(res, 0.5, None, True, center, closest=True)
     assert_allclose(stat, ref)
 
 
@@ -2887,6 +2901,10 @@ def test_rainbow_exception():
         smsdia.linear_rainbow(x)
     with pytest.raises(ValueError, match="order_by and use_distance"):
         smsdia.linear_rainbow(res, use_distance=True, order_by=["x0"])
+    with pytest.raises(ValueError, match="closest can only be set if"):
+        smsdia.linear_rainbow(res, closest=True)
+    with pytest.raises(TypeError, match="closest must be a bool"):
+        smsdia.linear_rainbow(res, use_distance=True, closest="yes")
 
 
 def _rainbow_data(seed, nobs=60):
@@ -2898,7 +2916,7 @@ def _rainbow_data(seed, nobs=60):
 
 
 @pytest.mark.parametrize("frac", [0.3, 0.5, 0.8])
-@pytest.mark.parametrize("order", ["none", "array", "column", "distance"])
+@pytest.mark.parametrize("order", ["none", "array", "column", "distance", "closest"])
 @pytest.mark.parametrize(
     "model", ["ols", "wls", "gls-none", "gls-diagonal", "gls-dense"]
 )
@@ -2930,15 +2948,16 @@ def test_rainbow_weighted_dummy_regression(model, order, frac):
         exog_model = pd.DataFrame(exog, columns=["const", "x1", "x2"])
         sort_order = np.argsort(x[:, 0])
         rainbow_kwds["order_by"] = "x1"
-    elif order == "distance":
+    elif order in ("distance", "closest"):
         diff = exog - exog.mean(0)
         vi = np.linalg.pinv(np.cov(exog, rowvar=False, bias=True))
         sort_order = np.argsort(np.einsum("ij,jk,ik->i", diff, vi, diff))
         rainbow_kwds["use_distance"] = True
+        rainbow_kwds["closest"] = order == "closest"
     res = mod_class(y, exog_model, **kwds).fit()
     fstat, pvalue = smsdia.linear_rainbow(res, **rainbow_kwds)
 
-    lowidx = int(np.ceil(0.5 * (1 - frac) * nobs))
+    lowidx = 0 if order == "closest" else int(np.ceil(0.5 * (1 - frac) * nobs))
     uppidx = int(np.floor(lowidx + frac * nobs))
     outside = sort_order[np.r_[0:lowidx, uppidx:nobs]]
     dummies = (np.arange(nobs)[:, None] == outside).astype(float)
@@ -4364,9 +4383,8 @@ def test_ljungbox_period_r(macro_growth):
 @pytest.mark.parametrize("frac", [0.5, 0.4])
 def test_rainbow_closest_subset_r(macro_growth, frac):
     # R lmtest::raintest(order.by="mahalanobis") uses the observations closest
-    # to the mean of the regressors. order_by gives the same test if these are
-    # put in the middle of the order. use_distance=True does not: it uses the
-    # middle of the distances
+    # to the mean of the regressors, as closest=True. order_by gives the same
+    # test if these are put in the middle of the order.
     ginv, ggdp, lint = macro_growth
     exog = add_constant(np.column_stack([ggdp, lint]))
     nobs = len(ginv)
@@ -4377,8 +4395,11 @@ def test_rainbow_closest_subset_r(macro_growth, frac):
     low = int(np.ceil(0.5 * (1 - frac) * nobs))
     closest, others = order[:n_sub], order[n_sub:]
     order_by = np.concatenate([others[:low], closest, others[low:]])
-    actual = smsdia.linear_rainbow(OLS(ginv, exog).fit(), frac, order_by=order_by)
+    res = OLS(ginv, exog).fit()
     expected = r_values("linear_rainbow")[f"closest {frac}"]
+    actual = smsdia.linear_rainbow(res, frac, order_by=order_by)
+    assert_allclose(actual, expected, rtol=1e-10)
+    actual = smsdia.linear_rainbow(res, frac, use_distance=True, closest=True)
     assert_allclose(actual, expected, rtol=1e-10)
 
 
