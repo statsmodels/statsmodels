@@ -8,6 +8,7 @@ License: BSD-3
 """
 
 from typing import NamedTuple
+import warnings
 
 import numpy as np
 
@@ -33,6 +34,7 @@ from statsmodels.tools._validation import (
     int_like,
     string_like,
 )
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # ==============================================
 #
@@ -106,6 +108,11 @@ def multipletests(
     alpha : float, optional
         FWER, family-wise error rate, e.g., 0.1. Must be in the range (0, 1),
         in contrast to ``fdrcorrection`` which also accepts 1.
+
+        .. deprecated:: 0.16.0
+
+            0 and 1 give a ``FutureWarning``. They will raise a ``ValueError``
+            in statsmodels 0.18.
     method : str, optional
         Method used for testing and adjustment of pvalues. Can be either the
         full name or initial letters. Available methods are:
@@ -205,6 +212,8 @@ def multipletests(
        raises a ``ValueError`` that lists the options, and a ``method`` that is
        not a string raises a ``TypeError``. ``is_sorted`` and ``returnsorted``
        that are not bool, for example a string, warn with a ``FutureWarning``.
+       p-values that are above 1 by rounding error, such as those of some
+       exact tests, are used as 1.
     """
     import gc
 
@@ -212,6 +221,8 @@ def multipletests(
     method = string_like(method, "method", options=tuple(multitest_alias))
     is_sorted = bool_like(is_sorted, "is_sorted")
     returnsorted = bool_like(returnsorted, "returnsorted")
+    # sums of probabilities, as in exact tests, can round to more than 1
+    pvals = np.where((pvals > 1) & (pvals <= 1 + 1e-8), 1.0, pvals)
     if pvals.size and (pvals.min() < 0 or pvals.max() > 1):
         # out-of-range p-values silently produced out-of-range adjusted
         # p-values (e.g. a negative one from the Bonferroni product)
@@ -220,8 +231,16 @@ def multipletests(
             f"[{pvals.min()}, {pvals.max()}]"
         )
     alpha = float_like(alpha, "alpha")
-    if not 0 < alpha < 1:
+    if not 0 <= alpha <= 1:
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    if alpha in (0, 1):
+        warnings.warn(
+            "alpha equal to 0 or 1 in multipletests is deprecated and will raise a "
+            "ValueError in statsmodels 0.18. The limit of the procedure is used. "
+            "Pass alpha in (0, 1).",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
     alphaf = alpha  # Notation ?
 
     if not is_sorted:
@@ -230,7 +249,9 @@ def multipletests(
 
     ntests = len(pvals)
     if ntests > 0:
-        alphacSidak = -np.expm1(np.log1p(-alphaf) / ntests)
+        # log1p(-1) = -inf for alpha=1, the corrected alpha is 1
+        with np.errstate(divide="ignore"):
+            alphacSidak = -np.expm1(np.log1p(-alphaf) / ntests)
         alphacBonf = alphaf / float(ntests)
     else:
         # Nothing to correct. Skip the division by zero above and let the
@@ -249,7 +270,10 @@ def multipletests(
             pvals_corrected = -np.expm1(ntests * np.log1p(-pvals))
 
     elif method.lower() in ["hs", "holm-sidak"]:
-        alphacSidak_all = -np.expm1(np.log1p(-alphaf) / np.arange(ntests, 0, -1))
+        with np.errstate(divide="ignore"):
+            alphacSidak_all = -np.expm1(
+                np.log1p(-alphaf) / np.arange(ntests, 0, -1)
+            )
         notreject = pvals > alphacSidak_all
         del alphacSidak_all
 
@@ -386,6 +410,11 @@ def fdrcorrection(pvals, alpha=0.05, method="indep", is_sorted=False):
         (0, 1]. The value 1, which rejects all hypotheses, is allowed because
         ``fdrcorrection_twostage`` uses it for the later stages, in contrast to
         ``multipletests`` which requires ``alpha < 1``.
+
+        .. deprecated:: 0.16.0
+
+            0 gives a ``FutureWarning``. It will raise a ``ValueError`` in
+            statsmodels 0.18.
     method : {'i', 'indep', 'p', 'poscorr', 'n', 'negcorr'}, optional
         Which method to use for FDR correction.
         ``{'i', 'indep', 'p', 'poscorr'}`` all refer to ``fdr_bh``
@@ -460,8 +489,16 @@ def fdrcorrection(pvals, alpha=0.05, method="indep", is_sorted=False):
     # alpha == 1 is allowed here: fdrcorrection_twostage legitimately calls
     # this with a capped stage-2 alpha of 1 (reject every p-value <= 1)
     alpha = float_like(alpha, "alpha")
-    if not 0 < alpha <= 1:
+    if not 0 <= alpha <= 1:
         raise ValueError(f"alpha must be in the range (0, 1], got {alpha}")
+    if alpha == 0:
+        warnings.warn(
+            "alpha=0 in fdrcorrection is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. Only p-values of 0 are rejected. Pass alpha in "
+            "(0, 1].",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
 
     if not is_sorted:
         pvals_sortind = np.argsort(pvals)
@@ -698,6 +735,11 @@ def fdrcorrection_twostage(
         set of p-values of the individual tests.
     alpha : float, optional
         error rate, must be in the range (0, 1)
+
+        .. deprecated:: 0.16.0
+
+            0 and 1 give a ``FutureWarning``. They will raise a ``ValueError``
+            in statsmodels 0.18.
     method : {'bky', 'bh'}, optional
         see Notes for details
 
@@ -793,8 +835,16 @@ def fdrcorrection_twostage(
 
     method = string_like(method, "method", options=("bky", "bh"), lower=False)
     alpha = float_like(alpha, "alpha")
-    if not 0 < alpha < 1:
+    if not 0 <= alpha <= 1:
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    if alpha in (0, 1):
+        warnings.warn(
+            "alpha equal to 0 or 1 in fdrcorrection_twostage is deprecated and "
+            "will raise a ValueError in statsmodels 0.18. The limit of the "
+            "procedure is used. Pass alpha in (0, 1).",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
     ntests = len(pvals)
     if method == "bky":
         fact = 1.0 + alpha

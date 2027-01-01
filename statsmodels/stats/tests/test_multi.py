@@ -1091,7 +1091,7 @@ def test_multitest_alpha_range():
     # an out-of-range alpha silently flipped the reject decisions
     match = "alpha must be in the range"
     pvals = np.array([0.1, 0.2])
-    for alpha in (-0.5, 0, 1, 1.5):
+    for alpha in (-0.5, 1.5, np.nan):
         with pytest.raises(ValueError, match=match):
             multipletests(pvals, alpha=alpha)
         with pytest.raises(ValueError, match=match):
@@ -1103,6 +1103,67 @@ def test_multitest_alpha_range():
     with pytest.raises(ValueError, match=match):
         fdrcorrection(pvals, alpha=1.5)
     assert fdrcorrection(pvals, alpha=1.0)[0].all()
+
+
+@pytest.mark.parametrize("alpha", [0, 1])
+@pytest.mark.parametrize(
+    "method",
+    ["b", "s", "hs", "h", "sh", "ho", "fdr_bh", "fdr_by", "fdr_gbs", "lfdr"],
+)
+def test_multipletests_alpha_boundary_deprecated(method, alpha):
+    # the limit of the procedure: everything or nothing is rejected
+    pvals = np.array([0.1, 0.2])
+    with pytest.warns(FutureWarning, match="alpha"):
+        reject, corrected = multipletests(pvals, alpha=alpha, method=method)[:2]
+    assert_equal(reject, [bool(alpha)] * 2)
+    assert_allclose(corrected, multipletests(pvals, method=method)[1], rtol=1e-12)
+
+
+@pytest.mark.parametrize("alpha", [0, 1])
+@pytest.mark.parametrize("func", ["multipletests", "fdrcorrection_twostage"])
+@pytest.mark.parametrize("method", ["fdr_tsbh", "fdr_tsbky"])
+def test_twostage_alpha_boundary_deprecated(method, func, alpha):
+    pvals = np.array([0.1, 0.2])
+    if func == "multipletests":
+        test, name = multipletests, method
+    else:
+        test = fdrcorrection_twostage
+        name = {"fdr_tsbh": "bh", "fdr_tsbky": "bky"}[method]
+    with pytest.warns(FutureWarning, match="alpha"):
+        res = test(pvals, alpha=alpha, method=name)
+    assert_equal(res[0], [bool(alpha)] * 2)
+    # the BH corrected p-values, times 1 + alpha for bky
+    factor = 1 + alpha if method == "fdr_tsbky" else 1
+    assert_allclose(res[1], np.array([0.2, 0.2]) * factor, rtol=1e-12)
+
+
+def test_fdrcorrection_alpha_zero_deprecated():
+    pvals = np.array([0.001, 0.0, 0.04])
+    with pytest.warns(FutureWarning, match="alpha=0 in fdrcorrection"):
+        reject, corrected = fdrcorrection(pvals, alpha=0)
+    assert_equal(reject, [False, True, False])
+    assert_allclose(corrected, [0.0015, 0.0, 0.04], rtol=1e-12)
+
+
+@pytest.mark.parametrize("method", ["hs", "b", "fdr_bh", "fdr_tsbh"])
+def test_multipletests_pvalues_above_one_by_rounding(method):
+    # exact tests, such as etest_poisson_2indep, can return 1 + 4e-12
+    pvals = np.array([0.001, 0.02, 1 + 4e-12, 1.0000000000000044])
+    original = pvals.copy()
+    res = multipletests(pvals, method=method)
+    expected = multipletests(np.array([0.001, 0.02, 1.0, 1.0]), method=method)
+    assert_equal(res[0], expected[0])
+    assert_allclose(res[1], expected[1], rtol=1e-13)
+    assert_equal(pvals, original)
+    with pytest.raises(ValueError, match="p-values must be in the range"):
+        multipletests([0.001, 1 + 1e-6], method=method)
+
+
+def test_local_fdr_deg_bool_deprecated():
+    zscores = np.random.default_rng(1).standard_normal(200)
+    with pytest.warns(FutureWarning, match="deg of type bool"):
+        fdr = local_fdr(zscores, deg=True)
+    assert_allclose(fdr, local_fdr(zscores, deg=1), rtol=1e-12)
 
 
 def test_local_fdr_param_validation():
