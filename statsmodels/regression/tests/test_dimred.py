@@ -218,7 +218,8 @@ def test_sir_regularized_numdiff():
         fmat[i, i : i + 3] = [1, -2, 1]
 
     with pytest.warns(UserWarning, match="SIR.fit_regularized did not"):
-        model.fit_regularized(2, 3 * fmat)
+        # from the coordinate axes, it does not converge in 100 iterations
+        model.fit_regularized(2, 3 * fmat, start_params=np.eye(p, 2))
 
     # Compare the gradients to the numerical derivatives
     for _ in range(5):
@@ -381,16 +382,28 @@ def test_sir_regularized_2d():
     fmat = np.zeros((1, p))
 
     for d in 1, 2, 3, 4:
-        if d < 3:
-            rslt2 = model.fit_regularized(d, fmat)
-        else:
+        if d > 2:
+            # from the coordinate axes, it does not converge in 100 iterations
             with pytest.warns(UserWarning, match="SIR.fit_regularized did"):
-                rslt2 = model.fit_regularized(d, fmat)
+                model.fit_regularized(d, fmat, start_params=np.eye(p, d))
+        rslt2 = model.fit_regularized(d, fmat)
         pa1 = rslt1.params[:, 0:d]
         pa1, _, _ = np.linalg.svd(pa1, 0)
         pa2 = rslt2.params
         _, s, _ = np.linalg.svd(np.dot(pa1.T, pa2))
         assert_allclose(np.sum(s), d, atol=1e-1, rtol=1e-1)
+
+
+def _sir_star98(penalty):
+    data = load_star98().data
+    exog = data[["LOWINC", "PERASIAN", "PERBLACK", "PERHISP"]].to_numpy()
+    endog = (data["NABOVE"] / (data["NABOVE"] + data["NBELOW"])).to_numpy()
+    # the slices are not defined with ties, keep the first of tied values
+    keep = np.sort(np.unique(endog, return_index=True)[1])
+    endog, exog = endog[keep], exog[keep]
+    exog = (exog - exog.mean(0)) / exog.std(0, ddof=1)
+    pen_mat = penalty * 0.5 * np.array([[1, -2, 1, 0], [0, 1, -2, 1]])
+    return SlicedInverseReg(endog, exog), pen_mat
 
 
 @pytest.mark.parametrize(
@@ -411,15 +424,7 @@ def test_sir_regularized_2d():
 @pytest.mark.parametrize("scale", [1.0, 3.0])
 def test_sir_regularized_2d_orthonormal(penalty, value, projection, scale):
     # R optim over orthonormal matrices, 20 starts, of the objective function
-    data = load_star98().data
-    exog = data[["LOWINC", "PERASIAN", "PERBLACK", "PERHISP"]].to_numpy()
-    endog = (data["NABOVE"] / (data["NABOVE"] + data["NBELOW"])).to_numpy()
-    # the slices are not defined with ties, keep the first of tied values
-    keep = np.sort(np.unique(endog, return_index=True)[1])
-    endog, exog = endog[keep], exog[keep]
-    exog = (exog - exog.mean(0)) / exog.std(0, ddof=1)
-    pen_mat = penalty * 0.5 * np.array([[1, -2, 1, 0], [0, 1, -2, 1]])
-    model = SlicedInverseReg(endog, exog)
+    model, pen_mat = _sir_star98(penalty)
     # the start is replaced by an orthonormal basis, its length does not matter
     start = scale * np.eye(4)[:, :2]
     res = model.fit_regularized(
@@ -430,6 +435,56 @@ def test_sir_regularized_2d_orthonormal(penalty, value, projection, scale):
     assert_allclose(model._regularized_objective(params.ravel()), value, rtol=1e-9)
     # atol: the gradient at convergence is up to 1e-6
     assert_allclose(params @ params.T, projection, atol=1e-4)
+
+
+@pytest.mark.parametrize(
+    "ndim, value, projection",
+    [
+        (
+            1,
+            0.1633862222199,
+            [
+                [0.01412924631, 0.00991419120, -0.03800966819, -0.11129503425],
+                [0.00991419120, 0.00695657680, -0.02667057460, -0.07809335504],
+                [-0.03800966819, -0.02667057460, 0.10225137591, 0.29939936140],
+                [-0.11129503425, -0.07809335504, 0.29939936140, 0.87666280098],
+            ],
+        ),
+        (
+            2,
+            0.150863881129,
+            [
+                [0.61523147214, 0.43717664790, 0.19938999938, -0.07643241791],
+                [0.43717664790, 0.31065503409, 0.14115341828, -0.05568460220],
+                [0.19938999938, 0.14115341828, 0.19475760988, 0.31168321086],
+                [-0.07643241791, -0.05568460220, 0.31168321086, 0.87935588389],
+            ],
+        ),
+    ],
+)
+def test_sir_regularized_two_minima(ndim, value, projection):
+    # R optim over orthonormal matrices, 40 starts, of the objective function.
+    # It has a second minimum, where the start from the coordinate axes ends.
+    model, pen_mat = _sir_star98(1.0)
+    kwds = {"slice_n": 45, "maxiter": 5000, "gtol": 1e-6}
+    params = np.asarray(model.fit_regularized(ndim, pen_mat, **kwds).params)
+    assert_allclose(model._regularized_objective(params.ravel()), value, rtol=1e-9)
+    # atol: the gradient at convergence is up to 1e-6
+    assert_allclose(params @ params.T, projection, atol=1e-4)
+
+    axes = np.eye(4, ndim)
+    res = model.fit_regularized(ndim, pen_mat, start_params=axes, **kwds)
+    params = np.asarray(res.params)
+    assert model._regularized_objective(params.ravel()) > 1.3 * value
+
+
+def test_sir_regularized_same_minimum():
+    # Both starts lead to the same minimum, and the result from the axes is kept
+    model, pen_mat = _sir_star98(0.3)
+    kwds = {"slice_n": 45, "maxiter": 5000, "gtol": 1e-6}
+    res = model.fit_regularized(2, pen_mat, **kwds)
+    expected = model.fit_regularized(2, pen_mat, start_params=np.eye(4, 2), **kwds)
+    assert_allclose(res.params, expected.params, rtol=1e-12)
 
 
 @pytest.mark.parametrize("bc", [True, np.True_, 1, False, np.False_, 0])

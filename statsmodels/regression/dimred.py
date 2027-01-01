@@ -229,8 +229,8 @@ class SlicedInverseReg(_DimReductionRegression):
             falls below this value, the algorithm has converged.
         start_params : array_like, optional
             Starting values for the EDR directions, a (k_vars, ndim) array.
-            By default, the first `ndim` coordinate axes. The closest array
-            with orthonormal columns is used.
+            The closest array with orthonormal columns is used. If not given,
+            the optimization runs from two starts, see Notes.
 
             .. versionchanged:: 0.16.0
 
@@ -253,6 +253,18 @@ class SlicedInverseReg(_DimReductionRegression):
            The columns of `params` are orthonormal. With a penalty and
            `ndim` of 2 or more, they could be almost collinear and did not
            minimize the objective function.
+
+        The objective function can have several local minima. Without
+        `start_params`, the optimization runs from the first `ndim` coordinate
+        axes and from the directions that minimize the objective function if
+        the covariance matrix of `exog` is a multiple of the identity matrix.
+        The result with the smaller objective function is returned. It can
+        still be a local minimum.
+
+        .. versionchanged:: 0.16.0
+
+           Without `start_params`, there are two starts. Before, the only
+           start was the first `ndim` coordinate axes.
 
         If each row of `exog` can be viewed as containing the values of a
         function evaluated at equally-spaced locations, then setting the
@@ -305,8 +317,13 @@ class SlicedInverseReg(_DimReductionRegression):
         self._slice_means = mn
 
         if start_params is None:
-            params = np.zeros((self.k_vars, ndim))
-            params[0:ndim, 0:ndim] = np.eye(ndim)
+            # If covx is a multiple of the identity matrix, the objective
+            # function is a constant plus trace(A'(P'P - M)A), with M the second
+            # moments of the slice means, and eigenvectors minimize it.
+            moments = np.dot(mn.T * self._slice_props, mn)
+            pen = np.dot(self.pen_mat.T, self.pen_mat)
+            _, vectors = np.linalg.eigh(pen - moments)
+            starts = [np.eye(self.k_vars, ndim), vectors[:, :ndim]]
         else:
             params = array_like(start_params, "start_params", ndim=2)
             if params.shape != (self.k_vars, ndim):
@@ -315,10 +332,22 @@ class SlicedInverseReg(_DimReductionRegression):
                     f"must be ({self.k_vars}, {ndim})"
                 )
                 raise ValueError(msg)
+            starts = [params]
 
-        params, _, cnvrg = _grass_opt(
-            params, self._regularized_objective, self._regularized_grad, maxiter, gtol
-        )
+        results = [
+            _grass_opt(
+                start,
+                self._regularized_objective,
+                self._regularized_grad,
+                maxiter,
+                gtol,
+            )
+            for start in starts
+        ]
+        params, value, cnvrg = results[0]
+        # Keep the first result if both starts lead to the same minimum
+        if results[-1][1] < value * (1 - 1e-6):
+            params, _, cnvrg = results[-1]
 
         if not cnvrg:
             g = self._regularized_grad(params.ravel())
