@@ -15,7 +15,7 @@ import warnings
 import numpy as np
 
 from statsmodels.tools._decorators import _returns_python_scalars
-from statsmodels.tools._validation import array_like
+from statsmodels.tools._validation import array_like, match_by_labels
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
@@ -84,6 +84,11 @@ def cancorr(x1, x2, demean=True, standardize=False):
     x1, x2 : array_like, 2-D
         Two 2-dimensional data arrays, observations in rows, variables in
         columns.
+
+        .. versionchanged:: 0.16.0
+
+            Series and DataFrames are matched by their index, see
+            :ref:`labelled_inputs`. The rows were paired by position.
     demean : bool, optional
         If demean is true, then the mean is subtracted from each variable.
     standardize : bool, optional
@@ -123,6 +128,7 @@ def cancorr(x1, x2, demean=True, standardize=False):
     is clipped to zero before taking the square root, so ``ccorr`` is always
     real-valued.
     """
+    x1, x2 = match_by_labels(x1, x2, names=["x1", "x2"], func="cancorr").arrays
     x1 = array_like(x1, "x1", ndim=2)
     x2 = array_like(x2, "x2", ndim=2)
 
@@ -206,6 +212,11 @@ def cc_ranktest(x1, x2, demean=True, fullrank=False, return_object=False):
     x1, x2 : array_like, 2-D
         Two 2-dimensional data arrays, observations in rows, variables in
         columns.
+
+        .. versionchanged:: 0.16.0
+
+            Series and DataFrames are matched by their index, see
+            :ref:`labelled_inputs`. The rows were paired by position.
     demean : bool, optional
         If demean is true, then the mean is subtracted from each variable.
     fullrank : bool, optional
@@ -254,6 +265,7 @@ def cc_ranktest(x1, x2, demean=True, fullrank=False, return_object=False):
 
     from scipy import stats
 
+    x1, x2 = match_by_labels(x1, x2, names=["x1", "x2"], func="cc_ranktest").arrays
     x1 = array_like(x1, "x1", ndim=2)
     x2 = array_like(x2, "x2", ndim=2)
     nobs1, k1 = x1.shape
@@ -418,6 +430,11 @@ def cc_stats(x1, x2, demean=True, return_object=False):
     x1, x2 : array_like, 2-D
         Two 2-dimensional data arrays, observations in rows, variables in
         columns.
+
+        .. versionchanged:: 0.16.0
+
+            Series and DataFrames are matched by their index, see
+            :ref:`labelled_inputs`. The rows were paired by position.
     demean : bool, optional
         If demean is true, then the mean is subtracted from each variable.
     return_object : bool, optional
@@ -460,6 +477,7 @@ def cc_stats(x1, x2, demean=True, return_object=False):
     and ``Hotelling's Trace`` and the underlying ``eigenvalues`` are
     infinite or not a number.
     """
+    x1, x2 = match_by_labels(x1, x2, names=["x1", "x2"], func="cc_stats").arrays
     x1 = array_like(x1, "x1", ndim=2)
     x2 = array_like(x2, "x2", ndim=2)
     nobs1, k1 = x1.shape  # endogenous ?

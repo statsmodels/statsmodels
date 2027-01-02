@@ -26,6 +26,9 @@ from statsmodels.stats import (
 )
 from statsmodels.stats._knockoff import RegressionFDR
 from statsmodels.stats.inter_rater import cohens_kappa
+from statsmodels.stats.moment_helpers import corr2cov
+from statsmodels.stats.multivariate_tools import cancorr, cc_ranktest, cc_stats
+from statsmodels.stats.oaxaca import OaxacaBlinder
 from statsmodels.tools.sm_exceptions import LabelMatchingWarning
 
 OPTION = "future.match_labels"
@@ -124,6 +127,21 @@ TIME = np.tile(np.arange(4), 4)
 LOC = np.linspace(0, 1, N)
 
 
+# two sets of variables, and a design with a column of two groups
+XVARS = EXOG[:, 1:]
+YVARS = np.column_stack([Y, X1 + RNG.standard_normal(N)])
+OAXACA_EXOG = np.column_stack([EXOG, np.tile([0.0, 1.0], N // 2)])
+
+
+def _cc_stats(x, y):
+    res = cc_stats(x, y, return_object=True)
+    return res.ccorr, res.wilks_lambda
+
+
+def _oaxaca(x, y):
+    return OaxacaBlinder(x, y, 3).three_fold().params
+
+
 def _fdr(x, y):
     return RegressionFDR(x, y, knockoff_regeffects.CorrelationEffects(), rng=0).stats
 
@@ -163,6 +181,10 @@ ROW_SITES = {
         False,
     ),
     "RegressionFDR": (_fdr, Y, EXOG[:, 1:], False),
+    "cancorr": (cancorr, XVARS, YVARS, False),
+    "cc_ranktest": (lambda x, y: cc_ranktest(x, y)[:2], XVARS, YVARS, False),
+    "cc_stats": (_cc_stats, XVARS, YVARS, False),
+    "OaxacaBlinder": (_oaxaca, Y, OAXACA_EXOG, False),
     "cov_cluster": (lambda x, y: sw.cov_cluster(_model(x), y), Y, GROUPS, True),
     "cov_cluster_2groups": (
         lambda x, y: sw.cov_cluster_2groups(_model(x), y, TIME)[0],
@@ -315,6 +337,34 @@ def test_square(site, case, match_labels):
             (COV, by_position),
             None if by_label is None else (COV, by_label),
             warns,
+        ),
+        match_labels,
+    )
+
+
+@pytest.mark.parametrize("match_labels", [False, True])
+@pytest.mark.parametrize("case", ["identical", "reordered", "different", "arrays"])
+def test_corr2cov(case, match_labels):
+    # std is paired with the columns of corr
+    std = np.arange(1.0, 5.0)
+    corr = np.eye(4) * 0.5 + 0.5
+    first = _square(corr, VARS) if case != "arrays" else corr
+    second = pd.Series(std, index=VARS) if case != "arrays" else std
+    by_position = by_label = std
+    if case == "reordered":
+        second = second.iloc[VPERM]
+        by_position = std[VPERM]
+    elif case == "different":
+        second = second.set_axis(["w1", "w2", "w3", "w4"])
+        by_label = None
+    _check(
+        corr2cov,
+        (
+            first,
+            second,
+            (corr, by_position),
+            None if by_label is None else (corr, by_label),
+            case in ("reordered", "different"),
         ),
         match_labels,
     )

@@ -19,7 +19,11 @@ import numpy as np
 from scipy.special import comb
 
 from statsmodels.tools._decorators import _returns_python_scalars
-from statsmodels.tools._validation import array_like, bool_like
+from statsmodels.tools._validation import (
+    array_like,
+    bool_like,
+    match_by_labels,
+)
 
 
 def _convert_from_multidim(x, totype=list):
@@ -433,6 +437,11 @@ def corr2cov(corr, std):
     std : array_like, 1d
         Standard deviation.
 
+        .. versionchanged:: 0.16.0
+
+           A DataFrame `corr` and a Series `std` are matched by label, see
+           :ref:`labelled_inputs`. They were paired by position.
+
     Returns
     -------
     cov : ndarray
@@ -446,6 +455,10 @@ def corr2cov(corr, std):
        ndarray is converted to an ndarray, so a mask is ignored and the covariance
        matrix is an ndarray.
     """
+    # std in the order of the columns of corr
+    corr, std = match_by_labels(
+        corr, std, names=["corr", "std"], func="corr2cov", axis=[(0, 1), 0]
+    ).arrays
     corr = array_like(corr, "corr", dtype=np.floating)
     std_ = np.asanyarray(std)
     if np.any(std_ < 0):
