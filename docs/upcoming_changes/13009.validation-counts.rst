@@ -1,0 +1,2 @@
+- The count models raise a ``ValueError`` for negative values in ``endog``.
+  :pr:`13009`
