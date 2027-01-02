@@ -947,6 +947,11 @@ def deconvolve(num, den, n=None):
 
     This is copied from scipy.signal.signaltools and added n as optional
     parameter.
+
+    .. versionchanged:: 0.16.0
+
+       ``n`` can be smaller than ``len(num) - len(den) + 1``. It raised a
+       ValueError.
     """
     num = np.atleast_1d(num)
     den = np.atleast_1d(den)
@@ -971,6 +976,11 @@ def deconvolve(num, den, n=None):
         num_approx = signal.convolve(den, quot, mode="full")
         if len(num) < len(num_approx):  # 1d only ?
             num = np.concatenate((num, np.zeros(len(num_approx) - len(num))))
+        elif len(num_approx) < len(num):
+            # n is smaller than the number of terms of the full quotient
+            num_approx = np.concatenate(
+                (num_approx, np.zeros(len(num) - len(num_approx)))
+            )
         rem = num - num_approx
     return quot, rem
 
