@@ -1734,7 +1734,7 @@ class ARDLResults(AutoRegResults):
 
         smry = Summary()
         smry.add_table_2cols(self, gleft=top_left, gright=top_right, title=title)
-        smry.add_table_params(self, alpha=alpha, use_t=False)
+        smry.add_table_params(self, alpha=alpha, use_t=self.use_t)
 
         return smry
 
