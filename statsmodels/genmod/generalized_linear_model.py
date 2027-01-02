@@ -1816,8 +1816,8 @@ class GLM(base.LikelihoodModel):
             .. deprecated:: 0.16.0
 
                Keywords with ``cov_type="nonrobust"``, which have no effect,
-               give a ``FutureWarning``. They will raise a ``TypeError`` after
-               statsmodels 0.18 is released.
+               give a ``FutureWarning``. They will raise a ``TypeError`` in
+               statsmodels 0.18.
         use_t : bool, optional
             If True, the Student t-distribution is used for inference.
         full_output : bool, optional

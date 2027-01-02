@@ -145,7 +145,7 @@ def _warn_unused_cov_kwds(cov_kwds):
         warnings.warn(
             "cov_kwds has no effect with cov_type='nonrobust', the default. Set "
             "the cov_type that uses the keywords. This will raise a TypeError "
-            "after statsmodels 0.18 is released.",
+            "in statsmodels 0.18.",
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
         )

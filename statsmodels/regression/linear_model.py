@@ -657,8 +657,8 @@ class RegressionModel(base.LikelihoodModel):
             .. deprecated:: 0.16.0
 
                Keywords with ``cov_type="nonrobust"``, which have no effect,
-               give a ``FutureWarning``. They will raise a ``TypeError`` after
-               statsmodels 0.18 is released.
+               give a ``FutureWarning``. They will raise a ``TypeError`` in
+               statsmodels 0.18.
         use_t : bool, optional
             Flag indicating to use the Student's t distribution when computing
             p-values.  Default behavior depends on cov_type. See
