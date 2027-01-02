@@ -1,0 +1,3 @@
+- ``OaxacaBlinder`` with ``hasconst=False`` counts a negative ``bifurcate`` on
+  ``exog`` as given, the pooled decompositions were wrong, and no longer raises
+  for a column that is constant in one group. :pr:`13067`
