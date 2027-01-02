@@ -1,0 +1,3 @@
+- :meth:`~statsmodels.miscmodels.ordinal_model.OrderedResults.threshold_table`
+  returns the thresholds (cut points) of an ``OrderedModel``, with standard
+  errors and confidence intervals. :issue:`8449`, :pr:`12900`
