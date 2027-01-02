@@ -11,6 +11,7 @@ from pandas.testing import assert_frame_equal, assert_index_equal, assert_series
 import pytest
 from scipy.special import logsumexp
 
+from statsmodels._options import option_context
 from statsmodels.discrete.conditional_models import ConditionalLogit
 from statsmodels.duration.hazard_regression import PHReg, PHRegResults
 from statsmodels.formula._manager import FormulaManager
@@ -215,6 +216,7 @@ class TestPHReg:
         )
         assert_equal(model1.exog.shape, [9, 8])
 
+    @option_context("future.pandas_predict", True)
     def test_predict_formula(self):
 
         n = 100

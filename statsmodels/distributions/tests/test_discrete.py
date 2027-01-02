@@ -1334,7 +1334,7 @@ class TestDiscretizedModel:
         cdf = stats.lognorm.cdf(np.arange(6), s, scale=scale)
         assert_allclose(res.llf, np.log(np.diff(cdf))[y].sum(), rtol=1e-12)
         # a hypothesis on the scale, by name
-        tt = res.t_test("scale = 1")
+        tt = res.t_test("scale = 1", future_shape=True)
         assert_allclose(tt.effect, scale, rtol=1e-12)
         assert_allclose(tt.sd, res.bse[1], rtol=1e-12)
         assert_allclose(tt.tvalue, (scale - 1) / res.bse[1], rtol=1e-12)

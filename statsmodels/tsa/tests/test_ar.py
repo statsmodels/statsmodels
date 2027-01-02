@@ -239,7 +239,7 @@ def test_f_test_ols_autoreg(ols_autoreg_result):
 def test_other_tests_autoreg(ols_autoreg_result):
     a, _ = ols_autoreg_result
     r = np.ones_like(a.params)
-    a.t_test(r)
+    a.t_test(r, future_shape=True)
     r = np.eye(a.params.shape[0])
     a.wald_test(r, scalar=True)
 

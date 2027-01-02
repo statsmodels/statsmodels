@@ -274,7 +274,7 @@ class TestTextileTgmixed:
 
     def test_wald(self):
         res1 = self.res1
-        tt = res1.t_test("x1 = 1")
+        tt = res1.t_test("x1 = 1", future_shape=True)
         assert_allclose(tt.tvalue, (res1.params[0] - 1) / res1.bse[0], rtol=1e-12)
         assert_allclose(
             tt.pvalue,

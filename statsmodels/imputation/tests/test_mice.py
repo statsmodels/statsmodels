@@ -1337,7 +1337,7 @@ class TestMICE:
         df_obs = 198 / 200 * 197 * (1 - lam)
         df = df_old * df_obs / (df_old + df_obs)
         pvalue = 2 * stats.t.sf(abs(r.tvalues[2]), df)
-        t = r.t_test("x2 = 0", use_t=True)
+        t = r.t_test("x2 = 0", use_t=True, future_shape=True)
         assert_allclose(t.df_denom, [df], rtol=1e-10)
         assert_allclose(t.pvalue, pvalue, rtol=1e-10)
         f = r.f_test("x2 = 0")

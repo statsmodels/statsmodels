@@ -1488,9 +1488,9 @@ def test_array_like_group_list_from_packed_t_test():
 
     # a 1-d r_matrix and a list are a single restriction
     res = model.fit()
-    expected = res.t_test(np.array([[0.0, 1.0]]))
+    expected = res.t_test(np.array([[0.0, 1.0]]), future_shape=True)
     for r_matrix in (np.array([0.0, 1.0]), [[0.0, 1.0]], [0, 1]):
-        tt = res.t_test(r_matrix)
+        tt = res.t_test(r_matrix, future_shape=True)
         assert_allclose(tt.effect, expected.effect, rtol=1e-12)
         assert_allclose(tt.sd, expected.sd, rtol=1e-12)
         assert_allclose(tt.effect, [res.fe_params[1]], rtol=1e-12)
@@ -3058,7 +3058,7 @@ def test_mixedlm_t_test():
     # A contrast that is a linear combination of fixed effects should match
     # a manual computation.
     contrast = np.array([[1.0, -1.0, 0.0]])
-    tt_contrast = res.t_test(contrast)
+    tt_contrast = res.t_test(contrast, future_shape=True)
     expected_effect = res.fe_params[0] - res.fe_params[1]
     assert_allclose(tt_contrast.effect, [expected_effect])
 
@@ -4252,7 +4252,7 @@ def test_mixedlm_t_test_string():
     exog = pd.DataFrame({"intercept": np.ones(len(groups)), "x": x})
     res = MixedLM(y, exog, groups).fit()
 
-    contrast = res.t_test("x - intercept = 0.5", use_t=False)
+    contrast = res.t_test("x - intercept = 0.5", use_t=False, future_shape=True)
     weights = np.array([-1.0, 1.0])
     effect = weights @ np.asarray(res.fe_params)
     variance = weights @ np.asarray(res.cov_params())[:2, :2] @ weights
@@ -4373,11 +4373,10 @@ def test_mixedlm_t_test_input_forms(t_test_res, r_matrix, restrictions):
     cov = np.asarray(res.cov_params())[: res.k_fe, : res.k_fe]
     sd = np.sqrt(np.diag(weights @ cov @ weights.T))
 
-    contrast = res.t_test(r_matrix, use_t=True)
-    # a single restriction has sd and tvalue of shape (1, 1)
+    contrast = res.t_test(r_matrix, use_t=True, future_shape=True)
     assert_allclose(np.ravel(contrast.effect), effect, rtol=1e-12)
-    assert_allclose(np.ravel(contrast.sd), sd, rtol=1e-12)
-    assert_allclose(np.ravel(contrast.tvalue), (effect - null) / sd, rtol=1e-12)
+    assert_allclose(contrast.sd, sd, rtol=1e-12)
+    assert_allclose(contrast.tvalue, (effect - null) / sd, rtol=1e-12)
 
 
 @pytest.mark.parametrize(
@@ -4451,7 +4450,7 @@ def test_mixedlm_t_test_pairwise(re_formula):
         np.sqrt([cov.loc[b, b], cov.loc[c, c], var_cb]),
         rtol=1e-8,
     )
-    by_name = res.t_test(f"{c} - {b} = 0")
+    by_name = res.t_test(f"{c} - {b} = 0", future_shape=True)
     assert_allclose(pw["coef"].iloc[2], by_name.effect[0], rtol=1e-8)
 
 
@@ -4544,7 +4543,7 @@ def test_mixedlm_wald_test_fixed_effects(vc):
     # one restriction is the square of the t_test
     single = pd.Series(r_fe[1], index=names)
     for r_matrix in (r_fe[1], single, (r_fe[1], 0.0)):
-        tvalue = res.t_test(r_matrix).tvalue
+        tvalue = res.t_test(r_matrix, future_shape=True).tvalue
         assert_allclose(res.wald_test(r_matrix).statistic, tvalue**2, rtol=1e-10)
 
     # the variance parameters can still be used
@@ -4558,15 +4557,16 @@ def test_mixedlm_test_labels_are_matched(t_test_res, name):
     # a DataFrame with the fixed effects in a different order
     res = t_test_res
     r_matrix = pd.DataFrame([[2.0, 1.0]], columns=["x", "Intercept"])
-    expected = getattr(res, name)(np.array([[1.0, 2.0]]))
+    kwargs = {"future_shape": True} if name == "t_test" else {}
+    expected = getattr(res, name)(np.array([[1.0, 2.0]]), **kwargs)
     with option_context("future.match_labels", True):
-        actual = getattr(res, name)(r_matrix)
+        actual = getattr(res, name)(r_matrix, **kwargs)
     assert_allclose(actual.statistic, expected.statistic, rtol=1e-12)
     # without the option, it is used by position with a warning
-    by_position = getattr(res, name)(np.array([[2.0, 1.0]]))
+    by_position = getattr(res, name)(np.array([[2.0, 1.0]]), **kwargs)
     with option_context("future.match_labels", False):
         with pytest.warns(LabelMatchingWarning, match=f"MixedLMResults.{name}"):
-            actual = getattr(res, name)(r_matrix)
+            actual = getattr(res, name)(r_matrix, **kwargs)
     assert_allclose(actual.statistic, by_position.statistic, rtol=1e-12)
 
 
