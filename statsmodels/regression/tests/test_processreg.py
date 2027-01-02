@@ -479,6 +479,38 @@ def test_covariance_group_matches_direct_call():
         res.covariance_group("not-a-real-group")
 
 
+def test_covariance_group_formula_terms():
+    # Transformed, categorical and interaction terms raised, because the
+    # formulas were evaluated again on the columns of the design matrices
+    rng = np.random.default_rng(9014)
+    n_groups, n_obs = 40, 5
+    nobs = n_groups * n_obs
+    df = pd.DataFrame(
+        {
+            "x": rng.standard_normal(nobs),
+            "z": rng.uniform(-1, 1, nobs),
+            "cat": rng.choice(["a", "b"], nobs),
+            "time": np.tile(np.arange(n_obs, dtype=float), n_groups),
+            "g": np.repeat(np.arange(n_groups), n_obs),
+        }
+    )
+    df["y"] = 1 + df["x"] + np.repeat(rng.standard_normal(n_groups), n_obs)
+    df["y"] += rng.standard_normal(nobs)
+    mod = ProcessMLE.from_formula(
+        "y ~ x",
+        df,
+        scale_formula="np.exp(z) + C(cat)",
+        smooth_formula="x:z",
+        time="time",
+        groups="g",
+    )
+    with warns_or_none(ConvergenceWarning, match="Fitting did not converge"):
+        res = mod.fit()
+    sub = df[df["g"] == 3]
+    expected = res.covariance(sub["time"], sub, sub)
+    assert_allclose(res.covariance_group(3), expected, rtol=1e-10)
+
+
 def test_covariance_matches_gaussian_kernel_formula():
     # ProcessMLE.covariance and ProcessMLEResults.covariance had no direct
     # test coverage of their own: they were previously only exercised
