@@ -702,6 +702,9 @@ def matrix_rank(m, tol=None, method="qr"):
     """
     m = array_like(m, "m", ndim=2)
     method = string_like(method, "method", options=("ip", "qr", "svd"))
+    if m.size == 0:
+        # the largest diagonal element or singular value does not exist
+        return 0
     if method == "ip":
         m = m[:, np.any(m != 0, axis=0)]
         m = m / np.sqrt((m**2).sum(0))

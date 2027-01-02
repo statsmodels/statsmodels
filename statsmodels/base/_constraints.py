@@ -287,12 +287,18 @@ def fit_constrained(model, constraint_matrix, constraint_values,
 
     exogp_st = transf.reduce(exog)
 
-    offset = exog.dot(transf.constant.squeeze())
+    # atleast_1d: squeeze returns a 0-d array if there is only one parameter
+    offset = exog.dot(np.atleast_1d(transf.constant.squeeze()))
     if getattr(self, "offset", None) is not None:
         offset += self.offset
 
     if start_params is not None:
         start_params = transf.reduce(start_params)
+
+    if transf.k_unconstr == 0:
+        # All parameters are fixed. The scipy optimizers do not support an
+        # empty params, in contrast to the default methods of the models.
+        fit_kwds = {k: v for k, v in fit_kwds.items() if k != "method"}
 
     # need copy, because we do not want to change it, we do not need deepcopy
     import copy
@@ -309,7 +315,7 @@ def fit_constrained(model, constraint_matrix, constraint_values,
     # using offset as keywords is not supported in all modules
     mod_constr = self.__class__(endog, exogp_st, offset=offset, **init_kwds)
     res_constr = mod_constr.fit(start_params=start_params, **fit_kwds)
-    params_orig = transf.expand(res_constr.params).squeeze()
+    params_orig = np.atleast_1d(transf.expand(res_constr.params).squeeze())
     cov_params = transf.transf_mat.dot(res_constr.cov_params()).dot(transf.transf_mat.T)
 
     return params_orig, cov_params, res_constr

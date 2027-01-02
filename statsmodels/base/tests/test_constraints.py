@@ -9,6 +9,7 @@ from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
 
+import statsmodels.api as sm
 from statsmodels.base._constraints import LinearConstraints, TransformRestriction
 from statsmodels.discrete.discrete_model import Logit, Poisson
 from statsmodels.genmod import families
@@ -365,3 +366,46 @@ def test_linear_constraints_str_leading_negative(constraints, expected):
     mod = Logit(endog, exog)
     res = mod.fit_constrained(constraints, method="newton", disp=0)
     assert str(res.constraints) == expected
+
+
+@pytest.mark.parametrize("use_offset", [False, True])
+@pytest.mark.parametrize("values", [[0.3], [0.3, 0.1]])
+@pytest.mark.parametrize(
+    "name, method",
+    [
+        ("GLM", "IRLS"),
+        ("GLM", "newton"),
+        ("GLM", "bfgs"),
+        ("Poisson", "newton"),
+        ("Poisson", "bfgs"),
+        ("Logit", "newton"),
+        ("Logit", "bfgs"),
+        ("Probit", "newton"),
+    ],
+)
+def test_fit_constrained_all_fixed(name, method, values, use_offset):
+    # GH 8792, without free parameters the discrete models raised an
+    # IndexError, and llf of GLM was wrong if there was only one parameter
+    rng = np.random.default_rng(87123)
+    nobs = 50
+    k_vars = len(values)
+    exog = np.column_stack([np.ones(nobs), rng.normal(size=nobs)])[:, :k_vars]
+    endog = rng.poisson(1.5, size=nobs)
+    kwds = {"offset": rng.uniform(size=nobs)} if use_offset else {}
+    if name == "GLM":
+        mod = sm.GLM(endog, exog, family=sm.families.Poisson(), **kwds)
+        fit_kwds = {}
+    else:
+        if name != "Poisson":
+            endog = (endog > 1).astype(int)
+        mod = getattr(sm, name)(endog, exog, **kwds)
+        fit_kwds = {"disp": 0}
+
+    res = mod.fit_constrained((np.eye(k_vars), values), method=method, **fit_kwds)
+    assert res.params.shape == (k_vars,)
+    assert_allclose(res.params, values, rtol=1e-12)
+    assert_allclose(res.llf, mod.loglike(np.array(values)), rtol=1e-12)
+    assert_allclose(res.bse, np.zeros(k_vars), atol=1e-12)
+    assert_allclose(res.predict(), mod.predict(np.array(values)), rtol=1e-12)
+    assert res.df_resid == nobs
+    assert "Log-Likelihood" in str(res.summary())
