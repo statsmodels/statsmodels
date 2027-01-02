@@ -275,11 +275,28 @@ class RecursiveLS(MLEModel):
         RecursiveLSResults
             The fitted results object.
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           With constraints, ``llf``, ``llf_obs`` and the information criteria
+           are those of ``filter`` and ``smooth``. Rounding errors could add
+           terms for the constraints to them, which depended on the units of
+           the data.
+
         """
         smoother_results = self.smooth(return_ssm=True)
 
         with self.ssm.fixed_scale(smoother_results.scale):
             res = self.smooth()
+
+        # With the variances multiplied by the scale, rounding errors in the
+        # variances of the constraints can exceed the tolerance of the filter,
+        # which then takes the constraints for further observations. The
+        # likelihood and the number of residuals are those of the first pass,
+        # from which the scale is computed
+        for name in ["llf", "llf_obs", "_nobs_diffuse_finite"]:
+            setattr(res.filter_results, name, getattr(smoother_results, name))
 
         return res
 
