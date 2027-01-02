@@ -1,0 +1,3 @@
+- ``ttost_paired`` pairs a 1-d sample row by row with a column, for example a
+  Series with a one-column DataFrame. It returned one meaningless p-value for
+  each observation. :pr:`12931`
