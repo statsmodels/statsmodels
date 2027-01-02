@@ -360,12 +360,15 @@ class AutoReg(tsa_model.TimeSeriesModel):
 
     def _set_k_constant(self) -> None:
         """Set k_constant using the trend and the regressors in _x"""
-        if "c" in self._trend:
+        # trend is not used if deterministic is given
+        if "c" in self._trend and not self._user_deterministic:
             self.k_constant = 1
         elif self._x.shape[1]:
+            # a constant does not increase the rank, also if _x is not of
+            # full rank
             aug_x = np.hstack((self._x, np.ones((self._x.shape[0], 1))))
             rank = np.linalg.matrix_rank(aug_x)
-            self.k_constant = int(rank == self._x.shape[1])
+            self.k_constant = int(rank == np.linalg.matrix_rank(self._x))
         else:
             self.k_constant = 0
 

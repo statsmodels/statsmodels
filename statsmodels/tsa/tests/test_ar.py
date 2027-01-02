@@ -28,6 +28,7 @@ from statsmodels.tools.numdiff import approx_fprime
 from statsmodels.tools.sm_exceptions import (
     EstimationWarning,
     LabelMatchingWarning,
+    SingularMatrixWarning,
     SpecificationWarning,
     ValueWarning,
 )
@@ -808,6 +809,39 @@ def test_autoreg_constant_column_trend():
         AutoReg(sample, lags=7)
     with pytest.raises(ValueError, match="The model specification cannot"):
         AutoReg(sample, lags=7, trend="n")
+
+
+@pytest.mark.parametrize("model", [AutoReg, ARDL])
+@pytest.mark.parametrize("constant", [True, False])
+def test_rsquared_user_deterministic(model, constant):
+    # The default trend="c" is not used with deterministic. A constant was
+    # assumed anyway, so rsquared used the centered total sum of squares
+    rng = np.random.default_rng(0)
+    y = pd.Series(5 + rng.standard_normal(60), name="y")
+    dp = DeterministicProcess(y.index, order=1, constant=constant)
+    res = model(y, 1, deterministic=dp).fit()
+    endog = np.asarray(y)[1:]
+    center = endog.mean() if constant else 0.0
+    tss = np.sum((endog - center) ** 2)
+    assert res.model.k_constant == int(constant)
+    assert_allclose(res.rsquared, 1 - res.ssr / tss, rtol=1e-12)
+    assert_allclose(res.ess, tss - res.ssr, rtol=1e-12)
+
+
+def test_rsquared_redundant_exog_without_constant():
+    # The constant was found by comparing the rank of the regressors with a
+    # constant to their number, which is wrong if they are collinear
+    rng = np.random.default_rng(0)
+    y = 5 + rng.standard_normal(60)
+    x = rng.standard_normal(60)
+    mod = AutoReg(y, 1, trend="n", exog=np.column_stack([x, x]))
+    with pytest.warns(SingularMatrixWarning):
+        res = mod.fit()
+    regressors = np.column_stack([y[:-1], x[1:], x[1:]])
+    assert res.model.k_constant == 0
+    with pytest.warns(SingularMatrixWarning):
+        expected = OLS(y[1:], regressors).fit().rsquared
+    assert_allclose(res.rsquared, expected, rtol=1e-12)
 
 
 def test_autoreg_summary_corner():
