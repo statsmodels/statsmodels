@@ -1,0 +1,4 @@
+- A 1-d ``exog_coint`` is one term: ``VECMResults.summary`` and
+  ``test_granger_causality`` raised an ``IndexError``, and ``select_order``
+  raised for a 1-d ``exog`` or ``exog_coint`` with a constant, trend or
+  seasons. :pr:`13215`

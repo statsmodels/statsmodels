@@ -97,9 +97,11 @@ def select_order(
     seasons : int, optional
         Number of periods in a seasonal cycle. 0 means no seasons.
     exog : ndarray (nobs_tot x #det_terms), optional
-        Deterministic terms outside the cointegration relation.
+        Deterministic terms outside the cointegration relation. A 1-d array
+        is a single term.
     exog_coint : ndarray (nobs_tot x #det_terms_coint), optional
-        Deterministic terms inside the cointegration relation.
+        Deterministic terms inside the cointegration relation. A 1-d array
+        is a single term.
 
     Returns
     -------
@@ -128,8 +130,10 @@ def select_order(
     maxlags = int_like(maxlags, "maxlags", optional=False)
     if maxlags < 0:
         raise ValueError(f"maxlags must be non-negative, got {maxlags}")
-    exog = array_like(exog, "exog", dtype=np.floating, optional=True)
-    exog_coint = array_like(exog_coint, "exog_coint", dtype=np.floating, optional=True)
+    exog = array_like(exog, "exog", dtype=np.floating, optional=True, mindim=2)
+    exog_coint = array_like(
+        exog_coint, "exog_coint", dtype=np.floating, optional=True, mindim=2
+    )
     for p in range(1, maxlags + 2):  # +2 because k_ar_VECM == k_ar_VAR - 1
         exogs = []
         if "co" in deterministic or "ci" in deterministic:
@@ -1137,7 +1141,8 @@ class VECM(tsbase.TimeSeriesModel):
         Deterministic terms outside the cointegration relation. A 1-d array
         is a single term.
     exog_coint : ndarray (nobs_tot x #det_terms_coint), optional
-        Deterministic terms inside the cointegration relation.
+        Deterministic terms inside the cointegration relation. A 1-d array
+        is a single term.
     dates : array_like of datetime, optional
         See :class:`statsmodels.tsa.base.tsa_model.TimeSeriesModel` for more
         information.
@@ -1266,6 +1271,8 @@ class VECM(tsbase.TimeSeriesModel):
         super().__init__(endog, exog, dates, freq, missing=missing)
         if exog_coint is not None and not exog_coint.shape[0] == len(endog):
             raise ValueError("exog_coint must have as many rows as endog")
+        if exog_coint is not None and exog_coint.ndim == 1:
+            exog_coint = np.asarray(exog_coint)[:, None]
         if self.endog.ndim == 1:
             raise ValueError("Only gave one variable to VECM")
         self.y = self.endog.T
