@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Trends and cycles in unemployment
@@ -41,7 +43,7 @@ import statsmodels.api as sm
 from pandas_datareader.data import DataReader
 
 endog = DataReader("UNRATE", "fred", start="1954-01-01")
-endog.index.freq = endog.index.inferred_freq
+endog.index.freq = "MS"
 
 
 # ### Hodrick-Prescott (HP) filter

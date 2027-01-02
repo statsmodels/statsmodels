@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Ordinal Regression
@@ -18,7 +20,13 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
+from statsmodels import set_option
 from statsmodels.miscmodels.ordinal_model import OrderedModel
+
+# predict() without exog returns pandas objects for pandas data, as it
+# will by default after statsmodels 0.18
+set_option("future.pandas_predict", True)
+
 
 # Loading a stata data file from the UCLA website.This notebook is
 # inspired by https://stats.idre.ucla.edu/r/dae/ordinal-logistic-regression/

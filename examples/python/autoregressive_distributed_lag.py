@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Autoregressive Distributed Lag (ARDL) models
@@ -275,6 +277,24 @@ ecm_res = ecm.fit()
 ecm_res.summary()
 
 
+# The coefficient names in the summary follow the lag-operator notation
+# used throughout the ARDL family of models. Each name maps to a
+# mathematical term as follows
+#
+# * `lrm.L1`: the level of `lrm` lagged by one period, $lrm_{t-1}$
+# * `D.lrm.L1`: the first difference of `lrm` lagged by one period,
+# $\Delta lrm_{t-1} = lrm_{t-1} - lrm_{t-2}$
+# * `D.lry.L0`: the first difference of `lry`, $\Delta lry_t = lry_t -
+# lry_{t-1}$
+#
+# In general, `<name>.L<k>` denotes the level of a variable lagged by $k$
+# periods, $\text{name}_{t-k}$, `D.<name>` denotes its first difference,
+# $\Delta \text{name}_t = \text{name}_t - \text{name}_{t-1}$, and
+# `D.<name>.L<k>` denotes the first difference lagged by $k$ periods,
+# $\Delta \text{name}_{t-k} = \text{name}_{t-k} - \text{name}_{t-k-1}$. In a
+# UECM the lagged levels are the long-run (error-correction) terms, while
+# the differences capture the short-run dynamics.
+
 # ### Cointegrating Relationships
 #
 # Because the focus is on the long-run relationship, the results of UECM
@@ -338,13 +358,11 @@ greene.head()
 # can easily use seasonal terms.
 
 
-index = pd.to_datetime(
-    greene.Year.astype("int").astype("str")
-    + "Q"
-    + greene.qtr.astype("int").astype("str")
-)
+yr = greene.Year.astype("int").astype("str")
+q = greene.qtr.astype("int").astype("str")
+date_str = yr + "Q" + q
+index = pd.PeriodIndex(date_str, freq="Q")
 greene.index = index
-greene.index.freq = greene.index.inferred_freq
 greene.head()
 
 
@@ -384,9 +402,8 @@ uecm_res = uecm.fit()
 uecm_res.summary()
 
 
-# We see that for every % increase in consumption, we need a 1.05%
-# increase in gdp. In other words, the saving rate is estimated to be around
-# 5%.
+# We see that in the long run a 1% increase in gdp goes with about a 1.06%
+# increase in consumption.
 
 
 uecm_res.ci_summary()

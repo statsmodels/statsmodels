@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Copula - Multivariate joint distribution
@@ -80,7 +82,7 @@ _ = h.set_axis_labels("X1", "X2", fontsize=16)
 
 marginals = [stats.gamma(2), stats.norm]
 joint_dist = CopulaDistribution(copula=IndependenceCopula(), marginals=marginals)
-sample = joint_dist.rvs(512, random_state=20210801)
+sample = joint_dist.rvs(512, rng=20210801)
 h = sns.jointplot(x=sample[:, 0], y=sample[:, 1], kind="scatter")
 _ = h.set_axis_labels("X1", "X2", fontsize=16)
 
@@ -93,7 +95,7 @@ _ = h.set_axis_labels("X1", "X2", fontsize=16)
 joint_dist = CopulaDistribution(copula, marginals)
 # Use an initialized Generator object
 rng = np.random.default_rng([2, 0, 2, 1, 0, 8, 0, 1])
-sample = joint_dist.rvs(512, random_state=rng)
+sample = joint_dist.rvs(512, rng=rng)
 h = sns.jointplot(x=sample[:, 0], y=sample[:, 1], kind="scatter")
 _ = h.set_axis_labels("X1", "X2", fontsize=16)
 

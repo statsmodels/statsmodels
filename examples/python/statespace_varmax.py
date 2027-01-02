@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # VARMAX models
@@ -46,7 +48,7 @@ filename = download_file("https://www.stata-press.com/data/r12/lutkepohl2.dta")
 
 dta = pd.read_stata(filename)
 dta.index = dta.qtr
-dta.index.freq = dta.index.inferred_freq
+dta.index.freq = "QS"
 endog = dta.loc["1960-04-01":"1978-10-01", ["dln_inv", "dln_inc", "dln_consump"]]
 
 

@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Statistics and inference for one and two sample Poisson rates
@@ -137,8 +139,11 @@ from scipy import stats
 stats.poisson.interval(0.95, count1 / n1 * exposure_new)
 
 
-# Aside: We can force the tolerance interval to ignore parameter
-# uncertainty by specifying `alpha=1`.
+# Aside: We can make the tolerance interval ignore parameter uncertainty
+# by specifying an `alpha` that is close to 1. The confidence interval for
+# the rate is then very narrow, and the tolerance interval is the Poisson
+# interval at the estimated rate that was computed above with scipy. `alpha`
+# has to be strictly smaller than 1.
 
 
 tolerance_int_poisson(
@@ -147,7 +152,7 @@ tolerance_int_poisson(
     prob=0.95,
     exposure_new=exposure_new,
     method="score",
-    alpha=1,
+    alpha=0.999999,
     alternative="two-sided",
 )
 

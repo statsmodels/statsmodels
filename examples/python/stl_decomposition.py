@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Seasonal-Trend decomposition using LOESS (STL)
@@ -209,7 +211,7 @@ fig = res.plot(observed=False, resid=False)
 from statsmodels.tsa.arima.model import ARIMA
 from statsmodels.tsa.forecasting.stl import STLForecast
 
-elec_equip.index.freq = elec_equip.index.inferred_freq
+elec_equip.index.freq = "MS"
 stlf = STLForecast(elec_equip, ARIMA, model_kwargs=dict(order=(1, 1, 0), trend="t"))
 stlf_res = stlf.fit()
 

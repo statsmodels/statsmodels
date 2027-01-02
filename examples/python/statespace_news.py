@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # ## Forecasting, updating datasets, and the "news"
@@ -624,7 +626,7 @@ print(news.summary())
 #
 # The updated data also impacted the forecasts in the first out-of-sample
 # month, April 2017. After incorporating the new data, the model's forecasts
-# for CPI and PCE inflation in that month revised down 0.29 and 0.17
+# for CPI and PCE inflation in that month revised down 0.23 and 0.14
 # percentage point, respectively.
 
 # While these tables show the "news" and the total impacts, they do not

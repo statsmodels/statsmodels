@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Weighted Least Squares
@@ -16,7 +18,6 @@
 
 import matplotlib.pyplot as plt
 import numpy as np
-from scipy import stats
 
 import statsmodels.api as sm
 from statsmodels.iolib.table import SimpleTable, default_txt_fmt
@@ -87,18 +88,12 @@ se = np.vstack(
 )
 se = np.round(se, 4)
 colnames = ["x1", "const"]
-rownames = ["WLS", "OLS", "OLS_HC0", "OLS_HC1", "OLS_HC3", "OLS_HC3"]
+rownames = ["WLS", "OLS", "OLS_HC0", "OLS_HC1", "OLS_HC2", "OLS_HC3"]
 tabl = SimpleTable(se, colnames, rownames, txt_fmt=default_txt_fmt)
 print(tabl)
 
 
 # Calculate OLS prediction interval:
-
-
-covb = res_ols.cov_params()
-prediction_var = res_ols.mse_resid + (X * np.dot(covb, X.T).T).sum(1)
-prediction_std = np.sqrt(prediction_var)
-tppf = stats.t.ppf(0.975, res_ols.df_resid)
 
 
 pred_ols = res_ols.get_prediction()

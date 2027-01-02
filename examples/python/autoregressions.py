@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Autoregressions
@@ -201,9 +203,9 @@ sel.ar_lags
 # It seems unlikely that all 13 lags are required.  We can set `glob=True`
 # to search all $2^{13}$ models that include up to 13 lags.
 #
-# Here we see that the first three are selected, as is the 7th, and
-# finally the 12th and 13th are selected.  This is superficially similar to
-# the structure described above.
+# Here we see that the first three are selected, and finally the 12th and
+# 13th are selected.  This is superficially similar to the structure
+# described above.
 #
 # After fitting the model, we take a look at the diagnostic plots that
 # indicate that this specification appears to be adequate to capture the
@@ -264,7 +266,7 @@ print(res.summary())
 sel = ar_select_order(ind_prod, 13, "bic", glob=True)
 print(sel.ar_lags)
 res_glob = sel.model.fit()
-print(res.summary())
+print(res_glob.summary())
 
 
 # `plot_predict` can be used to produce forecast plots along with

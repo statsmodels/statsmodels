@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # The Theta Model
@@ -102,7 +104,7 @@ sns.set_style("darkgrid")
 reader = pdr.fred.FredReader(["HOUST"], start="1980-01-01", end="2020-04-01")
 data = reader.read()
 housing = data.HOUST
-housing.index.freq = housing.index.inferred_freq
+housing.index.freq = "MS"
 ax = housing.plot()
 
 

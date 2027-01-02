@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # ## TVP-VAR, MCMC, and sparse simulation smoothing
@@ -23,7 +25,7 @@ import statsmodels.api as sm
 
 # Get the macro dataset
 dta = sm.datasets.macrodata.load_pandas().data
-dta.index = pd.date_range("1959Q1", "2009Q3", freq="QS")
+dta.index = pd.date_range("1959-01-01", "2009-07-01", freq="QS")
 
 
 # ### Background

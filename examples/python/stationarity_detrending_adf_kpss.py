@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Stationarity and detrending (ADF/KPSS)
@@ -73,9 +75,9 @@ from statsmodels.tsa.stattools import adfuller
 
 def adf_test(timeseries):
     print("Results of Dickey-Fuller Test:")
-    dftest = adfuller(timeseries, autolag="AIC")
+    dftest = adfuller(timeseries, autolag="AIC", result_object=True)
     dfoutput = pd.Series(
-        dftest[0:4],
+        [dftest.statistic, dftest.pvalue, dftest.lags, int(dftest.nobs)],
         index=[
             "Test Statistic",
             "p-value",
@@ -83,7 +85,7 @@ def adf_test(timeseries):
             "Number of Observations Used",
         ],
     )
-    for key, value in dftest[4].items():
+    for key, value in dftest.critical_values.items():
         dfoutput[f"Critical Value ({key})"] = value
     print(dfoutput)
 
@@ -107,11 +109,12 @@ from statsmodels.tsa.stattools import kpss
 
 def kpss_test(timeseries):
     print("Results of KPSS Test:")
-    kpsstest = kpss(timeseries, regression="c", nlags="auto")
+    kpsstest = kpss(timeseries, regression="c", nlags="auto", result_object=True)
     kpss_output = pd.Series(
-        kpsstest[0:3], index=["Test Statistic", "p-value", "Lags Used"]
+        [kpsstest.statistic, kpsstest.pvalue, kpsstest.lags],
+        index=["Test Statistic", "p-value", "Lags Used"],
     )
-    for key, value in kpsstest[3].items():
+    for key, value in kpsstest.critical_values.items():
         kpss_output[f"Critical Value ({key})"] = value
     print(kpss_output)
 
@@ -157,10 +160,8 @@ kpss_test(sunspots["SUNACTIVITY"])
 # The series is difference stationary. Differencing is to be used to make
 # series stationary. The differenced series is checked for stationarity.
 #
-# Here, due to the difference in the results from ADF test and KPSS test,
-# it can be inferred that the series is trend stationary and not strict
-# stationary. The series can be detrended by differencing or by model
-# fitting.
+# Here, both tests indicate that the series is not stationary (Case 1).
+# The series can be made stationary by differencing or by model fitting.
 
 # ## Detrending by Differencing
 #

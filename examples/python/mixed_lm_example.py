@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Linear Mixed Effects Models
@@ -109,9 +111,9 @@ print(mdf.summary())
 
 # Note that in the statsmodels summary of results, the fixed effects and
 # random effects parameter estimates are shown in a single table.  The
-# random effect for animal is labeled "Intercept RE" in the statsmodels
-# output above.  In the LME4 output, this effect is the pig intercept under
-# the random effects section.
+# random effect for animal is labeled "Group Var" in the statsmodels output
+# above.  In the LME4 output, this effect is the pig intercept under the
+# random effects section.
 #
 # There has been a lot of debate about whether the standard errors for
 # random effect variance and covariance parameters are useful.  In LME4,

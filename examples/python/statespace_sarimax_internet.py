@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # SARIMAX: Model selection, missing data
@@ -102,9 +104,10 @@ for p in range(6):
             aic_miss.iloc[p, q] = np.nan
 
 
-# For the models estimated over the full (non-missing) dataset, the AIC
-# chooses ARMA(1,1) or ARMA(3,0). Durbin and Koopman suggest the ARMA(1,1)
-# specification is better due to parsimony.
+# For the models estimated over the full (non-missing) dataset, ARMA(3,0)
+# has the smallest AIC of the small models, 511.99; only ARMA(5,4), with
+# many more parameters, is smaller (511.14). Durbin and Koopman suggest the
+# ARMA(1,1) specification is better due to parsimony.
 #
 # $$
 # \text{Replication of:}\\
@@ -119,13 +122,14 @@ for p in range(6):
 # 1 & 529.24 & \r{514.30} & 516.25 & 514.58 & 515.10 & 516.28 \\
 # 2 & 522.18 & 516.29 & 517.16 & 515.77 & 513.24 & 514.73 \\
 # 3 & \r{511.99} & 513.94 & 515.92 & 512.06 & 513.72 & 514.50 \\
-# 4 & 513.93 & 512.89 &    nan &    nan & 514.81 & 516.08 \\
-# 5 & 515.86 & 517.64 &    nan &    nan &    nan &    nan \\
+# 4 & 513.93 & 512.87 & 517.94 & 519.08 & 514.81 & 516.08 \\
+# 5 & 515.86 & 517.64 & 516.55 & 521.34 & 511.14 & 512.77 \\
 # \hline
 # \end{array}
 # $$
 #
-# For the models estimated over missing dataset, the AIC chooses ARMA(1,1)
+# For the models estimated over missing dataset, the AIC is smallest for
+# ARMA(3,0), 455.87, followed by ARMA(3,3), 456.66, and ARMA(1,1), 457.54.
 #
 # $$
 # \text{Replication of:}\\
@@ -137,11 +141,11 @@ for p in range(6):
 # \hline
 # p &     {} &     {} &     {} &     {} &     {} &     {} \\
 # 0 &   0.00 & 488.93 & 464.01 & 463.86 & 462.63 & 463.62 \\
-# 1 & 468.01 & \r{457.54} & 459.35 & 458.66 & 459.15 & 461.01 \\
-# 2 & 469.68 &    nan & 460.48 & 459.43 & 459.23 & 460.47 \\
-# 3 & 467.10 & 458.44 & 459.64 & 456.66 & 459.54 & 460.05 \\
-# 4 & 469.00 & 459.52 &    nan & 463.04 & 459.35 & 460.96 \\
-# 5 & 471.32 & 461.26 &    nan &    nan & 461.00 & 462.97 \\
+# 1 & 465.69 & \r{457.54} & 459.35 & 458.66 & 459.15 & 461.01 \\
+# 2 & 462.45 & 459.50 & 460.48 & 459.43 & 459.23 & 460.47 \\
+# 3 & \r{455.87} & 457.87 & 459.64 & 456.66 & 459.54 & 460.05 \\
+# 4 & 457.87 & 459.52 & 467.70 & 463.04 & 459.35 & 460.96 \\
+# 5 & 459.47 & 461.26 & 460.53 & 464.66 & 461.00 & 462.96 \\
 # \hline
 # \end{array}
 # $$

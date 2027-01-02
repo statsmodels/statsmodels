@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Discrete Choice Models
@@ -196,10 +198,10 @@ print(glm_mod.summary())
 # The number of trials
 
 
-glm_mod.model.data.orig_endog.sum(1)
+glm_mod.model.data.orig_endog.sum(axis=1)
 
 
-glm_mod.fittedvalues * glm_mod.model.data.orig_endog.sum(1)
+glm_mod.fittedvalues * glm_mod.model.data.orig_endog.sum(axis=1)
 
 
 # First differences: We hold all explanatory variables constant at their

@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Quasi-binomial regression
@@ -33,6 +35,11 @@ import numpy as np
 import pandas as pd
 
 import statsmodels.api as sm
+
+# predict() without exog returns pandas objects for pandas data, as it
+# will by default after statsmodels 0.18
+sm.set_option("future.pandas_predict", True)
+
 
 # The raw data, expressed as percentages.  We will divide by 100
 # to obtain proportions.
@@ -82,7 +89,7 @@ print(result1.summary())
 
 plt.clf()
 plt.grid(True)
-plt.plot(result1.predict(linear=True), result1.resid_pearson, "o")
+plt.plot(result1.predict(which="linear"), result1.resid_pearson, "o")
 plt.xlabel("Linear predictor")
 plt.ylabel("Residual")
 
@@ -116,6 +123,6 @@ print(result2.summary())
 
 plt.clf()
 plt.grid(True)
-plt.plot(result2.predict(linear=True), result2.resid_pearson, "o")
+plt.plot(result2.predict(which="linear"), result2.resid_pearson, "o")
 plt.xlabel("Linear predictor")
 plt.ylabel("Residual")

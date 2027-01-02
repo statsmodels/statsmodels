@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Time Series Filters
@@ -153,10 +155,10 @@ _ = ax.set_title("Cycle extracted using Baxter & King's filter")
 # The CF filter is appropriate for series that may follow a random walk.
 
 
-print(sm.tsa.stattools.adfuller(dta["unemp"])[:3])
+print(sm.tsa.stattools.adfuller(dta["unemp"], result_object=True))
 
 
-print(sm.tsa.stattools.adfuller(dta["infl"])[:3])
+print(sm.tsa.stattools.adfuller(dta["infl"], result_object=True))
 
 
 cf_cycles, cf_trend = sm.tsa.filters.cffilter(dta[["infl", "unemp"]])

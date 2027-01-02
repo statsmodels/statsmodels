@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Regression Plots
@@ -110,14 +112,16 @@ fig.tight_layout(pad=1.0)
 # linearity.
 
 
-fig = sm.graphics.plot_partregress(
-    "prestige", "income", ["income", "education"], data=prestige
+res = sm.graphics.plot_partregress(
+    "prestige", "income", ["income", "education"], data=prestige, result_object=True
 )
-fig.tight_layout(pad=1.0)
+res.fig.tight_layout(pad=1.0)
 
 
-fig = sm.graphics.plot_partregress("prestige", "income", ["education"], data=prestige)
-fig.tight_layout(pad=1.0)
+partreg = sm.graphics.plot_partregress(
+    "prestige", "income", ["education"], data=prestige, result_object=True
+)
+partreg.fig.tight_layout(pad=1.0)
 
 
 # As you can see the partial regression plot confirms the influence of
@@ -241,10 +245,10 @@ fig = sm.graphics.plot_partregress_grid(crime_model)
 fig.tight_layout(pad=1.0)
 
 
-fig = sm.graphics.plot_partregress(
-    "murder", "hs_grad", ["urban", "poverty", "single"], data=dta
+partreg = sm.graphics.plot_partregress(
+    "murder", "hs_grad", ["urban", "poverty", "single"], data=dta, result_object=True
 )
-fig.tight_layout(pad=1.0)
+partreg.fig.tight_layout(pad=1.0)
 
 
 # ### Leverage-Resid<sup>2</sup> Plot
