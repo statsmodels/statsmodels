@@ -1,0 +1,2 @@
+- Impulse response plots with a negative ``response`` position show the errors
+  of that variable. :pr:`13184`
