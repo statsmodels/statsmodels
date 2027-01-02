@@ -960,6 +960,12 @@ class VAR(TimeSeriesModel):
 
         .. versionchanged:: 0.16.0
 
+           The results of a model without lags, which `maxlags` of 0 or `ic`
+           can give, have roots, is_stable, irf, fevd and
+           ``forecast_cov(method="auto")``. These raised a ValueError.
+
+        .. versionchanged:: 0.16.0
+
            Fitting a model with exog more than once gives the names of the
            first fit. Each fit added the regressor names again, which made
            the model's ``exog_names`` wrong and pandas results raise an
@@ -2517,6 +2523,9 @@ class VARResults(VARProcess):
 
     def _bmat_forc_cov(self):
         # B as defined on p. 96 of Lut
+        if not self.k_ar:
+            # only the deterministic terms
+            return np.eye(self.k_exog)
         upper = np.zeros((self.k_exog, self.df_model))
         upper[:, : self.k_exog] = np.eye(self.k_exog)
 
@@ -3102,13 +3111,7 @@ class VARResults(VARProcess):
         and are sorted by decreasing modulus. Stability requires that the
         roots lie outside the unit circle.
         """
-        neqs = self.neqs
-        k_ar = self.k_ar
-        p = neqs * k_ar
-        arr = np.zeros((p, p))
-        arr[:neqs, :] = np.column_stack(self.coefs)
-        arr[neqs:, :-neqs] = np.eye(p - neqs)
-        roots = np.linalg.eig(arr)[0] ** -1
+        roots = np.linalg.eig(util.comp_matrix(self.coefs))[0] ** -1
         idx = np.argsort(np.abs(roots))[::-1]  # sort by reverse modulus
         return roots[idx]
 

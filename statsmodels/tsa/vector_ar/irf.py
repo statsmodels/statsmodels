@@ -1317,6 +1317,9 @@ class IRAnalysis(BaseIRAnalysis):
         # Gi matrices as defined on p. 111
 
         K = self.neqs
+        if not self.lags:
+            # there are no VAR coefficients
+            return [np.zeros((K**2, 0))] * self.periods
 
         # nlags = self.model.p
         # J = np.hstack((np.eye(K),) + (np.zeros((K, K)),) * (nlags - 1))
