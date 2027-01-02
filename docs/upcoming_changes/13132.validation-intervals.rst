@@ -1,0 +1,3 @@
+- ``SlicedInverseReg`` and ``SlicedAverageVarianceEstimation`` raise
+  ``ValueError`` if ``slice_n`` leaves fewer than two slices. Arbitrary
+  directions were returned. :pr:`13132`

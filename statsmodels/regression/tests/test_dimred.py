@@ -162,6 +162,30 @@ def test_covreduce_string_groups():
     assert_allclose(res.llf, expected.llf, rtol=1e-10)
 
 
+@pytest.mark.parametrize(
+    "model_class, method, kwargs",
+    [
+        (SlicedInverseReg, "fit", {}),
+        (SlicedInverseReg, "fit_regularized", {"ndim": 1, "pen_mat": np.eye(4)}),
+        (SAVE, "fit", {}),
+        (SAVE, "fit", {"bc": True}),
+    ],
+    ids=["sir", "sir_regularized", "save", "save_bc"],
+)
+def test_single_slice_raises(model_class, method, kwargs):
+    # With one slice the slice mean is 0 and the slice covariance is the
+    # covariance of all observations, so the directions were arbitrary
+    y, xmat = _single_index_data()
+    nobs = y.shape[0]
+    bc = {"bc": kwargs["bc"]} if "bc" in kwargs else {}
+    fit_kwargs = {k: v for k, v in kwargs.items() if k != "bc"}
+    model = model_class(y, xmat, **bc)
+    with pytest.raises(ValueError, match="at least 2 slices"):
+        getattr(model, method)(slice_n=nobs // 2 + 1, **fit_kwargs)
+    res = getattr(model, method)(slice_n=nobs // 2, **fit_kwargs)
+    assert np.all(np.isfinite(res.params))
+
+
 def test_sir_fit_extra_keywords_warn():
     y, xmat = _single_index_data()
     model = SlicedInverseReg(y, xmat)
