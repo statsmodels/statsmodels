@@ -7065,13 +7065,21 @@ class L1CountResults(DiscreteResults):
         self.trimmed = cntfit.mle_retvals["trimmed"]
         self.nnz_params = int((~self.trimmed).sum())
 
-        # Set degrees of freedom.  In doing so,
-        # adjust for extra parameter in NegativeBinomial nb1 and nb2
-        # extra parameter is not included in df_model
+        # Set degrees of freedom. Only the coefficients of the mean count in
+        # df_model and df_resid, not those of the zero inflation model, which
+        # come first, nor the dispersion parameter, which comes last.
         k_extra = getattr(self.model, "k_extra", 0)
+        k_inflate = getattr(self.model, "k_inflate", 0)
+        k_mean = len(self.trimmed) - k_extra
+        nnz_mean = int((~self.trimmed[k_inflate : k_inflate + k_mean]).sum())
 
-        self.df_model = self.nnz_params - 1 - k_extra
-        self.df_resid = float(self.model.endog.shape[0] - self.nnz_params) + k_extra
+        self.df_model = nnz_mean - 1
+        self.df_resid = float(self.model.endog.shape[0] - nnz_mean)
+
+    @cache_readonly
+    def _k_params_ic(self):
+        # all nonzero parameters count in aic and bic
+        return self.nnz_params
 
 
 class PoissonResults(CountResults):

@@ -1380,6 +1380,30 @@ def test_zi_fit_regularized_scalar_alpha(model_class, p):
     assert_allclose(res_start.params, res_scalar.params, rtol=0.05, atol=0.03)
 
 
+@pytest.mark.parametrize("model_class, p", _ZI_MODELS)
+def test_zi_fit_regularized_df_trimmed_inflation(model_class, p):
+    # df_model and df_resid count the coefficients of the count model, so a
+    # trimmed inflation coefficient does not change them
+    endog, exog, exog_infl = _zi_simulated(nobs=300)
+    kwds = {} if p is None else {"p": p}
+    model = model_class(endog, exog, exog_infl=exog_infl, **kwds)
+    res_mle = model.fit(method="bfgs", maxiter=500, disp=False)
+    # only the slope of the inflation model is penalized
+    alpha = np.zeros(len(res_mle.params))
+    alpha[1] = 1000
+    res = model.fit_regularized(
+        alpha=alpha, start_params=res_mle.params, disp=False, maxiter=1000
+    )
+    assert res.params[1] == 0
+    assert res.nnz_params == len(res_mle.params) - 1
+    assert res.df_model == res_mle.df_model == 2
+    assert res.df_resid == res_mle.df_resid == 297
+    # the information criteria count all nonzero parameters
+    assert_allclose(res.aic, -2 * (res.llf - res.nnz_params), rtol=1e-12)
+    bic = -2 * res.llf + np.log(300) * res.nnz_params
+    assert_allclose(res.bic, bic, rtol=1e-12)
+
+
 class TestZeroInflatedNegativeBinomialPReference:
     # Reference values computed with pscl::zeroinfl in R on every 5th
     # observation of randhie, with the count model
