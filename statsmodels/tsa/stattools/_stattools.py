@@ -703,14 +703,14 @@ def acovf(x, adjusted=False, demean=True, fft=True, missing="none", nlag=None):
     if demean and deal_with_masked:
         # whether "drop" or "conservative":
         x_valid = x if missing == "drop" else x[notmask_bool]
-        if x_valid.size > 0 and np.ptp(x_valid) == 0:
+        if _is_constant(x_valid):
             xo = np.zeros_like(x)
         else:
             xo = x - x.sum() / notmask_int.sum()
             if missing == "conservative":
                 xo[~notmask_bool] = 0
     elif demean:
-        if x.size > 0 and np.ptp(x) == 0:
+        if _is_constant(x):
             xo = np.zeros_like(x)
         else:
             xo = x - x.mean()
@@ -1012,13 +1012,31 @@ class AcfResult(NamedTuple):
     pvalues: np.ndarray | None
 
 
+# Square root of the largest float: squares of smaller values are finite
+_SQRT_FLOAT_MAX = np.sqrt(np.finfo(float).max)
+
+
+def _is_constant(x):
+    """True if the 1-d array x is not empty and all its values are equal"""
+    # Different values at the ends, the usual case, make the scan unnecessary
+    return x.size > 0 and x[0] == x[-1] and np.ptp(x) == 0
+
+
+def _is_constant_ignoring_nan(x):
+    """True if the values of the 1-d array x that are not nan are all equal"""
+    # Two different values, the usual case, make the filter unnecessary
+    if x.size and (x[0] < x[-1] or x[0] > x[-1]):
+        return False
+    return _is_constant(x[~np.isnan(x)])
+
+
 def _rescale_for_correlation(x):
     """Avoid overflow in lag products without changing correlation units."""
     # A centered FFT coefficient can be as large as 2 * n * max(abs(x)).
     # Ignore NaNs here so acovf can still apply its missing-data policy.
     peak = np.fmax.reduce(np.abs(x), axis=None, initial=0.0)
-    limit = np.sqrt(np.finfo(float).max) / (2 * max(x.size, 1))
-    if np.isfinite(peak) and peak > limit:
+    limit = _SQRT_FLOAT_MAX / (2 * max(x.size, 1))
+    if peak > limit and np.isfinite(peak):
         # A power of two preserves small differences between large values.
         return np.ldexp(x, -np.frexp(peak)[1])
     return x
@@ -1971,7 +1989,11 @@ def ccovf(x, y, adjusted=True, demean=True, fft=True):
     adjusted = bool_like(adjusted, "adjusted")
     demean = bool_like(demean, "demean")
     fft = bool_like(fft, "fft", optional=False)
+    return _ccovf(x, y, adjusted=adjusted, demean=demean, fft=fft)
 
+
+def _ccovf(x, y, adjusted, demean, fft):
+    """ccovf for 1-d arrays and flags that have already been checked"""
     n = len(x)
     m = len(y)
     if demean:
@@ -2151,11 +2173,7 @@ def ccf(
 
     x = _rescale_for_correlation(x)
     y = _rescale_for_correlation(y)
-    x_valid = x[~np.isnan(x)]
-    y_valid = y[~np.isnan(y)]
-    is_constant = (x_valid.size > 0 and np.ptp(x_valid) == 0) or (
-        y_valid.size > 0 and np.ptp(y_valid) == 0
-    )
+    is_constant = _is_constant_ignoring_nan(x) or _is_constant_ignoring_nan(y)
     denom = np.std(x) * np.std(y)
     if is_constant or denom == 0:
         n_ret = nlags if nlags is not None else len(x)
@@ -2166,7 +2184,7 @@ def ccf(
             return CcfResult(ret, confint)
         return ret
 
-    cvf = ccovf(x, y, adjusted=adjusted, demean=True, fft=fft)
+    cvf = _ccovf(x, y, adjusted=adjusted, demean=True, fft=fft)
     ret = cvf / denom
     ret = ret[:nlags]
 
