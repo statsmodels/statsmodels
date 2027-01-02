@@ -1,0 +1,2 @@
+- ``FactoredPSDMatrix.logdet`` returns the log determinant instead of nan if
+  ``root`` has a zero column or does not have full rank. :pr:`13071`
