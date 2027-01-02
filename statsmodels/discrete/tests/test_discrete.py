@@ -4390,6 +4390,51 @@ def test_count_use_transparams_score(model_class, kwds):
         assert_allclose(score, score_num, rtol=1e-5, atol=1e-3)
 
 
+def test_generalized_poisson_fit_raises_transparams_off():
+    # the model must work with alpha, not log(alpha), after a failed fit
+    endog, exog, _, _ = _count_model_data(nobs=200)
+    mod = GeneralizedPoisson(endog, exog, p=1)
+    params = np.asarray(mod.fit(method="newton", disp=0).params)
+    llf = mod.loglike(params)
+
+    def callback(params):
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        mod.fit(method="bfgs", use_transparams=True, disp=0, callback=callback)
+    assert_allclose(mod.loglike(params), llf, rtol=1e-13)
+
+
+@pytest.mark.parametrize("p", [1, 2])
+def test_generalized_poisson_transparams_start_alpha_zero(p):
+    # log(alpha) is not finite at alpha = 0, the fit stayed at the Poisson
+    # model and reported convergence
+    endog, exog, _, _ = _count_model_data(nobs=500, seed=9876)
+    mod = GeneralizedPoisson(endog, exog, p=p)
+    res0 = mod.fit(method="newton", disp=0)
+    assert res0.params[-1] > 0.1
+    start = np.r_[np.asarray(res0.params)[:-1], 0]
+    res = mod.fit(start_params=start, method="bfgs", use_transparams=True, disp=0)
+    assert_allclose(res.llf, res0.llf, rtol=1e-8)
+    assert_allclose(res.params, res0.params, rtol=1e-3)
+
+    start[-1] = -0.1
+    with pytest.raises(ValueError, match="must not be negative"):
+        mod.fit(start_params=start, method="bfgs", use_transparams=True, disp=0)
+
+    # maxiter=0 gives the results at start_params
+    start[-1] = 0
+    with pytest.warns(ConvergenceWarning):
+        res = mod.fit(
+            start_params=start,
+            method="bfgs",
+            maxiter=0,
+            use_transparams=True,
+            disp=0,
+        )
+    assert res.params[-1] == 0
+
+
 # fit optimizes over log(alpha): NegativeBinomial nb1 and nb2,
 # NegativeBinomialP and ZeroInflatedNegativeBinomialP with every method except
 # newton and ncg, GeneralizedPoisson with use_transparams

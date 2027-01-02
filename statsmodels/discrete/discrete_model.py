@@ -2761,6 +2761,12 @@ class GeneralizedPoisson(CountModel):
                used the Hessian with respect to alpha, so that optimizers
                that use the Hessian, such as method="minimize" with
                min_method="trust-exact", could stop away from the maximum.
+
+            .. versionchanged:: 0.16.0
+
+               With use_transparams=True, a `start_params` with alpha = 0 is
+               replaced by alpha = 0.05, the fit stayed at alpha = 0, and a
+               negative alpha raises a ValueError, the parameters were nan.
         """)
     @Appender(DiscreteModel.fit.__doc__)
     def fit(
@@ -2778,16 +2784,14 @@ class GeneralizedPoisson(CountModel):
         optim_kwds_prelim=None,
         **kwargs,
     ):
-        if use_transparams and method not in ["newton", "ncg"]:
-            self._transparams = True
-        else:
-            if use_transparams:
-                warnings.warn(
-                    'Parameter "use_transparams" is ignored',
-                    RuntimeWarning,
-                    stacklevel=_stacklevel_outside_statsmodels(),
-                )
-            self._transparams = False
+        use_lnalpha = use_transparams and method not in ["newton", "ncg"]
+        if use_transparams and not use_lnalpha:
+            warnings.warn(
+                'Parameter "use_transparams" is ignored',
+                RuntimeWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+        self._transparams = False
 
         if start_params is None:
             res_poi = self._fit_poisson(optim_kwds_prelim)
@@ -2796,15 +2800,16 @@ class GeneralizedPoisson(CountModel):
                 res_poi._results.predict(), res_poi.resid, df_resid=res_poi.df_resid
             )
             # alpha must be positive if the optimizer works with log(alpha)
-            a_min = 0.05 if self._transparams else -0.1
+            a_min = 0.05 if use_lnalpha else -0.1
             start_params = np.append(start_params, max(a_min, a))
 
         skip_hessian = kwargs.get("skip_hessian", False)
-        if self._transparams:
+        if use_lnalpha and _start_at_poisson_limit(start_params, maxiter):
+            use_lnalpha = False
+        if use_lnalpha:
             # the optimizer works with log(alpha), the covariance is computed
             # with respect to alpha after the fit
-            start_params = np.array(start_params, dtype=float)
-            start_params[-1] = np.log(start_params[-1])
+            start_params = _log_alpha_start_params(start_params)
             kwargs["skip_hessian"] = True
 
         if callback is None:
@@ -2812,19 +2817,23 @@ class GeneralizedPoisson(CountModel):
             def callback(*x):
                 return x
 
-        mlefit = super().fit(
-            start_params=start_params,
-            maxiter=maxiter,
-            method=method,
-            disp=disp,
-            full_output=full_output,
-            callback=callback,
-            **kwargs,
-        )
+        try:
+            self._transparams = use_lnalpha
+            mlefit = super().fit(
+                start_params=start_params,
+                maxiter=maxiter,
+                method=method,
+                disp=disp,
+                full_output=full_output,
+                callback=callback,
+                **kwargs,
+            )
+        finally:
+            # params hold alpha outside of the optimization, also if it raised
+            self._transparams = False
         if optim_kwds_prelim is not None:
             mlefit.mle_settings["optim_kwds_prelim"] = optim_kwds_prelim
-        if use_transparams and method not in ["newton", "ncg"]:
-            self._transparams = False
+        if use_lnalpha:
             self._log_alpha_to_alpha(mlefit, skip_hessian)
 
         gpfit = GeneralizedPoissonResults(self, mlefit._results)
