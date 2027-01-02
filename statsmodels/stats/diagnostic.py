@@ -3189,12 +3189,24 @@ def breaks_hansen(olsresults):
     According to Greene, distribution of test statistics depends on nvar but
     not on nobs.
 
+    The test uses the whitened regressors and residuals, ``wexog`` and
+    ``wresid``, of ``WLS``, ``GLS`` and ``GLSAR`` results.
+
+    .. versionchanged:: 0.16.0
+
+        The data before whitening were used, which ignored the weights of
+        ``WLS``, the ``sigma`` of ``GLS`` and the ``rho`` of ``GLSAR``.
+
     References
     ----------
     Greene section 7.5.1, notation follows Greene
     """
-    x = olsresults.model.exog
-    resid = array_like(olsresults.resid, "resid", ndim=1, shape=(x.shape[0],))
+    # the errors of the whitened data have the same variance
+    if hasattr(olsresults, "wresid"):
+        x, resid = olsresults.model.wexog, olsresults.wresid
+    else:
+        x, resid = olsresults.model.exog, olsresults.resid
+    resid = array_like(resid, "resid", ndim=1, shape=(x.shape[0],))
     nobs, nvars = x.shape
     resid2 = resid**2
     ft = np.c_[x * resid[:, None], (resid2 - resid2.mean())]
