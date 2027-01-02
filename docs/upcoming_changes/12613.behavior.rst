@@ -1,9 +1,11 @@
 - With pandas data, more results of the discrete models, ``OrderedModel`` and
   ``BetaModel`` are Series or DataFrames. They were arrays. These are
-  ``resid_response``, ``resid_pearson`` and ``im_ratio`` of the discrete
-  models, with one column for each category in the residuals of ``MNLogit``,
-  ``resid_dev`` and ``resid_misclassified`` after ``fit_regularized``,
-  ``resid_prob`` of ``OrderedModel``, and ``resid_pearson`` and
-  ``fitted_precision`` of ``BetaModel``. ``cov_params_default`` is a DataFrame
-  for these and other models, for example ``OLS`` with a robust ``cov_type``.
-  Use ``iloc`` to select by position. :pr:`12613`
+  ``resid_response`` and ``resid_pearson`` of the count and multinomial
+  models, with one column for each category for ``MNLogit``, and of the
+  results of ``fit_regularized`` (those of ``Logit.fit`` and ``Probit.fit``
+  were Series already), ``im_ratio`` of the discrete models, ``resid_dev``
+  and ``resid_misclassified`` after ``fit_regularized``, ``resid_prob`` of
+  ``OrderedModel``, and ``resid_pearson`` and ``fitted_precision`` of
+  ``BetaModel``. ``cov_params_default`` is a DataFrame for these and other
+  models, for example ``OLS`` with a robust ``cov_type``. Use ``iloc`` to
+  select by position. :pr:`12613`

@@ -4,7 +4,10 @@
   in-sample ``get_prediction`` of GLS includes ``sigma`` in the observation
   variance. :issue:`8781`, :pr:`11577`
 - ``OLS(endog, exog, weights=w)`` raises ``ValueError``; it warned since
-  0.13.0. :pr:`11577`
+  0.13.0 that the weights are ignored. They were still stored on the model,
+  so ``rsquared``, ``rsquared_adj``, ``ess``, ``centered_tss``,
+  ``mse_model``, ``mse_total`` and the F statistic of 0.15.0 used a weighted
+  total sum of squares, and missing weights dropped rows. :pr:`11577`
 - An ``offset`` passed to :class:`~statsmodels.regression.linear_model.OLS`
   is used in ``fit``, ``predict``, ridge and the square-root lasso, as in
   GLM. :pr:`11577`
