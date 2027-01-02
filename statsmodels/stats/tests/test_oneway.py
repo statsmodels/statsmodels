@@ -15,7 +15,6 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
-from scipy import special
 
 from statsmodels.regression.linear_model import OLS
 from statsmodels.stats.contrast import (
@@ -182,8 +181,8 @@ def test_confint_effectsize_omega2_r(nobs, expected):
     # R MBESS 5.0.1 ci.omega2(F.value=5, df.1=3, df.2=76, N=nobs), where the
     # default nobs is df1 + df2 + 1 = 80
     res = confint_effectsize_oneway(5, (3, 76), nobs=nobs)
-    # scipy.special.ncfdtrinc is only accurate to about 5e-5
-    assert_allclose(res.ci_omega2, expected, rtol=1e-4)
+    # MBESS finds the limits to a relative accuracy of about 1e-8
+    assert_allclose(res.ci_omega2, expected, rtol=1e-7)
 
 
 def test_convert_effectsize_fsqu():
@@ -939,8 +938,8 @@ def test_confint_effectsize_nobs_r(nobs):
     # The default nobs is df1 + df2 + 1 = 80.
     res = confint_effectsize_oneway(5, (3, 76), nobs=nobs)
     expected = R_ONEWAY[f"ci_omega2_{nobs or 80}"]
-    # scipy.special.ncfdtrinc is only accurate to about 5e-5
-    assert_allclose(res.eta2, [expected["lower"], expected["upper"]], rtol=1e-4)
+    # MBESS finds the limits to a relative accuracy of about 1e-8
+    assert_allclose(res.eta2, [expected["lower"], expected["upper"]], rtol=1e-7)
 
 
 @pytest.mark.parametrize("df2", [57, 30.5])
@@ -1290,6 +1289,42 @@ def test_confint_noncentrality_invalid_alpha_raises():
 
 
 @pytest.mark.parametrize(
+    "f_stat, df, alpha, expected",
+    [
+        # roots in nc of the noncentral F cdf at 1 - alpha / 2 and alpha / 2,
+        # computed with mpmath as a Poisson mixture of incomplete beta functions
+        (4.5, (3, 40), 0.05, (0.99991127096703518, 30.891910414317495)),
+        (100, (5, 1000), 0.05, (402.78586410744088, 598.42312456430357)),
+        (1.5, (2, 12), 0.1, (0, 10.451570155967687)),
+        # ncfdtrinc returned 10000 for both limits
+        (6000, (2, 3000), 0.05, (11266.084300634921, 12753.489573242137)),
+        (40, (1, 3), 0.05, (1.3962558907043088, 131.92885013252761)),
+    ],
+)
+def test_confint_noncentrality_accuracy(f_stat, df, alpha, expected):
+    ci = confint_noncentrality(f_stat, df, alpha=alpha)
+    assert_allclose(ci, expected, rtol=1e-10)
+
+
+def test_confint_noncentrality_nan():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert np.isnan(confint_noncentrality(np.nan, (2, 30))).all()
+
+
+@pytest.mark.parametrize("df1", [2, 5])
+def test_confint_noncentrality_large_f_stat(df1):
+    # for large f_stat the numerator of F is almost constant compared to the
+    # chisquare in the denominator, so nc = df1 * f_stat * chi2 / df2
+    from scipy import stats
+
+    f_stat, df2 = 1e12, 20
+    expected = df1 * f_stat * stats.chi2.isf([0.975, 0.025], df2) / df2
+    assert_allclose(confint_noncentrality(f_stat, (df1, df2)), expected, rtol=1e-6)
+    assert_equal(confint_noncentrality(np.inf, (df1, df2)), [np.inf, np.inf])
+
+
+@pytest.mark.parametrize(
     "f_stat",
     [
         [5.0, 1.0],
@@ -1316,13 +1351,12 @@ def test_confint_noncentrality_array_f_stat(f_stat):
         assert ci_f.shape == (2,)
         assert_allclose(ci[i], ci_f, rtol=1e-12)
         # the noncentral F cdf at a positive limit is 1 - alpha / 2 or
-        # alpha / 2, scipy.stats.ncf is a separate implementation, the
-        # tolerance is that of the root search in ncfdtrinc
+        # alpha / 2
         positive = ci_f > 0
         assert_allclose(
             stats.ncf.cdf(f, *df, ci_f[positive]),
             np.array([0.95, 0.05])[positive],
-            rtol=1e-4,
+            rtol=1e-10,
         )
         # the effect sizes at the limits, row by row
         es_f = confint_effectsize_oneway(f, df, alpha=0.1)
@@ -1974,7 +2008,10 @@ def test_confint_noncentrality_alpha_array_raises(f_stat, alpha, error):
 def test_confint_noncentrality_alpha_one_deprecated():
     with pytest.warns(FutureWarning, match="alpha=1 is deprecated"):
         ci = confint_noncentrality(3.0, (2, 27), alpha=1)
-    assert_allclose(ci, special.ncfdtrinc(2, 27, 0.5, 3.0), rtol=1e-12)
+    # both limits are the median estimate, the cdf of the noncentral F is 0.5
+    from scipy import stats
+
+    assert_allclose(stats.ncf.cdf(3.0, 2, 27, ci), [0.5, 0.5], rtol=1e-10)
 
 
 def test_confint_effectsize_oneway_nobs_column_deprecated():

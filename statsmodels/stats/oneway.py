@@ -12,8 +12,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
-from scipy import stats
-from scipy.special import ncfdtrinc
+from scipy import optimize, stats
 
 from statsmodels.stats._fast_dist import f_sf
 from statsmodels.stats.base import LimitedIterationMixin
@@ -598,6 +597,36 @@ def fstat_to_wellek(f_stat, n_groups, nobs_mean):
     return es
 
 
+def _solve_noncentrality(prob, f_stat, df1, df2):
+    """
+    Noncentrality at which the noncentral F cdf at `f_stat` is `prob`
+
+    This is 0 if the cdf of the central F distribution is not above `prob`.
+    ``scipy.special.ncfdtrinc`` is not used, it has a relative error of up to
+    1e-4 and does not search above 10000.
+    """
+    # nan is checked first, comparing it would warn in np.vectorize
+    if np.isnan([f_stat, df1, df2]).any() or not (f_stat >= 0 and df1 > 0 and df2 > 0):
+        return np.nan
+    if f_stat * df1 > 1e9:
+        # stats.ncf fails for nc above about 1e10, there the noncentral
+        # chisquare in the numerator of F is almost constant
+        return max(df1 * (f_stat * stats.chi2.isf(prob, df2) / df2 - 1), 0.0)
+
+    def excess(nc):
+        return stats.ncf.cdf(f_stat, df1, df2, nc) - prob
+
+    if excess(0) <= 0:
+        return 0.0
+    upp = 2 * f_stat * df1 + 10
+    while excess(upp) > 0:
+        upp *= 2
+    return optimize.brentq(excess, 0, upp, xtol=1e-12, rtol=1e-13)
+
+
+_noncentrality_limit = np.vectorize(_solve_noncentrality, otypes=[float])
+
+
 def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
     """
     Confidence interval for noncentrality parameter in F-test
@@ -666,6 +695,12 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
     respect to the noncentrality parameters.
     See Steiger 2004 and references cited in it.
 
+    .. versionchanged:: 0.16.0
+
+       The limits are found with a root search on ``scipy.stats.ncf.cdf``.
+       ``scipy.special.ncfdtrinc``, which was used before, had a relative error
+       of up to 1e-4 and returned 10000 for limits above 10000.
+
     References
     ----------
     .. [1] Steiger, James H. 2004. “Beyond the F Test: Effect Size Confidence
@@ -695,7 +730,7 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
         and f_stat.ndim == np.ndim(df1) == np.ndim(df2) == 0
     )
     if alpha_array:
-        # ncfdtrinc is inaccurate or nan for levels in lower precision
+        # in lower precision 1 - alpha / 2 is inaccurate, or 1 for a small alpha
         alpha = array_like(alpha, "alpha", dtype=np.float64)
     else:
         alpha = float_like(alpha, "alpha")
@@ -739,7 +774,7 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
         )
-    ci = ncfdtrinc(df1, df2, [1 - alpha1s, alpha1s], f_stat)
+    ci = _noncentrality_limit([1 - alpha1s, alpha1s], f_stat, df1, df2)
 
     return ci
 
@@ -850,6 +885,11 @@ def confint_effectsize_oneway(f_stat, df, alpha=0.05, nobs=None):
     `eta2` are equal (Steiger 2004). The limits of the noncentrality parameter
     do not have the upward bias of the observed F-statistic, and no bias
     correction is applied to them.
+
+    .. versionchanged:: 0.16.0
+
+       The limits of the noncentrality parameter, and so of the effect sizes,
+       are more accurate, see `confint_noncentrality`.
 
     R package ``effectsize`` does not compute the confidence intervals in the
     same way. Their confidence intervals can be replicated with
