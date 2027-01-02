@@ -211,6 +211,12 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
         checking is done. If 'drop', any observations with nans are dropped.
         If 'raise', an error is raised. Default is 'none'.
 
+        .. versionchanged:: 0.16.0
+
+           With 'drop', `fit` and `start_params` use the lags of the
+           observations that are kept. They raised an error if an
+           observation was dropped.
+
     Notes
     -----
     This model is new and API stability is not guaranteed, although changes
@@ -320,8 +326,9 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
             raise ValueError("Must have more observations than the order of"
                              " the autoregression.")
 
-        # Autoregressive exog
-        self.exog_ar = lagmat(endog, self.order)[self.order:]
+        # Autoregressive exog, the lags of the observations that
+        # missing="drop" keeps
+        self.exog_ar = lagmat(self.endog, self.order)[self.order:]
 
         # Reshape other datasets
         self.nobs -= self.order

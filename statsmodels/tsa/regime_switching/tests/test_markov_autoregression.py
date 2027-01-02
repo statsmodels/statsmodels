@@ -1348,6 +1348,31 @@ def test_start_params_nonswitching_trend():
     assert_allclose(mod.start_params, desired, rtol=1e-10)
 
 
+@pytest.mark.parametrize("nan_in", ["endog", "exog"])
+@pytest.mark.parametrize("trend", ["c", "n"])
+def test_missing_drop_equals_deleted_rows(nan_in, trend):
+    # missing="drop" gives the model of the data without the rows with a nan
+    data = dict(zip(["endog", "exog"], two_regime_ar_data(), strict=True))
+    keep = np.arange(data["endog"].shape[0]) != 20
+    deleted = {name: value[keep] for name, value in data.items()}
+    data[nan_in][20] = np.nan
+
+    mod = markov_autoregression.MarkovAutoregression(
+        data["endog"],
+        k_regimes=2,
+        order=2,
+        trend=trend,
+        exog=data["exog"],
+        missing="drop",
+    )
+    expected = markov_autoregression.MarkovAutoregression(
+        deleted["endog"], k_regimes=2, order=2, trend=trend, exog=deleted["exog"]
+    )
+    assert_allclose(mod.start_params, expected.start_params, rtol=1e-12)
+    res = mod.fit(disp=False)
+    assert_allclose(res.llf, expected.fit(disp=False).llf, rtol=1e-10)
+
+
 @pytest.mark.parametrize(
     "switching_ar, desired",
     [

@@ -1,0 +1,2 @@
+- ``MarkovAutoregression`` with ``missing="drop"`` raised in ``fit`` if a row
+  was dropped. :pr:`13210`
