@@ -185,8 +185,8 @@ def corr_clipped(corr, threshold=1e-15):
     If the correlation matrix is already positive semi-definite given the
     threshold, then the original correlation matrix is returned.
 
-    ``cov_clipped`` is 40 or more times faster than ``cov_nearest`` in simple
-    example, but has a slightly larger approximation error.
+    ``corr_clipped`` is 40 or more times faster than ``corr_nearest`` in
+    simple examples, but has a slightly larger approximation error.
 
     .. versionchanged:: 0.16.0
 
@@ -1365,8 +1365,8 @@ def kernel_covariance(exog, loc, groups, kernel=None, bw=None):
         GaussianMultivariateKernel.
     bw : array_like or scalar, optional
         A bandwidth vector, or bandwidth multiplier.  If a 1d array, it
-        contains kernel bandwidths for each component of the process, and
-        must have length equal to the number of columns of exog.  If a scalar,
+        contains kernel bandwidths for each coordinate of the locations, and
+        must have length equal to the number of columns of loc.  If a scalar,
         bw is a bandwidth multiplier used to adjust the default bandwidth; if
         None, a default bandwidth is used.
 
