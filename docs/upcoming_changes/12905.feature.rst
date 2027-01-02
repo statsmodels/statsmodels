@@ -1,0 +1,4 @@
+- ``RollingWLS`` has a ``window_weights`` argument for weights by position in
+  the window, for example exponentially decaying weights or a Hann window.
+  Observations with weight zero do not count towards ``nobs`` and the degrees
+  of freedom of a window. :issue:`7167`, :pr:`12905`

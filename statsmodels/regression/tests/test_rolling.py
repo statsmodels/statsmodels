@@ -1221,3 +1221,199 @@ def test_lstsq_window_equal_to_k_no_rcond_warning():
     expected = [np.linalg.solve(x[i - k : i], y[i - k : i]) for i in range(k, n + 1)]
     assert np.all(np.isnan(res.params[: k - 1]))
     assert_allclose(res.params[k - 1 :], expected, rtol=1e-8)
+
+
+def _wls_by_window(y, x, weights, window_weights, min_nobs, expanding, cov_type):
+    # One WLS per window with weights by position in the window, the newest
+    # observation has the last weight
+    y, x = np.asarray(y), np.asarray(x)
+    nobs, k = x.shape
+    window = window_weights.shape[0]
+    out = {name: np.full((nobs, k), np.nan) for name in ("params", "bse")}
+    names = ("rsquared", "llf", "ssr", "centered_tss", "mse_resid")
+    for name in (*names, "nobs", "df_resid"):
+        out[name] = np.full(nobs, np.nan)
+    out["nobs"][:] = 0
+    first = min_nobs if expanding else window
+    for end in range(first, nobs + 1):
+        start = max(end - window, 0)
+        ww = window_weights[start - end :] * weights[start:end]
+        yw, xw = y[start:end], x[start:end]
+        keep = ~(np.isnan(yw) | np.isnan(xw).any(axis=1))
+        # Observations with window weight zero are not part of the window
+        keep &= window_weights[start - end :] > 0
+        if keep.sum() < min_nobs:
+            continue
+        res = WLS(yw[keep], xw[keep], weights=ww[keep]).fit(cov_type=cov_type)
+        for name, values in out.items():
+            values[end - 1] = getattr(res, name)
+    # RollingWLS has df_resid = nobs - k in every window, and nobs is 0 in the
+    # windows that are not estimated
+    out["df_resid"] = out["nobs"] - k
+    return out
+
+
+# Weights by position in a window of 20, oldest first
+WINDOW_WEIGHTS = {
+    "linear": np.arange(1.0, 21.0),
+    "hann": np.hanning(20),
+    "gaps": np.r_[np.zeros(3), 1.0, 0.0, np.arange(1.0, 12.0), np.zeros(4)],
+}
+
+
+@pytest.mark.parametrize("method", ["inv", "lstsq", "pinv"])
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC0"])
+@pytest.mark.parametrize("expanding", [False, True])
+@pytest.mark.parametrize("missing", [0.0, 0.05])
+@pytest.mark.parametrize("weighted", [False, True])
+@pytest.mark.parametrize("shape", WINDOW_WEIGHTS)
+def test_window_weights_against_wls(
+    method, cov_type, expanding, missing, weighted, shape
+):
+    y, x, weights = gen_data(100, 3, True, missing=missing, weights=True)
+    weights = weights if weighted else None
+    window_weights = WINDOW_WEIGHTS[shape]
+    mod = RollingWLS(
+        y,
+        x,
+        window=20,
+        weights=weights,
+        min_nobs=10,
+        expanding=expanding,
+        window_weights=window_weights,
+    )
+    res = mod.fit(method=method, cov_type=cov_type, reset=7)
+    weights = np.ones(100) if weights is None else weights
+    expected = _wls_by_window(
+        y, x, weights, window_weights, 10, expanding, cov_type
+    )
+    assert np.any(~np.isnan(expected["params"]))
+    for name, value in expected.items():
+        assert_allclose(getattr(res, name), value, rtol=1e-8, err_msg=name)
+
+
+@pytest.mark.parametrize("expanding", [False, True])
+def test_window_weights_zero_one_window_at_a_time(expanding):
+    # The loop is the fallback for windows that are close to rank deficient
+    y, x, weights = gen_data(100, 3, True, missing=0.05, weights=True)
+    window_weights = WINDOW_WEIGHTS["gaps"]
+    mod = RollingWLS(
+        y,
+        x,
+        window=20,
+        weights=weights,
+        min_nobs=10,
+        expanding=expanding,
+        window_weights=window_weights,
+    )
+    res = fit_loop(mod, cov_type="HC0")
+    expected = _wls_by_window(
+        y, x, weights, window_weights, 10, expanding, "HC0"
+    )
+    for name, value in expected.items():
+        assert_allclose(getattr(res, name), value, rtol=1e-8, err_msg=name)
+
+
+@pytest.mark.parametrize("params_only", [False, True])
+@pytest.mark.parametrize("method", ["inv", "lstsq", "pinv"])
+def test_window_weights_zero_too_few_positive(method, params_only):
+    # Two observations with a positive weight cannot estimate 3 parameters
+    y, x, _ = gen_data(30, 2, True)
+    mod = RollingWLS(y, x, window=3, window_weights=[0.0, 1.0, 1.0])
+    res = mod.fit(method=method, params_only=params_only)
+    assert np.all(np.isnan(res.params))
+
+
+@pytest.mark.parametrize("nobs", [15, 40])
+def test_window_weights_zero_min_nobs(nobs):
+    # min_nobs counts the observations with a positive weight. The newest
+    # observation of a Hann window has weight zero. The window may be longer
+    # than the sample when expanding
+    y, x, _ = gen_data(nobs, 2, True)
+    window_weights = np.hanning(20)
+    mod = RollingWLS(
+        y,
+        x,
+        window=20,
+        min_nobs=5,
+        expanding=True,
+        window_weights=window_weights,
+    )
+    res = mod.fit()
+    assert np.all(np.isnan(res.params[:5]))
+    assert np.all(np.isfinite(res.params[5:]))
+    assert_array_equal(res.nobs[:7], [0, 0, 0, 0, 0, 5, 6])
+    assert_array_equal(res.nobs[19:], 18)
+    assert_array_equal(res.df_resid[19:], 15)
+    assert res.nobs[-1] == (14 if nobs == 15 else 18)
+    expected = _wls_by_window(
+        y, x, np.ones(nobs), window_weights, 5, True, "nonrobust"
+    )
+    for name, value in expected.items():
+        assert_allclose(getattr(res, name), value, rtol=1e-8, err_msg=name)
+
+
+@pytest.mark.parametrize("window", [None, 60])
+def test_window_weights_formula_and_pandas(window):
+    y, x, _ = gen_data(60, 2, True, pandas=True)
+    data = pd.concat([y, x], axis=1)
+    window_weights = 0.9 ** np.arange(59, -1, -1)
+    mod = RollingWLS.from_formula(
+        "y ~ x0 + x1", data, window=window, window_weights=window_weights
+    )
+    res = mod.fit()
+    expected = WLS(y, x, weights=window_weights).fit()
+    assert_allclose(res.params.loc[y.index[-1], "x0"], expected.params["x0"])
+    assert_allclose(res.bse.loc[y.index[-1], "x1"], expected.bse["x1"])
+    assert res.params.iloc[:-1].isna().all().all()
+
+
+@pytest.mark.parametrize("missing", ["drop", "skip"])
+def test_window_weights_window_equal_to_k(missing):
+    # Too few rows for the QR, the windows are estimated one at a time. The
+    # system of a window is square, so the weights do not change its solution
+    y, x, _ = gen_data(30, 2, True, missing=0.02)
+    mod = RollingWLS(
+        y, x, window=3, window_weights=[1.0, 2.0, 5.0], missing=missing
+    )
+    res = mod.fit(params_only=True)
+    expected = RollingOLS(y, x, window=3, missing=missing).fit(method="lstsq")
+    assert_allclose(res.params, expected.params, rtol=1e-8)
+
+
+def test_window_weights_exponential_recipe():
+    # Global weights lam ** -t are proportional to lam ** age in every window
+    y, x, _ = gen_data(300, 2, True)
+    lam, window = 0.94, 30
+    window_weights = lam ** np.arange(window - 1, -1, -1)
+    res = RollingWLS(y, x, window=window, window_weights=window_weights).fit()
+    recipe = RollingWLS(y, x, window=window, weights=lam ** -np.arange(300.0)).fit()
+    for name in ("params", "bse", "rsquared", "llf"):
+        assert_allclose(getattr(res, name), getattr(recipe, name), rtol=1e-6)
+
+
+@pytest.mark.parametrize("dtype", [np.int8, np.uint8, np.intp, np.float32])
+def test_window_weights_dtype(dtype):
+    y, x, _ = gen_data(50, 2, True)
+    window_weights = np.arange(1, 21)
+    expected = RollingWLS(y, x, window=20, window_weights=window_weights * 1.0)
+    mod = RollingWLS(y, x, window=20, window_weights=window_weights.astype(dtype))
+    assert_allclose(mod.fit().params, expected.fit().params, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "window_weights",
+    [
+        np.ones(19),
+        np.ones((10, 2)),
+        np.zeros(20),
+        np.r_[-1.0, np.ones(19)],
+        np.r_[np.nan, np.ones(19)],
+        np.r_[np.inf, np.ones(19)],
+    ],
+    ids=["length", "2d", "all-zero", "negative", "nan", "inf"],
+)
+def test_window_weights_invalid(window_weights):
+    y, x, _ = gen_data(50, 2, True)
+    with pytest.raises(ValueError, match="window_weights"):
+        RollingWLS(y, x, window=20, window_weights=window_weights)
