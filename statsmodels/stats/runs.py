@@ -367,7 +367,12 @@ def runstest_2samp(x, y=None, groups=None, correction=True):
     .. versionchanged:: 0.16.0
 
        Ties issue a ``HypothesisTestWarning``. They used to print
-       "ties detected".
+       "ties detected". Only equal values are ties. Observations used to be
+       shifted by half of the smallest difference between two of them, which
+       did not separate tied observations if that difference was no more than
+       rounding error, as between ``0.1 + 0.2`` and ``0.3``, and infinite
+       ties were not detected. The reported result could then be the one of an
+       arbitrary ordering.
 
     In a short Monte Carlo simulation with normally distributed samples,
     the test was correctly sized with 30 or more observations in each
@@ -421,29 +426,23 @@ def runstest_2samp(x, y=None, groups=None, correction=True):
     gruni = np.arange(2)
 
     xargsort = np.argsort(x)
-    # check for ties
+    # check for ties, comparing neighbors also finds infinite ties
     x_sorted = x[xargsort]
-    x_diff = np.diff(x_sorted)  # used for detecting and handling ties
-    if x_diff.min() == 0:
+    if (x_sorted[1:] == x_sorted[:-1]).any():
+        if x_sorted[0] == x_sorted[-1]:
+            raise ValueError("all observations are equal, the test is not defined")
         warnings.warn(
             "ties detected. The test statistic and p-value are those of the "
             "ordering of the tied observations with the larger p-value.",
             HypothesisTestWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
         )
-        x_mindiff = x_diff[x_diff > 0].min()
-        eps = x_mindiff / 2.0
-        xx = x.copy()  # do not change original, just in case
-
-        xx[groups == gruni[0]] += eps
-        xargsort = np.argsort(xx)
-        xindicator = groups[xargsort]
+        # the last key sorts first. Tied observations of the second group come
+        # first in the first ordering and last in the second ordering
+        xindicator = groups[np.lexsort((groups == gruni[0], x))]
         z0, p0 = Runs(xindicator).runs_test(correction=correction)
 
-        xx[groups == gruni[0]] -= eps  # restore xx = x
-        xx[groups == gruni[1]] += eps
-        xargsort = np.argsort(xx)
-        xindicator = groups[xargsort]
+        xindicator = groups[np.lexsort((groups == gruni[1], x))]
         z1, p1 = Runs(xindicator).runs_test(correction=correction)
 
         idx = np.argmax([p0, p1])
