@@ -25,16 +25,20 @@ if [[ -n "${GIT_TAG}" ]] && [[ "${GIT_TAG}" != *dev ]]; then
   echo git add -A "${GIT_TAG}"/.
   git add -A "${GIT_TAG}"/.
   popd || exit
-  # Also copy to stable
-  rm -rf statsmodels.github.io/stable
-  echo mkdir statsmodels.github.io/stable
-  mkdir statsmodels.github.io/stable
-  echo cp -R "${PWD}"/docs/build/html/* statsmodels.github.io/stable
-  cp -R "${PWD}"/docs/build/html/* statsmodels.github.io/stable
-  pushd statsmodels.github.io || exit
-  echo git add -A stable/.
-  git add -A stable/.
-  popd || exit
+  # Also copy to stable, but not for a pre-release such as v0.16.0rc1
+  if [[ "${GIT_TAG}" =~ (a|b|rc)[0-9]+$ ]]; then
+    echo "Tag ${GIT_TAG} is a pre-release. Not updating stable"
+  else
+    rm -rf statsmodels.github.io/stable
+    echo mkdir statsmodels.github.io/stable
+    mkdir statsmodels.github.io/stable
+    echo cp -R "${PWD}"/docs/build/html/* statsmodels.github.io/stable
+    cp -R "${PWD}"/docs/build/html/* statsmodels.github.io/stable
+    pushd statsmodels.github.io || exit
+    echo git add -A stable/.
+    git add -A stable/.
+    popd || exit
+  fi
 else
   echo "Tag is ${GIT_TAG}. Not updating fixed documents"
 fi
