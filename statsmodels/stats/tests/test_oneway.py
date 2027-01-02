@@ -1172,9 +1172,10 @@ def test_simulate_equivalence():
     )
 
     frac_reject = (res_mc.pvalue <= 0.05).sum(0) / k_mc
-    assert_allclose(frac_reject, [0.17, 0.18, 0.14], atol=0.001)
-    # result with k_mc = 10000 is [0.1466, 0.1871, 0.1606]
-    # similar to asy below, but not very close for all
+    # the same draws tested with equivalence_oneway(..., trim_frac=0.1)
+    assert_allclose(frac_reject, [0.13, 0.13, 0.08], atol=0.001)
+    # result with k_mc = 10000 is [0.1116, 0.1403, 0.1118]
+    # asy below is for the untrimmed sample and larger
 
     es_alt_li = []
     for uv in opt_var:
@@ -1224,6 +1225,34 @@ def test_simulate_equivalence_defaults():
         )
         # Wellek's effect size, f_stat * (n_groups - 1) / nobs_mean
         assert_allclose(res.f_stat[0, i], res_i.f_stat * 3 / 12.5, rtol=1e-13)
+
+
+@pytest.mark.parametrize("use_var", ["unequal", "equal", "bf"])
+def test_simulate_equivalence_trimmed(use_var):
+    # each replication is the test of equivalence_oneway, which counts only
+    # the observations that remain after trimming
+    means = np.array([0.0, 0.1, 0.0, -0.1])
+    nobs = np.array([10, 12, 13, 15])
+    res = smo.simulate_power_equivalence_oneway(
+        means,
+        nobs,
+        0.5,
+        k_mc=2,
+        trim_frac=0.2,
+        options_var=[use_var],
+        rng=np.random.default_rng(9876123),
+    )
+
+    rng = np.random.default_rng(9876123)
+    for j in range(2):
+        data = [m + rng.standard_normal(n) for n, m in zip(nobs, means, strict=True)]
+        res_j = equivalence_oneway(data, 0.5, use_var=use_var, trim_frac=0.2)
+        assert_allclose(res.pvalue[j, 0], res_j.pvalue, rtol=1e-13)
+        assert_allclose(
+            res.other[j], [res_j.crit_f, res_j.crit_es, res_j.power_zero], rtol=1e-13
+        )
+        # Wellek's effect size with the 6, 8, 9 and 9 observations that remain
+        assert_allclose(res.f_stat[j, 0], res_j.f_stat * 3 / 8, rtol=1e-13)
 
 
 def test_power_equivalence_oneway_options():
