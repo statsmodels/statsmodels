@@ -5943,3 +5943,18 @@ def test_summary_ljungbox_missing_one_of_two_variables():
     text = res.summary().as_text()
     values = text.split("(Q):")[1].split("Jarque")[0]
     assert values.strip() == ", ".join(f"{value:.2f}" for value in expected)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda res, flag: res.test_serial_correlation("ljungbox", df_adjust=flag),
+        lambda res, flag: res.test_heteroskedasticity("breakvar", use_f=flag),
+    ],
+    ids=["df_adjust", "use_f"],
+)
+def test_diagnostic_string_flags_deprecated(call):
+    # A string such as "False" was used as True without a warning
+    res = get_dummy_mod()[1]
+    with pytest.warns(FutureWarning, match="of type str is deprecated"):
+        call(res, "False")

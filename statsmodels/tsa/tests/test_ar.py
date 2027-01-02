@@ -39,7 +39,7 @@ from statsmodels.tsa.ar_model import (
     InformationCriteria,
     ar_select_order,
 )
-from statsmodels.tsa.ardl import ARDL, UECM
+from statsmodels.tsa.ardl import ARDL, UECM, ardl_select_order
 from statsmodels.tsa.arima_process import arma_generate_sample
 from statsmodels.tsa.deterministic import (
     DeterministicProcess,
@@ -786,6 +786,34 @@ def test_ar_select_order_invalid_ic_raises():
     y = arma_generate_sample([1, -0.75, 0.3], [1], 100, distrvs=rs.standard_normal)
     with pytest.raises(ValueError, match="ic"):
         ar_select_order(y, maxlag=4, ic="not-a-real-ic")
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda y, x, flag: ar_select_order(y, 2, glob=flag),
+        lambda y, x, flag: ardl_select_order(y, 1, x, 1, glob=flag),
+        lambda y, x, flag: AutoReg(y, 1).fit().apply(y, refit=flag),
+        lambda y, x, flag: ARDL(y, 1, x, 1).fit().apply(y, x, refit=flag),
+        lambda y, x, flag: UECM(y, 1, x, 1).fit().bounds_test(3, asymptotic=flag),
+    ],
+    ids=["glob-ar", "glob-ardl", "refit-ar", "refit-ardl", "asymptotic"],
+)
+def test_string_flags_deprecated(call):
+    # A string such as "False" was used as True without a warning
+    rng = np.random.default_rng(0)
+    y = rng.standard_normal(40)
+    x = rng.standard_normal((40, 1))
+    with pytest.warns(FutureWarning, match="of type str is deprecated"):
+        call(y, x, "False")
+
+
+@pytest.mark.matplotlib
+def test_plot_predict_in_sample_string_deprecated(close_figures):
+    y = np.random.default_rng(0).standard_normal(30)
+    res = AutoReg(y, 2).fit()
+    with pytest.warns(FutureWarning, match="of type str is deprecated"):
+        res.plot_predict(20, 35, in_sample="False")
 
 
 def test_autoreg_constant_column_trend():

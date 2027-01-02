@@ -1,0 +1,4 @@
+- ``glob`` of ``ar_select_order`` and ``ardl_select_order``, ``refit`` of
+  ``apply``, ``in_sample`` of ``plot_predict``, ``asymptotic`` of
+  ``bounds_test``, ``df_adjust`` and ``use_f`` are checked to be bools. Other
+  values are deprecated. :pr:`13092`

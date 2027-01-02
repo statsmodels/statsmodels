@@ -323,3 +323,29 @@ def test_t_dist_without_df_deprecated():
     for method in (pred.conf_int, pred.t_test, pred.summary_frame):
         with pytest.raises(TypeError):
             method()
+
+
+@pytest.mark.parametrize("alpha", [-0.5, 1.9, 5.0, np.nan, True])
+@pytest.mark.parametrize("method", ["conf_int", "summary_frame"])
+def test_invalid_alpha(method, alpha):
+    # These gave intervals of nan or with the limits in the wrong order
+    res = PredictionResults(np.arange(3.0), np.ones(3))
+    with pytest.raises((ValueError, TypeError), match="alpha"):
+        getattr(res, method)(alpha=alpha)
+
+
+@pytest.mark.parametrize("ndim", [1, 2])
+def test_array_alpha_deprecated(ndim):
+    mean = np.arange(6.0).reshape((3, 2))
+    var = np.tile(np.eye(2), (3, 1, 1))
+    alpha = np.array([0.05, 0.1])
+    levels = np.tile(alpha, (3, 1))
+    if ndim == 1:
+        mean, var = mean[:, 0], np.ones(3)
+        alpha = levels = np.array([0.05, 0.1, 0.5])
+    res = PredictionResults(mean, var)
+    with pytest.warns(FutureWarning, match="array alpha is deprecated"):
+        ci = res.conf_int(alpha=alpha)
+    half = stats.norm.isf(levels / 2)
+    expected = np.column_stack([mean - half, mean + half])
+    np.testing.assert_allclose(ci, expected, rtol=1e-12)

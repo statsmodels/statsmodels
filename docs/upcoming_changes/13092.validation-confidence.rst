@@ -1,0 +1,3 @@
+- ``PredictionResults.conf_int`` and ``summary_frame``, used by time series
+  forecasts, and ``UECMResults.ci_conf_int`` and ``ci_summary`` raise a
+  ValueError for an ``alpha`` outside of [0, 1]. :pr:`13092`

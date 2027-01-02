@@ -4,6 +4,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
+from statsmodels.base.model import _conf_int_alpha
 from statsmodels.tools._validation import string_like
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
@@ -216,8 +217,17 @@ class PredictionResults:
         Parameters
         ----------
         alpha : float, optional
-            The significance level for the prediction interval.
+            The significance level for the prediction interval, in (0, 1).
             The default `alpha` = .05 returns a 95% confidence interval.
+
+            .. versionchanged:: 0.16.0
+
+               A value outside [0, 1] raises a ValueError. It gave an interval
+               of nan or with the limits in the wrong order.
+
+            .. deprecated:: 0.16.0
+
+               0, 1 and an array with a level for each value are deprecated.
 
         Returns
         -------
@@ -235,6 +245,15 @@ class PredictionResults:
                labelled in a DataFrame instead of raising.
         """
         se = self.se_mean
+        if isinstance(alpha, (np.ndarray, pd.Series)) and alpha.size > 1:
+            alpha = np.asarray(alpha)
+            # _conf_int_alpha accepts, with a FutureWarning, an array with a
+            # level for each value. Broadcast arrays that give each value one
+            try:
+                alpha = np.broadcast_to(alpha, np.shape(se))
+            except ValueError:
+                pass
+        alpha = _conf_int_alpha(alpha, se)
         q = self.dist.ppf(1 - alpha / 2.0, *self.dist_args)
         lower = self.predicted_mean - q * se
         upper = self.predicted_mean + q * se
