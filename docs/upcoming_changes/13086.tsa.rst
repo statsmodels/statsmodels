@@ -1,0 +1,2 @@
+- ``ARDL.fit`` and ``UECM.fit`` with ``use_t=None`` use the t distribution for
+  the nonrobust covariance, as documented. :pr:`13086`
