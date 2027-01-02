@@ -1270,6 +1270,33 @@ def test_irf_resim_reproducible_with_int_seed():
     assert_allclose(sim1, sim2)
 
 
+@pytest.mark.parametrize("trend", ["c", "ct", "n"])
+def test_irf_resim_exog(trend):
+    # Each replication is a VAR fit to a series simulated from the fitted
+    # model, exog included
+    nobs, burn = 80, 10
+    rng = np.random.default_rng(2027)
+    exog = rng.standard_normal((nobs, 1))
+    y = np.zeros((nobs, 2))
+    for t in range(1, nobs):
+        y[t] = 0.3 * y[t - 1] + 4 * exog[t] + rng.standard_normal(2)
+    res = VAR(y, exog=exog).fit(1, trend=trend)
+    sims = res.irf_resim(repl=3, steps=2, burn=burn, rng=np.random.default_rng(12))
+
+    draws = np.random.default_rng(12)
+    time = np.arange(1.0, nobs + 1)
+    det = np.column_stack((np.vander(time, res.k_trend, increasing=True), exog))
+    offset = det @ res.coefs_exog.T
+    offset = np.concatenate([np.repeat(offset[:1], burn, 0), offset])
+    for sim in sims:
+        u = draws.multivariate_normal(np.zeros(2), res.sigma_u, nobs + burn)
+        ys = offset.copy()
+        for t in range(1, nobs + burn):
+            ys[t] += res.coefs[0] @ ys[t - 1] + u[t]
+        refit = VAR(ys[burn:], exog=exog).fit(1, trend=trend)
+        assert_allclose(sim, refit.ma_rep(2), rtol=1e-10, atol=1e-14)
+
+
 def test_eigval_decomp_real():
     # NumPy 2.5 and later return complex arrays from eig for real eigenvalues
     cov = np.array([[2.0, 0.5], [0.5, 1.0]])
