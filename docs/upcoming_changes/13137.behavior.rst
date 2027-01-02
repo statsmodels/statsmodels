@@ -1,0 +1,2 @@
+- ``compare_f_test`` of ``QuantReg`` results raises ``NotImplementedError``.
+  The statistic was computed from sums of squared residuals. :pr:`13137`
