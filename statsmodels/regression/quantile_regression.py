@@ -131,6 +131,7 @@ class QuantReg(RegressionModel):
         max_iter=1000,
         p_tol=1e-6,
         bandwidth_scale=None,
+        use_t=None,
         **kwargs,
     ):
         """
@@ -222,9 +223,19 @@ class QuantReg(RegressionModel):
 
                ``endog`` is deprecated and will be removed in statsmodels
                0.18.0.
+        use_t : bool, optional
+            If True, the default, the p-values, confidence intervals and
+            tests of the results use the t distribution with ``df_resid``
+            degrees of freedom. If False, they use the normal distribution.
+            The standard errors are the same.
+
+            .. versionchanged:: 0.16.0
+
+               `use_t` was ignored, the t distribution was always used.
+
         **kwargs
-            Not used. Passing any keyword argument, such as ``use_t`` or
-            ``cov_type``, which are ignored, warns.
+            Not used. Passing any keyword argument, such as ``cov_type``,
+            which is ignored, warns.
 
             .. deprecated:: 0.16.0
 
@@ -388,7 +399,9 @@ class QuantReg(RegressionModel):
             exog, endog, e, q, vcov, kernel, bandwidth, bandwidth_scale
         )
 
-        lfit = QuantRegResults(self, beta, normalized_cov_params=cov)
+        lfit = QuantRegResults(
+            self, beta, normalized_cov_params=cov, use_t=use_t
+        )
         # The covariance is that of the quantile regression estimator, not
         # the nonrobust OLS one
         lfit.cov_type = vcov
