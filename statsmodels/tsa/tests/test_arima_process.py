@@ -1251,14 +1251,11 @@ def _raises_2d(arg, shape):
     return f"^{arg} must be 1-D, got an array with shape {re.escape(str(shape))}$"
 
 
-def _warns_2d(arg, *, wrong_row=False):
-    # The message for input with more than one dimension that returned before.
-    # wrong_row is for the functions whose result for a row is wrong.
-    suffix = " The result for a row is wrong." if wrong_row else ""
+def _warns_2d(arg):
+    # The message for input with more than one dimension that returned before
     return (
         f"^{arg} must be 1-D. Passing an array with 2 dimensions is deprecated "
-        "and will raise a ValueError after statsmodels 0.18 is released."
-        f"{re.escape(suffix)}$"
+        "and will raise a ValueError after statsmodels 0.18 is released.$"
     )
 
 
@@ -1371,15 +1368,12 @@ def test_arma_periodogram_2d_deprecated(name, arg, shape):
 
 @pytest.mark.parametrize("func", [arma_acovf, arma_acf, arma_pacf])
 @pytest.mark.parametrize("arg", ["ar", "ma"])
-@pytest.mark.parametrize("shape", ["1x1", "row"])
-def test_white_noise_2d_deprecated(func, arg, shape):
-    # If the other polynomial has one element, a (1, 1) polynomial or a row
-    # gave the white noise result. For a row this ignores its coefficients
-    # after the first.
+def test_white_noise_1x1_deprecated(func, arg):
+    # If the other polynomial has one element, a (1, 1) polynomial gave the
+    # white noise result
     polynomials = {"ar": [1.0], "ma": [1.0]}
-    polynomials[arg] = _as_2d([1.0, -0.5] if arg == "ar" else [1.0, 0.4], shape)
-    match = _warns_2d(arg, wrong_row=shape == "row")
-    with pytest.warns(FutureWarning, match=match) as record:
+    polynomials[arg] = _as_2d([1.0, -0.5] if arg == "ar" else [1.0, 0.4], "1x1")
+    with pytest.warns(FutureWarning, match=_warns_2d(arg)) as record:
         res = func(polynomials["ar"], polynomials["ma"], 4)
     assert_allclose(res, [1.0, 0.0, 0.0, 0.0], rtol=1e-15)
     # arma_acf and arma_pacf call arma_acovf, which does not warn again, and
@@ -1390,10 +1384,15 @@ def test_white_noise_2d_deprecated(func, arg, shape):
 
 @pytest.mark.parametrize("func", [arma_acovf, arma_acf, arma_pacf])
 @pytest.mark.parametrize("arg", ["ar", "ma"])
-def test_white_noise_column_raises(func, arg):
+@pytest.mark.parametrize("shape", ["column", "row"])
+def test_white_noise_column_row_raises(func, arg, shape):
+    # If the other polynomial has one element, a row gave the white noise
+    # result, which ignores its coefficients after the first. It raises, as
+    # a wrong result is not returned with a warning.
     polynomials = {"ar": [1.0], "ma": [1.0]}
-    polynomials[arg] = _as_2d([1.0, 0.5], "column")
-    with pytest.raises(ValueError, match=_raises_2d(arg, (2, 1))):
+    polynomials[arg] = _as_2d([1.0, 0.5], shape)
+    expected = _raises_2d(arg, np.shape(polynomials[arg]))
+    with pytest.raises(ValueError, match=expected):
         func(polynomials["ar"], polynomials["ma"], 4)
 
 
