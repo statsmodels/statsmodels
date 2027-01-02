@@ -1774,7 +1774,8 @@ class Power:
         If the second argument is ``nobs1``, then the number of observations
         in the plot are those for the first sample.
         ``FTestPower`` and ``FTestPowerF2`` have their own ``plot_power``.
-        TODO: fix this for GofChisquarePower
+        ``GofChisquarePower`` needs ``n_bins`` as keyword argument, and
+        ``FTestAnovaPower`` takes ``k_groups``.
 
         TODO: maybe add line variable, if we want more than nobs and effectsize
         """
@@ -1902,17 +1903,17 @@ class TTestPower(Power):
 
         Parameters
         ----------
-        effect_size : float
+        effect_size : float or array_like
             standardized effect size, mean divided by the standard deviation.
-            effect size has to be positive.
-        nobs : int or float
+            The sign matters for a one-sided alternative.
+        nobs : int, float or array_like
             sample size, number of observations.
         alpha : float or array_like in interval (0,1)
             significance level, e.g., 0.05, is the probability of a type I
             error, that is wrong rejections if the Null Hypothesis is true.
-        df : int or float, optional
+        df : int, float or array_like, optional
             degrees of freedom. By default this is None, and the df from the
-            one sample or paired ttest is used, ``df = nobs1 - 1``
+            one sample or paired ttest is used, ``df = nobs - 1``
         alternative : {'two-sided', 'larger', 'smaller'}, optional
             extra argument to choose whether the power is calculated for a
             two-sided (default) or one sided test. The one-sided test can be
@@ -1924,6 +1925,12 @@ class TTestPower(Power):
             Power of the test, e.g., 0.8, is one minus the probability of a
             type II error. Power is the probability that the test correctly
             rejects the Null Hypothesis if the Alternative Hypothesis is true.
+
+        Notes
+        -----
+        The two-sided power counts rejections in both tails, as ``pwr.t.test``
+        of the R package pwr does. ``power.t.test`` of R only does so with
+        ``strict=TRUE``, its default gives a smaller power for small effects.
 
         """
         match = _match_elementwise(
@@ -2082,14 +2089,14 @@ class TTestIndPower(Power):
 
         Parameters
         ----------
-        effect_size : float
+        effect_size : float or array_like
             standardized effect size, difference between the two means divided
-            by the standard deviation. `effect_size` has to be positive.
-        nobs1 : int or float
+            by the standard deviation. The sign matters for a one-sided alternative.
+        nobs1 : int, float or array_like
             number of observations of sample 1. The number of observations of
             sample two is ratio times the size of sample 1,
             i.e., ``nobs2 = nobs1 * ratio``
-        alpha : float in interval (0,1)
+        alpha : float or array_like in interval (0,1)
             significance level, e.g., 0.05, is the probability of a type I
             error, that is wrong rejections if the Null Hypothesis is true.
         ratio : float or array_like, optional
@@ -2103,7 +2110,7 @@ class TTestIndPower(Power):
             close to zero, e.g. ``1e-9``, means that sample 2 has almost no
             observations and the power is close to alpha, while ``ratio=0``
             returns the one sample power.
-        df : int or float, optional
+        df : int, float or array_like, optional
             degrees of freedom. By default this is None, and the df from the
             ttest with pooled variance is used, ``df = (nobs1 - 1 + nobs2 - 1)``
             or ``df = nobs1 - 1`` if ``ratio=0``.
@@ -2128,6 +2135,10 @@ class TTestIndPower(Power):
 
         Notes
         -----
+        The two-sided power counts rejections in both tails, as ``pwr.t.test``
+        of the R package pwr does. ``power.t.test`` of R only does so with
+        ``strict=TRUE``, its default gives a smaller power for small effects.
+
         If ``ratio`` is an array_like, then the one sample convention for
         ``ratio=0`` is applied to the elements that are zero.
 
@@ -2223,7 +2234,7 @@ class TTestIndPower(Power):
         ----------
         effect_size : None or float
             standardized effect size, difference between the two means divided
-            by the standard deviation. `effect_size` has to be positive.
+            by the standard deviation. The sign matters for a one-sided alternative.
         nobs1 : None or int or float
             number of observations of sample 1. The number of observations of
             sample two is ratio times the size of sample 1,
@@ -2346,10 +2357,10 @@ class NormalIndPower(Power):
 
         Parameters
         ----------
-        effect_size : float
+        effect_size : float or array_like
             standardized effect size, difference between the two means divided
-            by the standard deviation. effect size has to be positive.
-        nobs1 : int or float
+            by the standard deviation. The sign matters for a one-sided alternative.
+        nobs1 : int, float or array_like
             number of observations of sample 1. The number of observations of
             sample two is ratio times the size of sample 1,
             i.e., ``nobs2 = nobs1 * ratio``
@@ -2639,17 +2650,17 @@ class FTestPower(Power):
 
         Parameters
         ----------
-        effect_size : float
+        effect_size : float or array_like
             Standardized effect size. The effect size is here Cohen's ``f``,
             square root of ``f2``.
-        df_num : int or float
+        df_num : int, float or array_like
             Warning incorrect name
             denominator degrees of freedom,
-            This corresponds to the number of constraints in Wald tests.
-        df_denom : int or float
+            This corresponds to the df_resid in Wald tests.
+        df_denom : int, float or array_like
             Warning incorrect name
             numerator degrees of freedom.
-            This corresponds to the df_resid in Wald tests.
+            This corresponds to the number of constraints in Wald tests.
 
             .. deprecated:: 0.16.0
 
@@ -2752,12 +2763,12 @@ class FTestPower(Power):
         df_num : None or int or float
             Warning incorrect name
             denominator degrees of freedom,
-            This corresponds to the number of constraints in Wald tests.
+            This corresponds to the df_resid in Wald tests.
             Sample size is given by ``nobs = df_denom + df_num + ncc``
         df_denom : None or int or float
             Warning incorrect name
             numerator degrees of freedom.
-            This corresponds to the df_resid in Wald tests.
+            This corresponds to the number of constraints in Wald tests.
         alpha : None or float in interval (0,1)
             significance level, e.g., 0.05, is the probability of a type I
             error, that is wrong rejections if the Null Hypothesis is true.
@@ -2942,13 +2953,13 @@ class FTestPowerF2(Power):
 
         Parameters
         ----------
-        effect_size : float
+        effect_size : float or array_like
             The effect size is here Cohen's ``f2``. This is equal to
             the noncentrality of an F-test divided by nobs.
-        df_num : int or float
+        df_num : int, float or array_like
             Numerator degrees of freedom,
             This corresponds to the number of constraints in Wald tests.
-        df_denom : int or float
+        df_denom : int, float or array_like
             Denominator degrees of freedom.
             This corresponds to the df_resid in Wald tests.
 
@@ -3189,12 +3200,12 @@ class FTestAnovaPower(Power):
 
         Parameters
         ----------
-        effect_size : float
+        effect_size : float or array_like
             standardized effect size. The effect size is here Cohen's f, square
             root of "f2".
-        nobs : int or float
-            sample size, number of observations.
-        alpha : float in interval (0,1)
+        nobs : int, float or array_like
+            total sample size, the number of observations of all groups.
+        alpha : float or array_like in interval (0,1)
             significance level, e.g., 0.05, is the probability of a type I
             error, that is wrong rejections if the Null Hypothesis is true.
 
@@ -3215,6 +3226,9 @@ class FTestAnovaPower(Power):
 
         Notes
         -----
+        ``pwr.anova.test`` of the R package pwr and ``power.anova.test`` of R take
+        the number of observations per group instead, ``nobs / k_groups``.
+
         .. versionchanged:: 0.16.0
 
            Complex ``effect_size``, ``nobs``, ``alpha`` and ``k_groups`` with a nonzero
@@ -3260,7 +3274,7 @@ class FTestAnovaPower(Power):
             standardized effect size. The effect size is here Cohen's f,
             square root of "f2". effect size has to be positive.
         nobs : None or int or float
-            sample size, number of observations.
+            total sample size, the number of observations of all groups.
         alpha : None or float in interval (0,1)
             significance level, e.g., 0.05, is the probability of a type I
             error, that is wrong rejections if the Null Hypothesis is true.
@@ -3385,12 +3399,12 @@ class GofChisquarePower(Power):
 
         Parameters
         ----------
-        effect_size : float
+        effect_size : float or array_like
             standardized effect size, according to Cohen's definition.
             see :func:`statsmodels.stats.gof.chisquare_effectsize`
-        nobs : int or float
+        nobs : int, float or array_like
             sample size, number of observations.
-        alpha : float in interval (0,1)
+        alpha : float or array_like in interval (0,1)
             significance level, e.g., 0.05, is the probability of a type I
             error, that is wrong rejections if the Null Hypothesis is true.
         n_bins : int
