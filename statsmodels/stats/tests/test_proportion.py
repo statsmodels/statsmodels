@@ -375,6 +375,16 @@ GOODMAN_R = {
 }
 
 
+@pytest.mark.parametrize(
+    "counts", [[[1, 2], [3, 4]], [[5, 6, 7]], np.ones((2, 2, 2))]
+)
+@pytest.mark.parametrize("method", ["goodman", "sison-glaz"])
+def test_multinomial_proportions_confint_ndim_raises(counts, method):
+    # the number of rows was used as the number of categories
+    with pytest.raises(ValueError, match="1-dimensional"):
+        smprop.multinomial_proportions_confint(counts, method=method)
+
+
 @pytest.mark.parametrize("alpha", list(GOODMAN_R))
 def test_confint_multinomial_proportions_goodman_small_alpha(alpha):
     # gh-11772: chi2.ppf(1 - alpha / k, 1) is inf when alpha / k is below the

@@ -619,6 +619,10 @@ def multinomial_proportions_confint(counts, alpha=0.05, method="goodman"):
 
            A (k, 1) array gives a (k, 2) array of confidence intervals.
            Before, the result had the shape (1, k, 2).
+
+           Other arrays with two or more dimensions raise a ``ValueError``. The
+           intervals were computed as if the number of categories were the
+           number of rows.
     alpha : float in (0, 1), optional
         Significance level, defaults to 0.05.
     method : {'goodman', 'sison-glaz'}, optional
@@ -720,6 +724,10 @@ def multinomial_proportions_confint(counts, alpha=0.05, method="goodman"):
     if counts.ndim == 2 and counts.shape[1] == 1:
         # one column, for example a one-column DataFrame
         counts = counts[:, 0]
+    if counts.ndim > 1:
+        raise ValueError(
+            f"counts must be 1-dimensional, got an array with shape {counts.shape}"
+        )
     if (counts < 0).any():
         raise ValueError("counts must be >= 0")
 
