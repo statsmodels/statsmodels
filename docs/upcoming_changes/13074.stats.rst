@@ -1,0 +1,3 @@
+- ``Mediation`` builds the designs of formula models with the transforms of the
+  fit. A moderator inside ``center`` had no effect and a categorical moderator
+  raised. :pr:`13074`
