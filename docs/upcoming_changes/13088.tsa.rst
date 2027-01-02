@@ -1,0 +1,2 @@
+- ``plot_predict`` of ``AutoReg`` and ``ARDL`` results works with PeriodIndex
+  data, and ``in_sample=False`` is used also with array data. :pr:`13088`
