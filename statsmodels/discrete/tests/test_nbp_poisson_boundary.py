@@ -1223,3 +1223,47 @@ def test_get_margeff_poisson_limit(model_class, kwds, at):
     marg, expected = res.get_margeff(at=at), limit.get_margeff(at=at)
     assert_allclose(marg.margeff, expected.margeff, rtol=1e-4)
     assert_allclose(marg.margeff_se, expected.margeff_se, rtol=1e-3)
+
+
+def _overdispersed_data():
+    # negative binomial (NB-2) counts with alpha = 1.5
+    rng = np.random.default_rng(20270101)
+    nobs = 1000
+    exog = add_constant(rng.uniform(size=nobs))
+    mean = np.exp(0.5 + exog[:, 1])
+    alpha = 1.5
+    endog = rng.negative_binomial(1 / alpha, 1 / (1 + alpha * mean)).astype(float)
+    return endog, exog
+
+
+@pytest.mark.parametrize(
+    "model_class",
+    [NegativeBinomialP, ZeroInflatedNegativeBinomialP, TruncatedLFNegativeBinomialP],
+)
+def test_mle_settings_start_params_alpha(model_class):
+    # The fit optimizes over log(alpha). The stored start_params hold alpha,
+    # as the start_params of fit, so that they can be used again.
+    endog, exog = _overdispersed_data()
+    model = model_class(endog, exog)
+    res = model.fit(maxiter=200, disp=0)
+    start = np.full(len(res.params), 0.1)
+    start[-1] = 1.2
+    res_start = model.fit(start_params=start, maxiter=200, disp=0)
+    assert_allclose(res_start.mle_settings["start_params"], start, rtol=1e-12)
+
+    stored = res.mle_settings["start_params"]
+    assert stored[-1] > 0
+    res_again = model.fit(start_params=stored, maxiter=200, disp=0)
+    assert_allclose(res_again.mle_settings["start_params"], stored, rtol=1e-12)
+    assert_allclose(res_again.params, res.params, rtol=1e-4)
+
+
+@pytest.mark.parametrize("part", ["results_zero", "results_count"])
+def test_mle_settings_start_params_alpha_hurdle(part):
+    endog, exog = _overdispersed_data()
+    model = HurdleCountModel(endog, exog, dist="negbin", zerodist="negbin")
+    res = getattr(model.fit(maxiter=200, disp=0), part)
+    stored = res.mle_settings["start_params"]
+    assert stored[-1] > 0
+    res_again = res.model.fit(start_params=stored, maxiter=200, disp=0)
+    assert_allclose(res_again.mle_settings["start_params"], stored, rtol=1e-12)

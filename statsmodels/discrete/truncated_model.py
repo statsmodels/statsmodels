@@ -24,6 +24,7 @@ from statsmodels.discrete.discrete_model import (
     L1CountResults,
     NegativeBinomialP,
     Poisson,
+    _alpha_in_mle_settings,
     _AlphaBoundaryResultsMixin,
     _discrete_results_docs,
     _DiscreteResultsWrapper,
@@ -115,6 +116,7 @@ class _CountFitMixin:
                 self.model_main._transparams = False
             if use_lnalpha:
                 self._log_alpha_to_alpha(mlefit, skip_hessian=True)
+                _alpha_in_mle_settings(mlefit.mle_settings)
             if cov_after_fit:
                 self._cov_params_from_hessian(mlefit._results)
         if limit is not None:

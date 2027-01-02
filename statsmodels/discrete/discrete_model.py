@@ -291,6 +291,18 @@ def _log_alpha_start_params(start_params):
     return start_params
 
 
+def _alpha_in_mle_settings(mle_settings):
+    """
+    Replace log(alpha) by alpha in the stored start_params
+
+    The counterpart of _log_alpha_start_params, so that
+    mle_settings["start_params"] can be passed to ``fit`` again.
+    """
+    start_params = np.array(mle_settings["start_params"], dtype=float, copy=True)
+    start_params[-1] = np.exp(start_params[-1])
+    mle_settings["start_params"] = start_params
+
+
 def _start_at_poisson_limit(start_params, maxiter):
     """
     Whether a fit with maxiter=0 starts at alpha = 0, the Poisson limit
@@ -5961,6 +5973,7 @@ class NegativeBinomialP(CountModel):
                 self._transparams = False
             if use_lnalpha:
                 self._log_alpha_to_alpha(mlefit, skip_hessian)
+                _alpha_in_mle_settings(mlefit.mle_settings)
         if optim_kwds_prelim is not None:
             mlefit.mle_settings["optim_kwds_prelim"] = optim_kwds_prelim
         if limit is not None:
