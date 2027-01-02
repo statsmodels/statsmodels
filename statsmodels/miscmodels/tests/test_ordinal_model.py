@@ -415,6 +415,45 @@ class TestProbitModel(CheckOrdinalModelMixin):
         assert_allclose(resf2.params, trans_params, atol=1e-2)
         assert "times_two(pared)" in resf2.model.exog_names
 
+    @pytest.mark.parametrize("use_offset", [False, True])
+    def test_formula_subset_drop_cols(self, use_offset):
+        # subset and drop_cols were ignored
+        data = ds.df
+        mask = data["gpa"] > 3
+        kwds = {"offset": data["gpa"][mask] / 10} if use_offset else {}
+        mod = OrderedModel.from_formula(
+            "apply ~ pared + public + gpa",
+            data,
+            mask,
+            ["public"],
+            distr="logit",
+            **kwds,
+        )
+        ref = OrderedModel(
+            data["apply"][mask],
+            data[["pared", "gpa"]][mask],
+            distr="logit",
+            **kwds,
+        )
+        assert mod.nobs == mask.sum() < len(data)
+        assert mod.exog_names == ref.exog_names
+        res = mod.fit(method="bfgs", disp=False)
+        res_ref = ref.fit(method="bfgs", disp=False)
+        assert_allclose(res.params, res_ref.params, rtol=1e-8)
+        assert_allclose(
+            res.predict(data[:5]),
+            res_ref.predict(data[["pared", "gpa"]][:5], offset=None),
+            rtol=1e-8,
+        )
+
+    def test_formula_positional_arguments(self):
+        # the arguments of the model after drop_cols, offset and distr
+        mod = OrderedModel.from_formula(
+            "apply ~ pared + gpa", ds.df, None, None, None, "logit"
+        )
+        assert mod.distr.name == "logistic"
+        assert mod.exog_names[:2] == ["pared", "gpa"]
+
     def test_fit_retall(self):
         # retall is passed to the solver, which then returns the solutions
         # at each iteration

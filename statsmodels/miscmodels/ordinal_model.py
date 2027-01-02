@@ -146,6 +146,10 @@ class OrderedModel(GenericLikelihoodModel):
 
     .. versionchanged:: 0.16.0
 
+       ``from_formula`` uses `subset` and `drop_cols`. Both were ignored.
+
+    .. versionchanged:: 0.16.0
+
        A ``SpecificationWarning`` is raised if the columns of ``exog`` are
        linearly dependent, that is, if the design matrix is numerically rank
        deficient.
@@ -373,8 +377,9 @@ class OrderedModel(GenericLikelihoodModel):
         endog_name = formula.split("~")[0].strip()
         original_endog = data[endog_name]
         advance_eval_env(kwargs)
+        drop = [] if drop_cols is None else list(drop_cols)
         model = super().from_formula(
-            formula, data, *args, drop_cols=["Intercept"], **kwargs
+            formula, data, subset, ["Intercept", *drop], *args, **kwargs
         )
 
         if model.endog.ndim == 2:
