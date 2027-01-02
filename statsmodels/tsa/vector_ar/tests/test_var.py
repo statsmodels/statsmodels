@@ -1923,9 +1923,25 @@ def test_whiteness_invalid_signif_raises():
     with pytest.raises(ValueError, match="signif must be in the range"):
         res.test_whiteness(nlags=5, signif=2)
     with pytest.raises(ValueError, match="signif must be in the range"):
-        res.test_whiteness(nlags=5, signif=0)
+        res.test_whiteness(nlags=5, signif=-0.1)
     pvalue = res.test_whiteness(nlags=5).pvalue
     assert np.isfinite(pvalue)
+
+
+@pytest.mark.parametrize(
+    "signif, crit_value, conclusion",
+    [(0, np.inf, "fail to reject"), (1, 0.0, "reject")],
+)
+def test_whiteness_signif_boundary(
+    bivariate_var_result, signif, crit_value, conclusion
+):
+    # The test with a level of 0 never rejects, with a level of 1 it always does
+    expected = bivariate_var_result.test_whiteness(nlags=5)
+    with pytest.warns(FutureWarning, match="signif=[01] is deprecated"):
+        res = bivariate_var_result.test_whiteness(nlags=5, signif=signif)
+    assert res.crit_value == crit_value
+    assert res.conclusion == conclusion
+    assert_allclose(res.pvalue, expected.pvalue)
 
 
 def _select_order_data(kind, nobs=300, neqs=3, seed=0):
@@ -2615,19 +2631,40 @@ def test_causality_int_like(to_key):
 @pytest.mark.parametrize(
     "value", [True, np.True_, 1.0], ids=["True", "np.True_", "float"]
 )
-@pytest.mark.parametrize("call", ["caused", "causing", "caused-list", "inst"])
+@pytest.mark.parametrize("call", ["caused", "caused-list", "inst"])
 def test_causality_bool_float(value, call):
-    # A bool or a float is not an index: True was the variable with index 1
+    # A bool or a float is not an index
     res = _int_like_var_res()
     with pytest.raises(TypeError):
         if call == "caused":
             res.test_causality(value)
-        elif call == "causing":
-            res.test_causality(0, value)
         elif call == "caused-list":
             res.test_causality([value])
         else:
             res.test_inst_causality(value)
+
+
+@pytest.mark.parametrize("value", [np.True_, 1.0], ids=["np.True_", "float"])
+def test_causality_causing_not_index(value):
+    res = _int_like_var_res()
+    with pytest.raises(TypeError):
+        res.test_causality(0, value)
+
+
+@pytest.mark.parametrize(
+    "causing, equivalent",
+    [(True, 1), (False, 0), ([True], [1]), ((True, "y3"), ["y2", "y3"])],
+    ids=["True", "False", "list", "mixed"],
+)
+def test_causality_bool_causing(causing, equivalent):
+    # True and False are used as the indices 1 and 0
+    res = _int_like_var_res()
+    expected = res.test_causality(2 if equivalent == 0 else 0, equivalent)
+    with pytest.warns(FutureWarning, match="A bool in causing"):
+        result = res.test_causality(2 if equivalent == 0 else 0, causing)
+    assert result.causing == expected.causing
+    assert_allclose(result.test_statistic, expected.test_statistic, rtol=1e-12)
+    assert_allclose(result.pvalue, expected.pvalue, rtol=1e-12)
 
 
 @pytest.mark.parametrize("use_pandas", [False, True])

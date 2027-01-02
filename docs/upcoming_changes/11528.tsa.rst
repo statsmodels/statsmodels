@@ -1,3 +1,6 @@
 - ``month_plot`` and ``quarter_plot`` use the values of a pandas Series given
   as ``x`` together with ``dates``. The values were aligned on the dates and
-  were all missing, so the lines were empty. :pr:`11528`
+  were all missing, unless the index of ``x`` was a PeriodIndex of these dates,
+  so the lines were empty. A Series with such a PeriodIndex and more values than
+  ``dates`` still uses the values at ``dates``, with a ``FutureWarning``, and
+  will raise in statsmodels 0.18. :pr:`11528`

@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import gaussian_kde, norm
 
+from statsmodels._deprecated_names import deprecated_getattr
 import statsmodels.base.wrapper as wrap
 from statsmodels.iolib.summary import Summary
 from statsmodels.regression.linear_model import OLS
@@ -265,7 +266,10 @@ class AutoReg(tsa_model.TimeSeriesModel):
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
         self._lags, self._hold_back = self._check_lags(
-            lags, int_like(hold_back, "hold_back", optional=True)
+            lags,
+            int_like(
+                hold_back, "hold_back", optional=True, bool_deprecated="numpy"
+            ),
         )
         self._setup_regressors()
         self.nobs = self._y.shape[0]
@@ -325,7 +329,7 @@ class AutoReg(tsa_model.TimeSeriesModel):
         elif isinstance(lags, Iterable) and getattr(lags, "ndim", 1) > 0:
             _lags = []
             for lag in lags:
-                val = int_like(lag, "lags")
+                val = int_like(lag, "lags", bool_deprecated="numpy")
                 assert isinstance(val, int)
                 _lags.append(val)
             _lags_arr: NDArray = np.array(sorted(_lags))
@@ -337,7 +341,7 @@ class AutoReg(tsa_model.TimeSeriesModel):
             self._maxlag = np.max(_lags_arr)
             _lags = [int(v) for v in _lags_arr]
         else:
-            val = int_like(lags, "lags")
+            val = int_like(lags, "lags", bool_deprecated="numpy")
             assert isinstance(val, int)
             self._maxlag = val
             if self._maxlag < 0:
@@ -1470,7 +1474,7 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         """
         from statsmodels.stats.diagnostic import het_arch
 
-        lags = int_like(lags, "lags", optional=True)
+        lags = int_like(lags, "lags", optional=True, bool_deprecated="numpy")
         nobs_effective = self.resid.shape[0]
         if lags is None:
             lags = min(nobs_effective // 5, 10)
@@ -2534,3 +2538,15 @@ class AROrderSelectionResults:
     def ar_lags(self) -> list[int] | None:
         """The lags included in the selected model"""
         return self._model.ar_lags
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "to_numpy": (
+            "statsmodels.compat.pandas:_to_numpy",
+            "Use the to_numpy method of the pandas object instead.",
+        ),
+    },
+)

@@ -100,6 +100,12 @@ class SARIMAX(MLEModel):
         iterable defining the non-zero polynomial exponents to include, in
         increasing order. For example, `[1,1,0,1]` denotes
         :math:`a + bt + ct^3`. Default is to not include a trend component.
+
+        .. deprecated:: 0.16.0
+
+           A list with one column, such as ``[[1], [1]]``, and a list of
+           Fraction or Decimal values emit a ``FutureWarning`` and will raise a
+           ``ValueError`` in statsmodels 0.18.
     measurement_error : bool, optional
         Whether or not to assume the endogenous observations `endog` were
         measured with error. Default is False.
@@ -451,6 +457,13 @@ class SARIMAX(MLEModel):
 
     # Set by `fit` while it runs, see `transform_params`
     _trend_shift = None
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if "_measurement_variance_param" not in state:
+            # Pickled by statsmodels 0.15, where the measurement error
+            # variance was a parameter whenever there was measurement error
+            self._measurement_variance_param = self.measurement_error
 
     def __init__(self, endog, exog=None, order=(1, 0, 0),
                  seasonal_order=(0, 0, 0, 0), trend=None,

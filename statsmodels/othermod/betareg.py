@@ -169,6 +169,19 @@ class BetaModel(GenericLikelihoodModel):
     # inputs with one row for each observation, see Model._row_inputs
     _row_inputs = ("exog_precision",)
 
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if "_k_mean" not in state:
+            # Pickled by statsmodels 0.15. The names of the precision
+            # parameters follow those of the mean, and are "precision" for
+            # the default exog_precision and "precision-<name>" otherwise
+            names = [str(name) for name in self.data.xnames]
+            self._default_exog_precision = names[-1] == "precision"
+            k_precision = 1
+            if not self._default_exog_precision:
+                k_precision = sum(n.startswith("precision-") for n in names)
+            self._k_mean = len(names) - k_precision
+
     def __init__(
         self,
         endog,
@@ -318,8 +331,10 @@ class BetaModel(GenericLikelihoodModel):
         without exog_precision, then the precision is a constant and a
         column of ones is used for the rows of exog. If the model was
         created with exog_precision, even a constant column, then it is used
-        with a FutureWarning if it has as many rows as exog, otherwise a
-        ValueError is raised.
+        with a FutureWarning if it has as many rows as exog. Otherwise a
+        column of ones is used with a FutureWarning if it is a column of ones
+        and exog has the columns of the mean, and a ValueError is raised if
+        not.
         """
         if exog_precision is not None:
             # also boolean columns, such as dummies, of a DataFrame
@@ -339,6 +354,27 @@ class BetaModel(GenericLikelihoodModel):
         # a single 1-dim row of exog is one row
         nrows = np.atleast_2d(exog).shape[0]
         if nrows != exog_prec.shape[0]:
+            # a single column of ones is an intercept, so that the precision is
+            # the same for all observations. exog is not used for it, so only
+            # an exog of the mean takes this path.
+            values = np.asarray(exog)
+            if (
+                exog_prec.shape[1] == 1
+                and np.all(exog_prec == 1)
+                and values.dtype.kind in "biuf"
+                and values.ndim in (1, 2)
+                and values.shape[-1] == self._k_mean
+            ):
+                warnings.warn(
+                    "exog is given without exog_precision and the model's "
+                    "exog_precision, a column of ones, has another number of "
+                    "rows. This is deprecated and will raise a ValueError in "
+                    "statsmodels 0.18. A column of ones is used, one row for "
+                    "each row of exog. Pass exog_precision for new data.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+                return np.ones(np.shape(exog)[:-1] + (1,))
             raise ValueError(
                 "exog_precision is required if exog is given and the model was "
                 "created with exog_precision. The model's exog_precision has "
@@ -415,6 +451,15 @@ class BetaModel(GenericLikelihoodModel):
            the precision had the rows of the model's `exog_precision`, not
            those of `exog`, and for a single row of `exog` the variance and
            the distribution parameters were repeated for those rows.
+
+        .. deprecated:: 0.16.0
+
+           If the model's `exog_precision` is a column of ones, an `exog` with
+           the columns of the model's `exog`, another number of rows and no
+           `exog_precision` gives the precision
+           of a column of ones, one value for each row of `exog`, with a
+           ``FutureWarning``. It will raise a ``ValueError`` after statsmodels
+           0.18 is released.
         """
         # deprecated old names and misspelling
         if which in ("linpred", "linpred_precision", "linear_precision"):

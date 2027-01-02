@@ -1,0 +1,3 @@
+- ``acorr_escanciano_lobato`` is a test for autocorrelation that chooses the
+  number of lags from the data and is robust to conditional
+  heteroskedasticity, such as ARCH effects. :pr:`12871`

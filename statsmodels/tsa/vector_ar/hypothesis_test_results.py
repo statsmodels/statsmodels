@@ -34,7 +34,8 @@ class ErrorBand(NamedTuple):
     :meth:`~statsmodels.tsa.vector_ar.irf.IRAnalysis.err_band_sz3`,
     :meth:`~statsmodels.tsa.vector_ar.irf.IRAnalysis.errband_mc`,
     :meth:`~statsmodels.tsa.vector_ar.svar_model.SVARResults.sirf_errband_mc`,
-    and :meth:`~statsmodels.tsa.vector_ar.var_model.VARResults.irf_errband_mc`.
+    :meth:`~statsmodels.tsa.vector_ar.var_model.VARResults.irf_errband_mc`,
+    and :meth:`~statsmodels.tsa.vector_ar.vecm.VECMResults.irf_errband_mc`.
 
     Parameters
     ----------

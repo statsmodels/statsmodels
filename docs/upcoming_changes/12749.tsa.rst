@@ -1,0 +1,3 @@
+- ``HoltWintersResults.simulate`` returned paths on the log scale, with a
+  wrong error variance, if the model used ``use_boxcox=0.0``, and ``summary``
+  reported no Box-Cox transformation. :pr:`12749`

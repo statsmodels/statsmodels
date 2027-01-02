@@ -29,14 +29,17 @@ Freq, Weight in SAS seems redundant since they always show up as product, SPSS
 has only weights.
 """
 
+import warnings
+
 import numpy as np
 import pandas as pd
-from scipy import stats
 
+from statsmodels.stats._fast_dist import norm_cdf, norm_ppf, norm_sf, t_cdf, t_ppf, t_sf
 from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
 from statsmodels.tools._validation import array_like, match_by_labels, string_like
 from statsmodels.tools._validation.labels import _match_elementwise
 from statsmodels.tools._validation.validation import _check_complex, _to_float
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # Undocumented short forms accepted for backwards compatibility by
 # _tstat_generic, _tconfint_generic, _zstat_generic, _zstat_generic2,
@@ -203,14 +206,14 @@ class DescrStatsW:
             # TODO: why squeeze?
             if len(self.weights.shape) > 1 and len(self.weights) > 1:
                 self.weights = self.weights.squeeze()
-        # NaN is not negative, so that it has to be checked first
-        if not np.isfinite(self.weights).all():
-            raise ValueError("weights must be finite")
-        if np.any(self.weights < 0):
-            raise ValueError("weights must be non-negative")
-        # empty data keeps its nan results
-        if self.weights.size > 0 and not np.any(self.weights > 0):
-            raise ValueError("at least one weight must be positive")
+            # NaN is not negative, so that it has to be checked first
+            if not np.isfinite(self.weights).all():
+                raise ValueError("weights must be finite")
+            if np.any(self.weights < 0):
+                raise ValueError("weights must be non-negative")
+            # empty data keeps its nan results
+            if self.weights.size > 0 and not np.any(self.weights > 0):
+                raise ValueError("at least one weight must be positive")
         self.ddof = ddof
 
         # Remember pandas labels, if any, so methods returning pandas objects
@@ -356,6 +359,12 @@ class DescrStatsW:
         probs : array_like
             A vector of probability points at which to calculate the
             quantiles.  Each element of `probs` should fall in [0, 1].
+
+            .. deprecated:: 0.16.0
+
+               A value below 0 by rounding error, not less than -1e-10, gives
+               a ``FutureWarning`` and will raise a ``ValueError`` in
+               statsmodels 0.18.
         return_pandas : bool, optional
             If True, return value is a Pandas DataFrame or Series.
             Otherwise returns a ndarray.
@@ -414,10 +423,20 @@ class DescrStatsW:
 
         import pandas as pd
 
-        if np.any(probs < 0) or np.any(probs > 1):
-            # the docstring requires [0, 1]; out-of-range values previously
-            # silently extrapolated beyond the data range
+        # the docstring requires [0, 1]; out-of-range values previously
+        # silently extrapolated beyond the data range. A probability below 0
+        # by rounding error, such as -2e-16, is deprecated
+        if np.any(probs < -1e-10) or np.any(probs > 1):
             raise ValueError("probs must be in the range [0, 1]")
+        if np.any(probs < 0):
+            warnings.warn(
+                "probs below 0 by rounding error is deprecated and will raise "
+                "a ValueError in statsmodels 0.18. The quantile of 0 is "
+                "returned. Clip probs to [0, 1].",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            probs = np.maximum(probs, 0)
 
         if self.data.ndim == 1:
             rslt = self._quantile(self.data, probs)
@@ -616,11 +635,11 @@ class DescrStatsW:
         dof = self.sum_weights - 1
         # TODO: use outsourced
         if alternative == "two-sided":
-            pvalue = stats.t.sf(np.abs(tstat), dof) * 2
+            pvalue = t_sf(np.abs(tstat), dof) * 2
         elif alternative == "larger":
-            pvalue = stats.t.sf(tstat, dof)
+            pvalue = t_sf(tstat, dof)
         elif alternative == "smaller":
-            pvalue = stats.t.cdf(tstat, dof)
+            pvalue = t_cdf(tstat, dof)
         else:
             raise ValueError("alternative not recognized")
 
@@ -747,11 +766,11 @@ class DescrStatsW:
         tstat = np.divide(np.subtract(self.mean, value), self.std_mean)
         # TODO: use outsourced
         if alternative == "two-sided":
-            pvalue = stats.norm.sf(np.abs(tstat)) * 2
+            pvalue = norm_sf(np.abs(tstat)) * 2
         elif alternative == "larger":
-            pvalue = stats.norm.sf(tstat)
+            pvalue = norm_sf(tstat)
         elif alternative == "smaller":
-            pvalue = stats.norm.cdf(tstat)
+            pvalue = norm_cdf(tstat)
         else:
             raise ValueError("alternative not recognized")
 
@@ -905,11 +924,11 @@ def _tstat_generic(value1, value2, std_diff, dof, alternative, diff=0):
     value1, value2, std_diff, diff = m.arrays
     tstat = np.divide(np.subtract(value1 - value2, diff), std_diff)
     if alternative == "two-sided":
-        pvalue = stats.t.sf(np.abs(tstat), dof) * 2
+        pvalue = t_sf(np.abs(tstat), dof) * 2
     elif alternative == "larger":
-        pvalue = stats.t.sf(tstat, dof)
+        pvalue = t_sf(tstat, dof)
     else:  # alternative == "smaller"
-        pvalue = stats.t.cdf(tstat, dof)
+        pvalue = t_cdf(tstat, dof)
     return tstat, pvalue
 
 
@@ -966,15 +985,15 @@ def _tconfint_generic(mean, std_mean, dof, alpha, alternative):
     mean, std_mean = m.arrays
 
     if alternative == "two-sided":
-        tcrit = stats.t.ppf(1 - alpha / 2.0, dof)
+        tcrit = t_ppf(1 - alpha / 2.0, dof)
         lower = mean - tcrit * std_mean
         upper = mean + tcrit * std_mean
     elif alternative == "larger":
-        tcrit = stats.t.ppf(alpha, dof)
+        tcrit = t_ppf(alpha, dof)
         lower = mean + tcrit * std_mean
         upper = np.full_like(lower, np.inf)[()]
     else:  # alternative == "smaller"
-        tcrit = stats.t.ppf(1 - alpha, dof)
+        tcrit = t_ppf(1 - alpha, dof)
         upper = mean + tcrit * std_mean
         lower = np.full_like(upper, -np.inf)[()]
 
@@ -1037,11 +1056,11 @@ def _zstat_generic(value1, value2, std_diff, alternative, diff=0):
     value1, value2, std_diff, diff = m.arrays
     zstat = np.divide(np.subtract(value1 - value2, diff), std_diff)
     if alternative == "two-sided":
-        pvalue = stats.norm.sf(np.abs(zstat)) * 2
+        pvalue = norm_sf(np.abs(zstat)) * 2
     elif alternative == "larger":
-        pvalue = stats.norm.sf(zstat)
+        pvalue = norm_sf(zstat)
     else:  # alternative == "smaller"
-        pvalue = stats.norm.cdf(zstat)
+        pvalue = norm_cdf(zstat)
     return zstat, pvalue
 
 
@@ -1090,11 +1109,11 @@ def _zstat_generic2(value, std, alternative):
     value, std = m.arrays
     zstat = value / std
     if alternative == "two-sided":
-        pvalue = stats.norm.sf(np.abs(zstat)) * 2
+        pvalue = norm_sf(np.abs(zstat)) * 2
     elif alternative == "larger":
-        pvalue = stats.norm.sf(zstat)
+        pvalue = norm_sf(zstat)
     else:  # alternative == "smaller"
-        pvalue = stats.norm.cdf(zstat)
+        pvalue = norm_cdf(zstat)
     return zstat, pvalue
 
 
@@ -1149,15 +1168,15 @@ def _zconfint_generic(mean, std_mean, alpha, alternative):
     mean, std_mean = m.arrays
 
     if alternative == "two-sided":
-        zcrit = stats.norm.ppf(1 - alpha / 2.0)
+        zcrit = norm_ppf(1 - alpha / 2.0)
         lower = mean - zcrit * std_mean
         upper = mean + zcrit * std_mean
     elif alternative == "larger":
-        zcrit = stats.norm.ppf(alpha)
+        zcrit = norm_ppf(alpha)
         lower = mean + zcrit * std_mean
         upper = np.full_like(lower, np.inf)[()]
     else:  # alternative == "smaller"
-        zcrit = stats.norm.ppf(1 - alpha)
+        zcrit = norm_ppf(1 - alpha)
         upper = mean + zcrit * std_mean
         lower = np.full_like(upper, -np.inf)[()]
 
@@ -1270,8 +1289,9 @@ class CompareMeans:
             assumed to be the same. If ``unequal``, then the variance of
             Welch ttest will be used, and the degrees of freedom are those
             of Satterthwaite if ``use_t`` is True.
-        value : float, optional
-            difference between the means under the Null hypothesis.
+        value : float or array_like, optional
+            difference between the means under the Null hypothesis. A scalar,
+            or one value for each column of the data.
         xname : sequence of str, optional
             Names of the compared means, one for each row of the table. The
             default uses the column names of DataFrames and the names of
@@ -1291,10 +1311,19 @@ class CompareMeans:
         TypeError
             If ``xname`` is not a sequence of str.
         ValueError
-            If ``xname`` does not have one name for each row.
+            If ``xname`` does not have one name for each row, or if ``value``
+            has neither one entry nor one entry for each column.
 
         Notes
         -----
+        The reported coefficient and confidence interval use the restriction
+        ``mean1 - mean2 - value``, which is zero under the null hypothesis.
+
+        .. versionchanged:: 0.16.0
+
+           The confidence interval is that of ``mean1 - mean2 - value``, as
+           the coefficient. It was the interval of ``mean1 - mean2``.
+
         .. versionchanged:: 0.16.0
 
            The rows have the names of pandas data. Before, they were always
@@ -1307,9 +1336,16 @@ class CompareMeans:
            statsmodels 0.18 is released.
         """
         value = _check_complex(value, "value")
+        value = array_like(value, "value", dtype=None, maxdim=1)
 
         d1 = self.d1
         d2 = self.d2
+        k_vars = np.size(d1.mean)
+        if value.shape[0] not in (1, k_vars):
+            raise ValueError(
+                "value must be a scalar or have one entry for each of the "
+                f"{k_vars} columns of the data, but has {value.shape[0]} entries"
+            )
 
         if use_t:
             tstat, pvalue, _ = self.ttest_ind(usevar=usevar, value=value)
@@ -1328,7 +1364,7 @@ class CompareMeans:
         pvalue = np.atleast_1d(pvalue)
         lower = np.atleast_1d(lower)
         upper = np.atleast_1d(upper)
-        conf_int = np.column_stack((lower, upper))
+        conf_int = np.column_stack((lower - value, upper - value))
         params = np.atleast_1d(d1.mean - d2.mean - value)
 
         title = "Test for equality of means"

@@ -5,6 +5,12 @@
   ``cov_naive``, ``cov_robust``, its corrected versions and
   ``standard_errors`` of the GEE models. Use ``iloc`` to select by position,
   for example ``res.mu.iloc[0]``. :pr:`12610`
+- ``mu``, the residuals, ``cov_params_default``, ``cov_naive``,
+  ``cov_robust``, its corrected versions and ``standard_errors`` of
+  ``OrdinalGEE`` and ``NominalGEE`` are Series or DataFrames also if
+  ``endog`` and ``exog`` are arrays, as ``params`` already was. Use ``iloc``
+  to select by position, for example ``res.cov_robust.iloc[0, 0]``.
+  :pr:`12610`
 - ``normalized_cov_params`` is None if it is not available, for example after
   ``GLM.fit_constrained``. It was a DataFrame of NaN with pandas data.
   :pr:`12610`

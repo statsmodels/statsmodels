@@ -31,6 +31,7 @@ from statsmodels.tools._validation import (
     array_like,
     bool_like,
     float_like,
+    is_bool_like,
     string_like,
 )
 from statsmodels.tools.sm_exceptions import (
@@ -350,7 +351,16 @@ class TheilGLS(GLS):
             r_matrix = array_like(r_matrix, "r_matrix", maxdim=2, allow_complex=False)
             r_matrix = np.atleast_2d(r_matrix)
         k_constraints = r_matrix.shape[0]
-        if r_matrix.shape[1] != k_exog or k_constraints == 0:
+        if k_constraints == 0 and r_matrix.shape[1] == k_exog and self._is_sandbox:
+            warnings.warn(
+                "TheilGLS without any restriction, an r_matrix without rows, is "
+                "deprecated and will raise a ValueError in statsmodels 0.18. The "
+                "estimate is that of GLS. Use statsmodels.regression.linear_model."
+                "GLS for a model without restrictions.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+        elif r_matrix.shape[1] != k_exog or k_constraints == 0:
             raise ValueError(
                 "r_matrix must have at least one row and one column for each "
                 f"column of exog ({k_exog}), but it has shape {r_matrix.shape}."
@@ -410,6 +420,15 @@ class TheilGLS(GLS):
         # C with C'C equal to the inverse of sigma_prior
         self._prior_root = self._get_prior_root(sigma_prior)
         self._init_keys.extend(["r_matrix", "q_matrix", "sigma_prior"])
+
+    @property
+    def _is_sandbox(self):
+        # statsmodels.sandbox.regression.penalized.TheilGLS and its subclasses,
+        # which accepted in statsmodels 0.15 some inputs that raise here
+        return any(
+            cls.__module__ == "statsmodels.sandbox.regression.penalized"
+            for cls in type(self).__mro__
+        )
 
     def _match_labels(self, r_matrix):
         """
@@ -569,6 +588,20 @@ class TheilGLS(GLS):
         scale = float_like(scale, "scale", optional=True)
         if scale is not None and not (np.isfinite(scale) and scale > 0):
             raise ValueError("scale must be finite and positive")
+        # the integers 0 and 1, which the deprecated sandbox TheilGLS accepted
+        if (
+            self._is_sandbox
+            and is_bool_like(use_t)
+            and not is_bool_like(use_t, strict=True)
+        ):
+            warnings.warn(
+                f"use_t={use_t} is deprecated and will raise a TypeError in "
+                f"statsmodels 0.18. It is used as {bool(use_t)}. Pass "
+                f"use_t={bool(use_t)} instead.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            use_t = bool(use_t)
         use_t = bool_like(use_t, "use_t", optional=True, strict=True)
 
         unrestricted = self._fit_unrestricted()
@@ -911,7 +944,9 @@ class TheilGLSResults(RegressionResults):
         cov_diff += model.sigma_prior
         cov_inv = np.linalg.pinv(cov_diff, hermitian=True)
         statistic = self.pen_weight * diff @ cov_inv @ diff
-        df = int(np.linalg.matrix_rank(model.sigma_prior))
+        # NumPy 2.0 cannot compute the rank of the empty sigma_prior of the
+        # deprecated sandbox TheilGLS without restrictions
+        df = int(np.linalg.matrix_rank(model.sigma_prior)) if model.k_constraints else 0
         pvalue = stats.chi2.sf(statistic, df)
         return CompatibilityTestResult(float(statistic), float(pvalue), df)
 

@@ -2195,6 +2195,45 @@ def test_predict_with_mismatched_design_matrix_exog():
         res.predict(exog=exog_other, exog_smooth=data["Week"].values)
 
 
+def test_predict_design_matrix_of_other_formula_deprecated():
+    # the columns of the other design matrix have the variables of the formula
+    mgr = FormulaManager()
+    rng = np.random.default_rng(2746)
+    data = pd.DataFrame(
+        {"z": rng.standard_normal(100), "x": np.linspace(0, 1, 100)}
+    )
+    data["y"] = data.z + np.sin(3 * data.x) + rng.normal(0, 0.2, 100)
+    smoother = BSplines(data["x"], df=6, degree=3, constraints="center")
+    model = GLMGam.from_formula("y ~ z", data=data, smoother=smoother, alpha=1)
+    res = model.fit()
+    exog_smooth = data["x"].to_numpy()[:4]
+    expected = res.predict(exog=data.iloc[:4], exog_smooth=exog_smooth)
+    exog_other = mgr.get_matrices("z - 1", data=data.iloc[:4], pandas=True)
+    with pytest.warns(FutureWarning, match="different model specification"):
+        pred = res.predict(exog=exog_other, exog_smooth=exog_smooth)
+    assert_allclose(pred, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("as_list", [False, True])
+def test_predict_object_exog_na_deprecated(as_list):
+    rng = np.random.default_rng(2747)
+    x = np.linspace(0, 1, 100)
+    exog = np.column_stack((np.ones(100), rng.standard_normal(100)))
+    endog = exog @ [1.0, 0.5] + np.sin(3 * x) + rng.normal(0, 0.2, 100)
+    smoother = BSplines(x, df=6, degree=3, constraints="center")
+    res = GLMGam(endog, exog=exog, smoother=smoother, alpha=1).fit()
+    exog_smooth = x[:2]
+    new = np.array([[1.0, pd.NA], [1.0, 0.5]], dtype=object)
+    expected = res.predict(
+        np.array([[1.0, np.nan], [1.0, 0.5]]), exog_smooth=exog_smooth
+    )
+    if as_list:
+        new = new.tolist()
+    with pytest.warns(FutureWarning, match="pd.NA in an object exog"):
+        pred = res.predict(new, exog_smooth=exog_smooth)
+    assert_allclose(pred, expected, rtol=1e-12)
+
+
 @pytest.fixture(params=["patsy", "formulaic"])
 def formula_engine(request, monkeypatch):
     import statsmodels.formula

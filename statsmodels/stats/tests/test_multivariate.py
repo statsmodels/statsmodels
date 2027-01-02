@@ -874,12 +874,77 @@ def test_confint_mvmean_fromstats_ddof(lin_transf):
         confint_mvmean_fromstats(mean, s_cov, nobs, a, 0.1, ddof=2)
 
 
+@pytest.mark.parametrize("simult", [False, True])
+def test_confint_mvmean_fromstats_alpha_array_deprecated(simult):
+    mean, cov = np.array([1.0, 2.0]), np.array([[2.0, 0.5], [0.5, 1.0]])
+    alphas = np.array([0.05, 0.1])
+    with pytest.warns(FutureWarning, match="An array alpha"):
+        low, upp, _ = confint_mvmean_fromstats(
+            mean, cov, 30, alpha=alphas, simult=simult, ddof=1
+        )
+    for i, alpha in enumerate(alphas):
+        expected = confint_mvmean_fromstats(
+            mean, cov, 30, alpha=alpha, simult=simult, ddof=1
+        )
+        assert_allclose(low[i], expected[0][i], rtol=1e-13)
+        assert_allclose(upp[i], expected[1][i], rtol=1e-13)
+
+
+@pytest.mark.parametrize("simult", [False, True])
+def test_confint_mvmean_fromstats_alpha_one_deprecated(simult):
+    mean = np.array([1.0, 2.0])
+    with pytest.warns(FutureWarning, match="alpha=1 is deprecated"):
+        low, upp, values = confint_mvmean_fromstats(
+            mean, np.eye(2), 30, alpha=1, simult=simult, ddof=1
+        )
+    assert_allclose(low, mean, rtol=1e-13)
+    assert_allclose(upp, mean, rtol=1e-13)
+    assert_allclose(values, mean, rtol=1e-13)
+
+
+@pytest.mark.parametrize("lin_transf", [None, np.eye(2)], ids=["none", "eye"])
+def test_confint_mvmean_fromstats_nobs_array_deprecated(lin_transf):
+    mean, cov = np.array([1.0, 2.0]), np.array([[2.0, 0.5], [0.5, 1.0]])
+    nobs = np.array([30, 20])
+    with pytest.warns(FutureWarning, match="An array nobs"):
+        low, upp, _ = confint_mvmean_fromstats(
+            mean, cov, nobs, lin_transf=lin_transf, ddof=1
+        )
+    for i in range(2):
+        expected = confint_mvmean_fromstats(mean, cov, int(nobs[i]), ddof=1)
+        assert_allclose(low[i], expected[0][i], rtol=1e-13)
+        assert_allclose(upp[i], expected[1][i], rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "nobs, kwds",
+    [
+        (np.array([30, 20]), {"simult": True}),
+        (np.array([30, 20]), {"lin_transf": [[1.0, -1.0], [0.0, 1.0]]}),
+        (np.array([30, 1]), {}),
+        (np.array([30, 20, 10]), {}),
+        ([30, 20], {}),
+    ],
+)
+def test_confint_mvmean_fromstats_nobs_array_raises(nobs, kwds):
+    with pytest.raises(TypeError, match="nobs must be float_like"):
+        confint_mvmean_fromstats(np.zeros(2), np.eye(2), nobs, ddof=1, **kwds)
+
+
+def test_cov_oneway_nobs_dict_values():
+    covs = [np.array([[2.0, 0.5], [0.5, 1.0]]), np.array([[1.0, 0.1], [0.1, 3.0]])]
+    res = smmv.test_cov_oneway(covs, {"a": 30, "b": 20}.values())
+    expected = smmv.test_cov_oneway(covs, [30, 20])
+    assert_allclose(res.statistic, expected.statistic, rtol=1e-13)
+    assert_allclose(res.pvalue, expected.pvalue, rtol=1e-13)
+
+
 def test_confint_mvmean_alpha_out_of_range_raises():
     # gh-style regression test: alpha outside (0, 1) previously produced
     # inverted or NaN confidence limits without an error
     mean = np.zeros(2)
     cov = np.eye(2)
-    for alpha in (-0.1, 0.0, 1.0, 1.5):
+    for alpha in (-0.1, 0.0, 1.5, np.array([0.05, 1.5]), np.array([0.0, 0.05])):
         with pytest.raises(ValueError, match="alpha must be in the range"):
             confint_mvmean_fromstats(
                 mean, cov, 30, lin_transf=np.eye(2), alpha=alpha

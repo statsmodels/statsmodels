@@ -6,7 +6,7 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
-from scipy import linalg, stats
+from scipy import linalg, sparse, stats
 
 from statsmodels import robust
 import statsmodels.robust.covariance as robcov
@@ -39,6 +39,19 @@ def test_mahalanobis():
     assert_allclose(d3, 0.5 * d1, rtol=1e-10)
     d4 = robcov.mahalanobis(x, cov_inv=2 * np.eye(3))
     assert_allclose(d4, 2 * d1, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "container", [sparse.csr_matrix, sparse.coo_matrix, sparse.csc_array]
+)
+def test_mahalanobis_sparse_cov_inv_deprecated(container):
+    x = np.random.default_rng(12345).standard_normal((10, 3))
+    cov_inv = np.diag([1.0, 2.0, 4.0])
+    with pytest.warns(FutureWarning, match="sparse cov_inv is deprecated") as rec:
+        d = robcov.mahalanobis(x, cov_inv=container(cov_inv))
+    assert rec[0].filename == __file__
+    assert type(d) is np.ndarray
+    assert_allclose(d, (x**2) @ [1.0, 2.0, 4.0], rtol=1e-12)
 
 
 def test_mahalanobis_requires_cov():
@@ -256,6 +269,42 @@ def test_cov_tyler_zero_row_raises(normalize, maxiter, rows):
     x[rows] = [0.0, 0.0, 1.0]
     res = robcov.cov_tyler(x, normalize="trace", maxiter=maxiter)
     assert_allclose(np.trace(res.cov), 3, rtol=1e-12)
+
+
+@pytest.mark.parametrize("start_cov", [None, np.diag([1.0, 2.0, 4.0])])
+@pytest.mark.parametrize("normalize", [False, None, "trace", "det"])
+def test_cov_tyler_zero_row_maxiter_zero_deprecated(normalize, start_cov):
+    # no iteration, so that the weights of the rows of zeros are not used
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy().copy()
+    x[7] = 0
+    expected = start_cov
+    if expected is None:
+        expected = np.diag(robscale.mad(x, center=0) ** 2)
+    if normalize == "trace":
+        expected = expected * 3 / np.trace(expected)
+    elif normalize == "det":
+        expected = expected / np.linalg.det(expected) ** (1 / 3)
+    with pytest.warns(FutureWarning, match="Rows of zeros in data") as rec:
+        res = robcov.cov_tyler(x, start_cov=start_cov, normalize=normalize, maxiter=0)
+    assert rec[0].filename == __file__
+    assert res.n_iter == 0
+    assert_allclose(res.cov, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "zero, normalize",
+    [
+        (1, "normal"),
+        (1, "weights"),
+        # the mad is zero, so that the starting matrix is zero
+        (50, False),
+    ],
+)
+def test_cov_tyler_zero_row_maxiter_zero_raises(zero, normalize):
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy().copy()
+    x[:zero] = 0
+    with pytest.raises(ValueError, match=rf"data has {zero} row\(s\) of zeros"):
+        robcov.cov_tyler(x, normalize=normalize, maxiter=0)
 
 
 def test_cov_tyler_array_like():
@@ -1082,9 +1131,51 @@ def test_covm_fit_start_values_array_like():
 
 
 @pytest.mark.parametrize(
+    "start_mean, full",
+    [
+        (1, [1.0, 1.0, 1.0]),
+        (np.float64(1.5), [1.5, 1.5, 1.5]),
+        ([[1.0, 2.0, 1.5]], [1.0, 2.0, 1.5]),
+        (pd.DataFrame([[1.0, 2.0, 1.5]]), [1.0, 2.0, 1.5]),
+    ],
+)
+def test_covm_fit_start_mean_broadcast_deprecated(start_mean, full):
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy()
+    mod = robcov.CovM(x)
+    with pytest.warns(FutureWarning, match="start_mean with shape") as rec:
+        res = mod.fit(start_mean=start_mean)
+    assert rec[0].filename == __file__
+    expected = mod.fit(start_mean=full)
+    assert_allclose(res.mean, expected.mean, rtol=1e-13)
+    assert_allclose(res.cov, expected.cov, rtol=1e-13)
+
+    with pytest.warns(FutureWarning, match="start_mean with shape"):
+        res0 = mod.fit(start_mean=start_mean, maxiter=0)
+    assert_allclose(res0.mean, full, rtol=1e-15)
+
+
+@pytest.mark.parametrize("start_mean", [0.3, np.array(0.3), [0.3], [[0.3]]])
+def test_covm_fit_start_mean_one_variable(start_mean):
+    # these are valid for one variable and do not warn
+    x = dta_hbk[["X1"]].to_numpy()
+    mod = robcov.CovM(x)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        res = mod.fit(start_mean=start_mean)
+    assert_allclose(res.mean, mod.fit(start_mean=[0.3]).mean, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
     "kwds, error, match",
     [
         ({"start_mean": np.zeros(2)}, ValueError, "start_mean"),
+        ({"start_mean": [1.5]}, ValueError, "start_mean"),
+        ({"start_mean": "0"}, ValueError, "start_mean"),
+        ({"start_mean": np.complex128(1 + 2j)}, ValueError, "start_mean"),
+        ({"start_mean": np.array([[1 + 2j, 1, 1]])}, ValueError, "start_mean"),
+        ({"start_mean": np.zeros((2, 3))}, ValueError, "start_mean"),
+        ({"start_mean": np.nan}, ValueError, "start_mean"),
+        ({"start_mean": np.inf}, ValueError, "start_mean"),
         ({"start_shape": np.eye(2)}, ValueError, "start_shape"),
         ({"start_scale": "1"}, TypeError, "start_scale"),
         ({"maxiter": 2.5}, TypeError, "maxiter"),
@@ -1534,6 +1625,21 @@ def test_covdet_breakdown_point_invalid(cov_class, bp):
         cov_class(x, breakdown_point=bp)
 
 
+@pytest.mark.parametrize("cov_class", [robcov.CovDetS, robcov.CovDetMM])
+def test_covdet_breakdown_point_none_deprecated(cov_class):
+    x = np.random.default_rng(0).standard_normal((30, 3))
+    with pytest.warns(FutureWarning, match="breakdown_point=None") as rec:
+        mod = cov_class(x, breakdown_point=None)
+    assert len(rec) == 1
+    assert rec[0].filename == __file__
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        res = mod.fit()
+    expected = cov_class(x).fit()
+    assert_allclose(res.mean, expected.mean, rtol=1e-13)
+    assert_allclose(res.cov, expected.cov, rtol=1e-13)
+
+
 def test_covdet_breakdown_point_not_float():
     x = np.random.default_rng(0).standard_normal((30, 3))
     with pytest.raises(TypeError, match="breakdown_point"):
@@ -1561,6 +1667,13 @@ def test_covdet_breakdown_point_no_solution(monkeypatch):
     msg = r"breakdown_point=0.25 and k_vars=3"
     with pytest.raises(ValueError, match=msg):
         robcov.CovDetS(x, breakdown_point=0.25)
+
+
+@pytest.mark.parametrize("shrinkage_factor", [False, True, np.False_])
+def test_cov_tyler_regularized_bool_shrinkage_raises(shrinkage_factor):
+    x = dta_hbk[["X1", "X2", "X3"]].to_numpy()
+    with pytest.raises(TypeError, match="shrinkage_factor must be float_like"):
+        robcov.cov_tyler_regularized(x, shrinkage_factor=shrinkage_factor)
 
 
 def test_cov_tyler_regularized_n_iter():

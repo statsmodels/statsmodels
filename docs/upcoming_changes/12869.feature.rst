@@ -1,0 +1,6 @@
+- ``coint_johansen`` and ``select_coint_rank`` have the argument
+  ``deterministic``, which selects one of the five cases of Johansen with the
+  same values as in ``VECM``. The cases with a constant or a linear trend
+  within the cointegration relation, ``"ci"`` and ``"coli"``, and the one with
+  a linear trend outside it, ``"colo"``, were not available before.
+  :pr:`12869`

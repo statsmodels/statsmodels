@@ -146,8 +146,9 @@ def test_predict_distribution_poisson_mle():
         model.predict_distribution(model.exog)
     with pytest.raises(ValueError, match="params is required to have ndim 1"):
         model.predict_distribution(params=np.column_stack([res.params] * 2))
-    with pytest.raises(ValueError, match="exog must have ndim <= 2"):
-        model.predict_distribution(exog_new[None], res.params)
+    with pytest.warns(FutureWarning, match="exog with more than 2 dimensions"):
+        dist = model.predict_distribution(exog_new[None], res.params)
+    assert_allclose(dist.mean(), mu_new[None], rtol=1e-13)
     with pytest.raises(TypeError, match="transform must be a bool"):
         res.predict_distribution(transform=np.array([True, False]))
 

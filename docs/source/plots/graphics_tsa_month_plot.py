@@ -11,4 +11,4 @@ dates = pd.to_datetime(
 
 dta.index = pd.DatetimeIndex(list(dates), freq="MS")
 dta.name = "temp"
-fig = sm.graphics.tsa.month_plot(dta)
+fig = sm.graphics.tsa.month_plot(dta, ylabel="temp")

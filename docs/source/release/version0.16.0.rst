@@ -1773,9 +1773,9 @@ Intervals, tuning parameters and shapes
 Time series
 -----------
 
-- ``nlags`` has to be non-negative in ``pacf``, ``kpss`` and
-  ``levinson_durbin``, and smaller than the number of observations in ``acf``
-  and ``acorr_breusch_godfrey``. ``ccf`` checks ``nlags`` against the number
+- ``nlags`` has to be non-negative in ``acf``, ``pacf``, ``kpss`` and
+  ``levinson_durbin``, and smaller than the number of observations in
+  ``acorr_breusch_godfrey``. ``ccf`` checks ``nlags`` against the number
   of observations, ``acovf`` requires a non-negative ``nlag``,
   ``levinson_durbin`` raises if fewer autocovariances than lags are available,
   ``nobs`` of ``arma_acovf`` has to be positive and ``nobs`` of ``q_stat``
@@ -1789,7 +1789,7 @@ Time series
   have to be non-negative. :pr:`10353`, :pr:`10322`, :pr:`10339`,
   :pr:`10429`
 - ``period`` of ``seasonal_decompose`` and ``ThetaModel`` has to be at least
-  2, ``order`` of ``detrend`` has to be non-negative, ``lamb`` of ``hpfilter``
+  1, ``order`` of ``detrend`` has to be non-negative, ``lamb`` of ``hpfilter``
   has to be positive, ``bkfilter`` requires ``low < high`` and more than
   ``2 * K`` observations, and ``cffilter`` requires ``low < high``.
   :pr:`10309`, :pr:`10359`, :pr:`10323`, :pr:`10305`, :pr:`10304`

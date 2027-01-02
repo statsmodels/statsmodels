@@ -2076,3 +2076,32 @@ def test_influence_plot_labels_inside(close_figures):
         assert extent.x1 <= fig.bbox.x1
     # the label ends at the point instead of starting there
     assert labels[index[3]].get_ha() == "right"
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_plot_fit_y_true_columns_deprecated(reg_data, close_figures):
+    d = reg_data
+    mean = d.exog @ np.array([1.0, 1.0, -0.5, 0.25])
+    curves = np.column_stack([mean, -mean])
+    with pytest.warns(FutureWarning, match="2-d y_true with several columns"):
+        fig = plot_fit(d.res, 1, y_true=curves, vlines=False)
+    order = np.argsort(d.exog[:, 1])
+    x1 = d.exog[order, 1]
+    # the observations, one line for each column and the fitted values
+    lines = fig.axes[0].lines
+    assert len(lines) == 4
+    for line, yvals in zip(lines[1:3], [mean, -mean], strict=True):
+        assert_allclose(line.get_xydata(), np.column_stack([x1, yvals[order]]))
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("name", ["horiz", "vert"])
+def test_abline_empty_str_deprecated(close_figures, name):
+    expected = len(abline_plot(intercept=0.0, slope=1.0).axes[0].lines)
+    with pytest.warns(FutureWarning, match=f"An empty string as {name} is"):
+        fig = abline_plot(intercept=0.0, slope=1.0, **{name: ""})
+    assert len(fig.axes[0].lines) == expected
+    with pytest.raises(ValueError, match="could not convert string"):
+        abline_plot(intercept=0.0, slope=1.0, **{name: "1 2"})

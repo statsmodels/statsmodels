@@ -75,6 +75,12 @@ class TLinearModel(GenericLikelihoodModel):
     The parameters are the regression coefficients, followed by the degrees
     of freedom (unless `fix_df` is given) and the scale of the t
     distribution. The scale is not the standard deviation of the errors.
+
+    .. versionchanged:: 0.16.0
+
+       The standard errors are corrected for regressors with large values,
+       for example income in dollars. The numerical derivatives used steps
+       that did not depend on the units of exog.
     """
 
     def initialize(self):

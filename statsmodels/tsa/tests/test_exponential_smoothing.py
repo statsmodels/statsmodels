@@ -793,6 +793,69 @@ def test_initialization_simple_seasonal_with_trend(trend):
     assert_allclose(initial_trend, 1.0)
 
 
+@pytest.mark.parametrize("m", [4, 7, 12])
+def test_initialization_heuristic_seasonal_level(m):
+    # On a noise-free series the level before the first observation is 100. It
+    # was m // 2 periods of the trend too high
+    season = np.arange(m) - (m - 1) / 2
+    endog = 100 + 2.0 * np.arange(1, 10 * m + 1) + np.tile(season, 10)
+    kwargs = dict(seasonal_periods=m, initialization_method="heuristic")
+    model = ETSModel(endog, trend="add", seasonal="add", **kwargs)
+    assert_allclose(model.initial_level, 100, rtol=1e-10)
+    assert_allclose(model.initial_trend, 2, rtol=1e-10)
+    assert_allclose(model.initial_seasonal, season, rtol=1e-10)
+    res = model.smooth([0.3, 0.1, 0.1])
+    assert_allclose(res.fittedvalues, endog, rtol=1e-10)
+
+    model = holtwinters.ExponentialSmoothing(
+        endog, trend="add", seasonal="add", **kwargs
+    )
+    res = model.fit()
+    assert_allclose(res.params["initial_level"], 100, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "endog, expected",
+    [
+        # forecast 9.1.0 (R 4.6.2): forecast:::initstate(y, "M", "N")
+        # uspop: the fallback on the first two observations
+        (
+            [3.93, 5.31, 7.24, 9.64, 12.9, 17.1, 23.2, 31.4, 39.8, 50.2, 62.9,
+             76, 92, 105.7, 122.8, 131.7, 151.3, 179.3, 203.2],
+            [3.93, 1.35114503816794],
+        ),
+        (10 * 1.2 ** np.arange(1, 41), [3.89063794476921, 1.77829821138438]),
+        (100 * 1.02 ** np.arange(1, 41), [99.57782623803048, 1.02172417140832]),
+    ],
+    ids=["uspop", "fast_growth", "slow_growth"],
+)
+def test_initialization_heuristic_mul_trend_r(endog, expected):
+    model = ETSModel(
+        np.asarray(endog), trend="mul", initialization_method="heuristic"
+    )
+    actual = [model.initial_level, model.initial_trend]
+    assert_allclose(actual, expected, rtol=1e-10)
+
+
+def test_initialization_heuristic_mul_trend_seasonal_fallback():
+    # The line through the moving average of fast growing data is negative
+    # near the start. The moving average of 10 * 1.2**t is a multiple of it
+    endog = 10 * 1.2 ** np.arange(1, 49)
+    model = ETSModel(
+        endog,
+        trend="mul",
+        seasonal="mul",
+        seasonal_periods=4,
+        initialization_method="heuristic",
+    )
+    weights = [0.125, 0.25, 0.25, 0.25, 0.125]
+    factor = np.dot(weights, 1.2 ** np.arange(-2, 3))
+    assert_allclose(model.initial_trend, 1.2, rtol=1e-10)
+    # the level and trend of the first two values of the moving average, which
+    # starts in the third period
+    assert_allclose(model.initial_level, 10 * 1.2 * factor, rtol=1e-10)
+
+
 def test_initialization_heuristic(oildata):
     model_estimated = ETSModel(
         oildata,
@@ -3475,7 +3538,12 @@ def test_t_test_wald_test_constraints(use_pandas):
     expected = 2 * scipy.stats.t.sf(np.abs(diff / (2 * sd)), res.df_resid)
     assert_allclose(t_test.pvalue, expected, rtol=1e-10)
     wald_test = res.wald_test(
-        constraint, cov_p=4 * cov, use_f=True, df_constraints=4, scalar=False
+        constraint,
+        cov_p=4 * cov,
+        use_f=True,
+        df_constraints=4,
+        scalar=False,
+        flat=True,
     )
     assert np.shape(wald_test.fvalue) == np.shape(wald_test.pvalue) == (1,)
     assert_allclose(wald_test.fvalue, wald / 16, rtol=1e-10)
@@ -3775,6 +3843,31 @@ def test_dynamic_date_before_start():
     predict = res.predict(start=45, end=50, dynamic=False)
     assert_allclose(predict, forecast.iloc[5:], rtol=1e-13)
     pd.testing.assert_index_equal(predict.index, forecast.index[5:])
+
+
+@pytest.mark.parametrize("use_pandas", [False, True])
+@pytest.mark.parametrize(
+    "start, dynamic",
+    # The dynamic observations are 40, the first after the sample, and 41
+    [(42, -2), (42, -1), (45, "2003-05-01")],
+    ids=["first", "second", "date"],
+)
+def test_dynamic_before_start_after_sample_deprecated(use_pandas, start, dynamic):
+    # The forecasts after the sample do not depend on a dynamic observation
+    # that is also after the sample
+    if isinstance(dynamic, str) and not use_pandas:
+        pytest.skip("a date needs a date index")
+    res = _dynamic_results(use_pandas)
+    expected = res.forecast(50 - 40)[start - 40 : 48 - 40]
+    match = "A dynamic before start is deprecated"
+    with pytest.warns(FutureWarning, match=match):
+        pred = res.predict(start=start, end=47, dynamic=dynamic)
+    assert_allclose(pred, expected, rtol=1e-13)
+    with pytest.warns(FutureWarning, match=match):
+        predicted_mean = res.get_prediction(
+            start=start, end=47, dynamic=dynamic
+        ).predicted_mean
+    assert_allclose(predicted_mean, expected, rtol=1e-13)
 
 
 @pytest.mark.parametrize("how", ["fix_params", "fit_constrained"])
@@ -4662,3 +4755,13 @@ def test_fit_data_units_optimizer_output(noisy_seasonal):
     assert_allclose(
         res.mle_retvals["gopt"][2], -model.score(res.params)[2] / model.nobs, rtol=1e-3
     )
+
+
+def test_state_names(austourists):
+    res = ETSModel(austourists, trend="add", seasonal="add", seasonal_periods=4).fit(
+        disp=False
+    )
+
+    assert res.level.name == "level"
+    assert res.slope.name == "trend"
+    assert res.season.name == "seasonal"

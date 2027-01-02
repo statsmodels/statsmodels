@@ -140,13 +140,19 @@ def add_constant(data, prepend=True, has_constant="skip"):
        `has_constant` is checked, and is not case-sensitive, for an ndarray
        as for pandas input. Any value other than 'raise' or 'skip' used to
        add a constant to an ndarray, as 'add' does.
+
+    .. deprecated:: 0.16.0
+
+       For an ndarray without a constant column, on which `has_constant` has
+       no effect, an invalid `has_constant` gives a ``FutureWarning``. It will
+       raise a ``ValueError``, or a ``TypeError`` if it is not a str, in
+       statsmodels 0.18.
     """
-    has_constant = string_like(
-        has_constant, "has_constant", options=("raise", "add", "skip")
-    )
+    options = ("raise", "add", "skip")
     if _is_using_pandas(data, None):
         from statsmodels.tsa.tsatools import add_trend
 
+        has_constant = string_like(has_constant, "has_constant", options=options)
         return add_trend(data, trend="c", prepend=prepend, has_constant=has_constant)
 
     # Special case for NumPy
@@ -161,6 +167,7 @@ def add_constant(data, prepend=True, has_constant="skip"):
     is_nonzero_const = np.max(x, axis=0) == np.min(x, axis=0)
     is_nonzero_const &= np.all(x != 0.0, axis=0)
     if is_nonzero_const.any():
+        has_constant = string_like(has_constant, "has_constant", options=options)
         if has_constant == "skip":
             return x
         elif has_constant == "raise":
@@ -170,6 +177,16 @@ def add_constant(data, prepend=True, has_constant="skip"):
                 columns = np.arange(x.shape[1])
                 cols = ",".join([str(c) for c in columns[is_nonzero_const]])
                 raise ValueError(f"Column(s) {cols} are constant.")
+    elif not (isinstance(has_constant, str) and has_constant.lower() in options):
+        # without a constant column, has_constant does not change the result
+        error = "ValueError" if isinstance(has_constant, str) else "TypeError"
+        warnings.warn(
+            f"has_constant={has_constant!r} is deprecated and will raise a "
+            f"{error} in statsmodels 0.18. It has no effect, since data has no "
+            "constant column. Pass 'raise', 'add' or 'skip' instead.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
 
     x = [np.ones(x.shape[0]), x]
     x = x if prepend else x[::-1]

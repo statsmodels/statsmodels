@@ -370,6 +370,19 @@ def test_scale_transform_invalid_transform_message():
     assert_allclose(scale_transform(x, transform="identity"), x - 2.0)
 
 
+@pytest.mark.parametrize("transform", ["abs", "identity"])
+def test_scale_transform_center_false_deprecated(transform):
+    # False was used as the center 0
+    x = np.array([-1.0, 2.0, 4.0])
+    with pytest.warns(FutureWarning, match="center=False is deprecated"):
+        res = smo.scale_transform(x, center=False, transform=transform)
+    assert_equal(res, smo.scale_transform(x, center=0.0, transform=transform))
+    assert not np.shares_memory(res, x)
+    for center in [True, np.False_]:
+        with pytest.raises(ValueError, match="center should be median"):
+            smo.scale_transform(x, center=center)
+
+
 class TestTrimmedRAnova:
 
     @classmethod

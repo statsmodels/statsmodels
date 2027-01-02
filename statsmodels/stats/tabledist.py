@@ -47,6 +47,12 @@ class TableDist:
         used above max_nobs. Must not be larger than max_nobs. A value below
         max(size) requires asymptotic.
 
+        .. deprecated:: 0.16.0
+
+           A value larger than max_nobs gives a ``FutureWarning`` and will
+           raise a ``ValueError`` in statsmodels 0.18. The table is used up to
+           min_nobs.
+
         .. versionchanged:: 0.16.0
 
            The default is max_nobs instead of max(size), which ignored a
@@ -54,6 +60,12 @@ class TableDist:
     max_nobs : int, optional
         Maximum number of observations to use the tabular distribution. If not
         provided, uses max(size).
+
+        .. deprecated:: 0.16.0
+
+           Without asymptotic and min_nobs, the table is used for a sample
+           size between max_nobs and max(size) with a ``FutureWarning``. This
+           will raise a ``ValueError`` in statsmodels 0.18.
 
     Notes
     -----
@@ -109,14 +121,19 @@ class TableDist:
 
         self.max_nobs = max_size if max_nobs is None else max_nobs
         self.min_nobs = self.max_nobs if min_nobs is None else min_nobs
+        self._min_nobs_given = min_nobs is not None
         if self.max_nobs > max_size:
             raise ValueError("max_nobs > max(size)")
         if self.min_nobs > max_size:
             raise ValueError("min_nobs > max(size)")
         if self.min_nobs > self.max_nobs:
-            raise ValueError(
-                f"min_nobs ({self.min_nobs}) > max_nobs ({self.max_nobs}). "
-                "min_nobs must not be larger than max_nobs."
+            warnings.warn(
+                f"min_nobs ({self.min_nobs}) > max_nobs ({self.max_nobs}) is "
+                "deprecated and will raise a ValueError in statsmodels 0.18. "
+                "The table is used up to min_nobs, a larger n up to max(size) "
+                "raises. Use min_nobs <= max_nobs.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
 
     @cache_readonly
@@ -182,8 +199,25 @@ class TableDist:
             cv = ([p(n) for p in self.polyn])
             if n > self.min_nobs:
                 if self.asymptotic is None:
-                    raise ValueError("n is above min_nobs and no asymptotic "
-                                     "distribution is provided")
+                    if self._min_nobs_given:
+                        raise ValueError("n is above min_nobs and no "
+                                         "asymptotic distribution is provided")
+                    # min_nobs is max_nobs, n is in the table above max_nobs
+                    warnings.warn(
+                        "n above max_nobs without an asymptotic distribution "
+                        "is deprecated and will raise a ValueError in "
+                        "statsmodels 0.18. The table is used. Omit max_nobs "
+                        "to use the table up to max(size).",
+                        FutureWarning,
+                        stacklevel=_stacklevel_outside_statsmodels(),
+                    )
+                    return cv
+                if self.min_nobs > self.max_nobs:
+                    raise ValueError(
+                        f"min_nobs ({self.min_nobs}) > max_nobs "
+                        f"({self.max_nobs}), there are no critical values for "
+                        f"n={n}"
+                    )
                 # weight of the asymptotic critical values, 1 from max_nobs on
                 # (also when max_nobs equals min_nobs)
                 if n >= self.max_nobs:

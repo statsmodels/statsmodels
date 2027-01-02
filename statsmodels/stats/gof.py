@@ -19,10 +19,12 @@ changes
 
 '''
 from typing import NamedTuple
+import warnings
 
 import numpy as np
 from scipy import special, stats
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
@@ -31,6 +33,7 @@ from statsmodels.tools._validation import (
     string_like,
 )
 from statsmodels.tools._validation.validation import _check_complex
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def _match_bins(x, y, names, func, mixed_axis=1):
@@ -86,6 +89,13 @@ def powerdiscrepancy(observed, expected, lambd=0.0, axis=0, ddof=0):
            an error. An ``expected`` that does not broadcast to the shape of
            ``observed`` raises a ValueError. It returned statistics for
            series that ``observed`` does not have.
+
+        .. deprecated:: 0.16.0
+
+           A 2-d ``expected`` with several series for the single series of a
+           2-d ``observed`` compares each of them with ``observed``, with a
+           ``FutureWarning``. It will raise a ``ValueError`` in statsmodels
+           0.18.
     lambd : float or {'loglikeratio', 'freeman_tukey', 'pearson', 'modified_loglikeratio', 'cressie_read'}, optional
         * float : exponent `a` for power discrepancy
         * 'loglikeratio': a = 0
@@ -263,7 +273,7 @@ def powerdiscrepancy(observed, expected, lambd=0.0, axis=0, ddof=0):
         e = np.atleast_2d(e)
         if axis == 0:
             e = e.T
-    _check_expected_shape(o, e, ["observed", "expected"])
+    _check_expected_shape(o, e, ["observed", "expected"], axis)
 
     if np.allclose(np.sum(e, axis=axis), 1, rtol=1e-8, atol=0):
         e = nt * e
@@ -446,6 +456,11 @@ def gof_binning_discrete(rvs, distfn, arg, nsupp=20):
         find bins with equal weights. depending on the distribution, the
         actual number of bins can be smaller.
 
+        .. deprecated:: 0.16.0
+
+           A non-integer float larger than 1 gives a ``FutureWarning``. It
+           will raise a ``TypeError`` in statsmodels 0.18.
+
     Returns
     -------
     freq : ndarray
@@ -507,7 +522,20 @@ def gof_binning_discrete(rvs, distfn, arg, nsupp=20):
     """
 
     rvs = _check_complex(rvs, "rvs")
-    nsupp = int_like(nsupp, "nsupp")
+    if (
+        isinstance(nsupp, (float, np.floating))
+        and 1 < nsupp < np.inf
+        and not nsupp.is_integer()
+    ):
+        warnings.warn(
+            "A non-integer nsupp is deprecated and will raise a TypeError in "
+            "statsmodels 0.18. The minimum probability of a bin is 1 / nsupp. "
+            "Pass an integer nsupp instead.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+    else:
+        nsupp = int_like(nsupp, "nsupp", bool_deprecated=True)
     if nsupp < 1:
         raise ValueError(f"nsupp must be an integer >= 1, got {nsupp}")
 
@@ -594,15 +622,32 @@ class ChisquareResult(NamedTuple):
     distribution: str
 
 
-def _check_expected_shape(observed, expected, names):
+def _check_expected_shape(observed, expected, names, axis):
     """
     Raise if broadcasting the expected values adds series to the observed
 
-    Shapes that do not broadcast are left to the caller.
+    Shapes that do not broadcast are left to the caller. Several expected
+    series for the single series of a 2-d observed only give a FutureWarning.
+    The bins of each series are in axis.
     """
     # the trailing dimensions are aligned, as in broadcasting
     dims = zip(observed.shape[::-1], expected.shape[::-1], strict=False)
     if expected.ndim > observed.ndim or any(n_o == 1 < n_e for n_o, n_e in dims):
+        if (
+            observed.ndim == expected.ndim == 2
+            and observed.shape[1 - axis] == 1
+            and observed.shape[axis] == expected.shape[axis] > 1
+        ):
+            warnings.warn(
+                f"{names[1]} with more than one series for a single series in "
+                f"{names[0]} is deprecated and will raise a ValueError in "
+                f"statsmodels 0.18. Each series of {names[1]} is compared with "
+                f"{names[0]}. Repeat {names[0]} instead, for example with "
+                f"np.broadcast_to({names[0]}, {names[1]}.shape).",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            return
         raise ValueError(
             f"{names[1]} with shape {expected.shape} does not broadcast to the "
             f"shape {observed.shape} of {names[0]}"
@@ -639,6 +684,13 @@ def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
            raised a ValueError before. An ``f_exp`` that does not broadcast to
            the shape of ``f_obs`` raises a ValueError. It returned statistics
            for samples that ``f_obs`` does not have.
+
+        .. deprecated:: 0.16.0
+
+           A 2-d ``f_exp`` with several columns for a 2-d ``f_obs`` with one
+           column compares each of them with ``f_obs``, with a
+           ``FutureWarning``. It will raise a ``ValueError`` in statsmodels
+           0.18.
     value : float, optional
         Value of the effect size under the null hypothesis.
     ddof : int, optional
@@ -692,7 +744,7 @@ def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
         f_exp = np.broadcast_to(nobs / float(n_bins), f_obs.shape)
 
     f_exp = array_like(f_exp, "f_exp", dtype=np.floating)
-    _check_expected_shape(f_obs, f_exp, ["f_obs", "f_exp"])
+    _check_expected_shape(f_obs, f_exp, ["f_obs", "f_exp"], 0)
 
     df = n_bins - 1 - ddof
     chisq = ((f_obs - f_exp)**2 / f_exp).sum(0)
@@ -870,3 +922,12 @@ def chisquare_effectsize(probs0, probs1, correction=None, cohen=True, axis=0):
         return np.sqrt(d2)
     else:
         return d2
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "lrange": "statsmodels.compat.python:lrange",
+    },
+)

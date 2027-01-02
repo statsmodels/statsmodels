@@ -18,6 +18,7 @@ import warnings
 import numpy as np
 from scipy import special
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.sandbox.distributions.multivariate import (  # noqa: F401
     _mvstdtprob,
     mvstdtprob,
@@ -1183,3 +1184,14 @@ def quad2d(func=lambda x: 1, lower=(-10, -10), upper=(10, 10)):
     from scipy.integrate import dblquad
 
     return dblquad(fun, lower[0], upper[0], lambda y: lower[1], lambda y: upper[1])
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "np_log": "numpy:log",
+        "np_pi": "numpy:pi",
+        "sps_gamln": "scipy.special:gammaln",
+    },
+)

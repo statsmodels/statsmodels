@@ -11,6 +11,7 @@ import warnings
 
 import numpy as np
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.gam.smooth_basis import GenericSmoothers, UnivariateGenericSmoother
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
@@ -459,3 +460,15 @@ class MultivariateGAMCVPath:
 
         self.alpha_cv = self.alphas_grid[np.argmin(self.cv_error)]
         return self
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "with_metaclass": (
+            "statsmodels.compat.python:_with_metaclass",
+            "Use the metaclass argument of the class statement instead.",
+        ),
+    },
+)

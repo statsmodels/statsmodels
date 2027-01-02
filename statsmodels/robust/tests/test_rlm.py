@@ -1026,3 +1026,73 @@ class TestGetPrediction:
         with option_context("future.match_labels", True):
             with pytest.raises(ValueError, match="different labels"):
                 res.get_prediction(other)
+
+
+@pytest.mark.parametrize("cov", ["H1", "H2", "H3"])
+@pytest.mark.parametrize("c", [2.0, 2.795])
+def test_bse_trimmed_mean_normal(c, cov):
+    # The asymptotic variance of the trimmed mean M-estimator of location with
+    # standard normal errors is 1 / (P - 2 c pdf(c)), P = Prob(|z| <= c). The
+    # data are the quantiles of the normal distribution.
+    nobs = 20001
+    endog = stats.norm.ppf((np.arange(nobs) + 0.5) / nobs)
+    res = RLM(endog, np.ones(nobs), M=norms.TrimmedMean(c)).fit(cov=cov)
+    denom = 2 * stats.norm.cdf(c) - 1 - 2 * c * stats.norm.pdf(c)
+    expected = res.scale * np.sqrt(1 / denom / nobs)
+    # rtol: the scale and the fraction of observations within c are estimates
+    assert_allclose(res.bse, [expected], rtol=1e-3)
+
+
+@pytest.mark.parametrize("cov", ["H1", "H2", "H3"])
+@pytest.mark.parametrize("c", [2.0, 2.795])
+def test_bse_trimmed_mean_kernel(c, cov):
+    # The asymptotic standard error for t(4) errors, with the density of the
+    # errors. The data are the quantiles of the t distribution.
+    nobs = 20001
+    dist = stats.t(4)
+    endog = dist.ppf((np.arange(nobs) + 0.5) / nobs)
+    mad = dist.ppf(0.75) / stats.norm.ppf(0.75)
+    dist = stats.t(4, scale=1 / mad)
+    denom = dist.cdf(c) - dist.cdf(-c) - 2 * c * dist.pdf(c)
+    var_psi = dist.expect(lambda z: z**2, lb=-c, ub=c)
+    expected = mad * np.sqrt(var_psi / nobs) / denom
+
+    mod = RLM(endog, np.ones(nobs), M=norms.TrimmedMean(c))
+    res = mod.fit(cov=cov, jump_density="kernel")
+    # rtol: the bias of the kernel density estimate
+    assert_allclose(res.bse, [expected], rtol=1e-2)
+    # the normal density is too small in the tails
+    assert mod.fit(cov=cov).bse[0] < 0.99 * expected
+
+
+def test_jump_density_no_jumps():
+    data = sm.datasets.stackloss.load()
+    mod = RLM(data.endog, sm.add_constant(data.exog))
+    res = mod.fit(jump_density="kernel")
+    assert_allclose(res.bse, mod.fit().bse, rtol=1e-13)
+    with pytest.raises(ValueError, match="jump_density"):
+        mod.fit(jump_density="uniform")
+
+
+def test_bse_trimmed_mean_kernel_nan():
+    # Two groups of residuals next to the cutoffs
+    x = np.linspace(-0.05, 0.05, 80)
+    endog = np.concatenate([x, 1.59 + x[::8] / 10, -1.59 - x[::8] / 10])
+    mod = RLM(endog, np.ones(100), M=norms.TrimmedMean(1.6))
+    res = mod.fit(start_scale=1.0, update_scale=False, jump_density="kernel")
+    assert np.isnan(res.bse).all()
+
+
+@pytest.mark.parametrize("jump_density", ["normal", "kernel"])
+@pytest.mark.parametrize("c", [2.0, 2.795])
+def test_aicr_trimmed_mean(c, jump_density):
+    # With normal errors, E(psi**2) = E(psi') = P(|z| <= c) - 2 c pdf(c) if the
+    # jumps of psi are included, so the penalty is 2 for each parameter. The
+    # data are the quantiles of the normal distribution.
+    nobs = 20001
+    endog = stats.norm.ppf((np.arange(nobs) + 0.5) / nobs)
+    mod = RLM(endog, np.ones(nobs), M=norms.TrimmedMean(c))
+    res = mod.fit(jump_density=jump_density)
+    penalty = res.aicr - 2 * mod.M.rho(res.sresid).sum()
+    # rtol: the bias of the kernel density estimate
+    assert_allclose(penalty, 2, rtol=1e-2)
