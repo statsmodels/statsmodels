@@ -1436,6 +1436,8 @@ class CountModel(DiscreteModel):
             exposure=exposure,
             **kwargs,
         )
+        if np.any(self.endog < 0):
+            raise ValueError("endog must be counts, it has negative values")
         self._set_offset_exposure_names(offset=offset, exposure=exposure)
         # ndim=1 uses a single column, such as df[["off"]], as 1d
         if exposure is not None:
@@ -1900,6 +1902,11 @@ class Poisson(CountModel):
        previous values, which had slopes of 0.001. This applies to
        "newton", "bfgs", "lbfgs" and "ncg". Other count models that start at
        the Poisson estimates of these methods are also affected.
+
+    .. versionchanged:: 0.16.0
+
+       An `endog` with negative values raises a ValueError. The
+       log-likelihood was -inf or nan.
     """.format(
         params=base._model_params_doc,
         extra_params="""offset : array_like, optional
@@ -2593,6 +2600,11 @@ class GeneralizedPoisson(CountModel):
 
     The generalized Poisson distribution was introduced by Consul and Jain
     [2]_. Regression models based on it are discussed in [3]_ and [4]_.
+
+    .. versionchanged:: 0.16.0
+
+       An `endog` with negative values raises a ValueError. The
+       log-likelihood was -inf or nan.
 
     References
     ----------
@@ -4614,6 +4626,11 @@ class NegativeBinomial(CountModel):
        They counted it as free, and the default covariance was nan if the
        Hessian was not negative definite, as with underdispersed counts.
 
+    .. versionchanged:: 0.16.0
+
+       An `endog` with negative values raises a ValueError. The
+       log-likelihood was -inf or nan.
+
     References
     ----------
     Greene, W. 2008. "Functional forms for the negative binomial model
@@ -5455,6 +5472,11 @@ class NegativeBinomialP(CountModel):
     :math:`\mu (1 + \alpha)` and NB-2 (``p=2``) has variance
     :math:`\mu + \alpha \mu^2`. Values of ``p`` other than 1 and 2 are
     allowed, the model does not restrict ``p`` to a range.
+
+    .. versionchanged:: 0.16.0
+
+       An `endog` with negative values raises a ValueError. The
+       log-likelihood was -inf or nan.
     """.format(
         params=base._model_params_doc,
         extra_params="""p : float, optional
