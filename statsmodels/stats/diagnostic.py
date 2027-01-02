@@ -3022,9 +3022,17 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
     which makes the regressors orthonormal in the initial window.
 
     The recursion starts from the inverse of the initial window crossprod
-    (plus Ridge weight ``lamda``), falling back to its pseudo-inverse when
-    that matrix is rank deficient, e.g. due to duplicated rows in the
-    initial window.
+    (plus Ridge weight ``lamda``). If the first ``skip`` rows have a lower
+    rank than all of exog, e.g. because of duplicated rows or of a dummy
+    variable that is zero at the start, then the estimates are computed from
+    the rows until these have the rank of all of exog, and the recursion
+    starts there. These estimates are the minimum norm solutions for the
+    columns of exog scaled to unit norm. If exog itself does not have full
+    column rank, the pseudo-inverse is used.
+
+    .. versionchanged:: 0.16.0
+
+        An initial window that is rank deficient used to raise a ValueError.
 
     .. versionchanged:: 0.16.0
 
@@ -3069,9 +3077,22 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
     rypred = np.nan * np.zeros(nobs)
     rvarraw = np.nan * np.zeros(nobs)
 
+    # The update of a pseudo-inverse is wrong if the new row is not in the row
+    # space of the previous rows. The recursion therefore starts with the first
+    # window that has the rank of all of x
+    norms = np.linalg.norm(x, axis=0)
+    norms = np.where(norms > 0, norms, 1)
+    unit_x = x / norms
+    start = skip
+    if not lamda > 0:
+        full_rank = np.linalg.matrix_rank(unit_x)
+        while start < nobs and np.linalg.matrix_rank(unit_x[:start]) < full_rank:
+            start += 1
+    x_data = x
+
     # add Ridge to start (not in jplv)
     penalty = lamda * np.eye(nvars)
-    initial = x[:skip]
+    initial = x[:start]
     if lamda > 0:
         initial = np.vstack([initial, np.sqrt(lamda) * np.eye(nvars)])
     # Run the recursion for the parameters basis @ beta, whose regressors are
@@ -3079,15 +3100,15 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
     # updating (X'X)^{-1} for large or nearly collinear regressors lost
     # precision. A rank deficient window is left as it is.
     basis = None
-    norms = np.linalg.norm(initial, axis=0)
-    if np.all(norms > 0) and np.linalg.matrix_rank(initial / norms) == nvars:
+    scale = np.linalg.norm(initial, axis=0)
+    if np.all(scale > 0) and np.linalg.matrix_rank(initial / scale) == nvars:
         basis = np.linalg.qr(initial, mode="r")
         x = solve_triangular(basis, x.T, trans="T", check_finite=False).T
         inverse = solve_triangular(basis, np.eye(nvars))
         penalty = lamda * inverse.T @ inverse
 
-    x0 = x[:skip]
-    y0 = y[:skip]
+    x0 = x[:start]
+    y0 = y[:start]
     xtx0 = np.dot(x0.T, x0) + penalty
     if np.linalg.matrix_rank(xtx0) < nvars:
         # Rank-deficient initial window, e.g. because with skip = nvars a
@@ -3101,12 +3122,12 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
         xtxi = np.linalg.inv(xtx0)
     xty = np.dot(x0.T, y0)  # xi * y   # np.dot(xi, y)
     beta = np.dot(xtxi, xty)
-    rparams[skip - 1] = beta
-    yipred = np.dot(x[skip - 1], beta)
-    rypred[skip - 1] = yipred
-    rresid[skip - 1] = y[skip - 1] - yipred
-    rvarraw[skip - 1] = 1 + np.dot(x[skip - 1], np.dot(xtxi, x[skip - 1]))
-    for i in range(skip, nobs):
+    rparams[start - 1] = beta
+    yipred = np.dot(x[start - 1], beta)
+    rypred[start - 1] = yipred
+    rresid[start - 1] = y[start - 1] - yipred
+    rvarraw[start - 1] = 1 + np.dot(x[start - 1], np.dot(xtxi, x[start - 1]))
+    for i in range(start, nobs):
         xi = x[i : i + 1, :]
         yi = y[i]
 
@@ -3128,6 +3149,19 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
 
     if basis is not None:
         rparams = solve_triangular(basis, rparams.T, check_finite=False).T
+    if start > skip:
+        # Estimates of the windows before start, minimum norm solutions for the
+        # scaled columns. As in the initial window, the first of these predicts
+        # a row that it uses
+        for i in range(skip - 1, start):
+            nrows = max(i, skip)
+            pinv_x = np.linalg.pinv(unit_x[:nrows]) / norms[:, None]
+            weights = x_data[i] @ pinv_x
+            rypred[i] = weights @ y[:nrows]
+            rresid[i] = y[i] - rypred[i]
+            rvarraw[i] = 1 + weights @ weights
+            pinv_x = np.linalg.pinv(unit_x[: i + 1]) / norms[:, None]
+            rparams[i] = pinv_x @ y[: i + 1]
     rresid_scaled = rresid / np.sqrt(rvarraw)  # N(0,sigma2) distributed
     nrr = nobs - skip
     # sigma2 = rresid_scaled[skip-1:].var(ddof=1)  # var or sum of squares ?
