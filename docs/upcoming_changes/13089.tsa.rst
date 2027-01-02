@@ -1,0 +1,3 @@
+- ``ARDL.from_formula`` and ``UECM.from_formula`` accept data with missing
+  values, which are handled according to ``missing``. Every option raised
+  "Length mismatch". :pr:`13089`
