@@ -1,0 +1,3 @@
+- ``loglike``, ``predict`` and ``get_distribution`` of ``NegativeBinomial``,
+  ``NegativeBinomialP`` and ``GeneralizedPoisson`` accept a pandas ``Series``
+  of ``params``. :pr:`13003`

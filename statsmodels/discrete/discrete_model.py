@@ -2679,6 +2679,11 @@ class GeneralizedPoisson(CountModel):
             \\alpha*\\mu_{i}^{p-1}*y_{i})-y_{i}*ln(1+\\alpha*\\mu_{i}^{p-1})-
             ln(y_{i}!)-\\frac{\\mu_{i}+\\alpha*\\mu_{i}^{p-1}*y_{i}}{1+\\alpha*
             \\mu_{i}^{p-1}}\\right]
+
+        .. versionchanged:: 0.16.0
+
+           This method and the others that take `params` accept a pandas
+           Series, for which they raised a KeyError.
         """
         return np.sum(self.loglikeobs(params))
 
@@ -2706,6 +2711,7 @@ class GeneralizedPoisson(CountModel):
 
         for observations :math:`i=1,...,n`
         """
+        params = np.asarray(params)
         if self._transparams:
             alpha = np.exp(params[-1])
         else:
@@ -2909,6 +2915,7 @@ class GeneralizedPoisson(CountModel):
         return L1GeneralizedPoissonResultsWrapper(discretefit)
 
     def score_obs(self, params):
+        params = np.asarray(params)
         if self._transparams:
             alpha = np.exp(params[-1])
         else:
@@ -3015,6 +3022,7 @@ class GeneralizedPoisson(CountModel):
             The Hessian, second derivative of the log-likelihood function,
             evaluated at `params`
         """
+        params = np.asarray(params)
         if self._transparams:
             alpha = np.exp(params[-1])
         else:
@@ -3172,6 +3180,7 @@ class GeneralizedPoisson(CountModel):
         self, params, exog=None, exposure=None, offset=None, which="mean", y_values=None
     ):
 
+        params = np.asarray(params)
         exog, offset, exposure = self._get_predict_arrays(
             exog=exog, offset=offset, exposure=exposure
         )
@@ -3252,6 +3261,7 @@ class GeneralizedPoisson(CountModel):
     @Appender(Poisson.get_distribution.__doc__)
     def get_distribution(self, params, exog=None, exposure=None, offset=None):
         """Get frozen instance of distribution based on predicted parameters"""
+        params = np.asarray(params)
         mu = self.predict(params, exog=exog, exposure=exposure, offset=offset)
         p = self.parameterization + 1
         # distr = genpoisson_p(mu[:, None], params[-1], p)
@@ -4750,6 +4760,7 @@ class NegativeBinomial(CountModel):
         return value
 
     def _ll_nb2(self, params):
+        params = np.asarray(params)
         if self._transparams:  # got lnalpha during fit
             alpha = np.exp(params[-1])
         else:
@@ -4757,6 +4768,7 @@ class NegativeBinomial(CountModel):
         return self._ll_nbin(params[:-1], alpha, Q=0)
 
     def _ll_nb1(self, params):
+        params = np.asarray(params)
         if self._transparams:  # got lnalpha during fit
             alpha = np.exp(params[-1])
         else:
@@ -4805,6 +4817,11 @@ class NegativeBinomial(CountModel):
            Outside of `fit`, the last element of `params` is :math:`\alpha` for
            ``loglike_method`` nb1 and nb2. It was read as :math:`\ln\alpha` in
            a new model instance and in the model of unpickled results.
+
+        .. versionchanged:: 0.16.0
+
+           This method and the others that take `params` accept a pandas
+           Series, for which they raised a KeyError.
         """
         llf = np.sum(self.loglikeobs(params))
         return llf
@@ -4820,6 +4837,7 @@ class NegativeBinomial(CountModel):
         """
         Score vector for NB2 model
         """
+        params = np.asarray(params)
         if self._transparams:  # lnalpha came in during fit
             alpha = np.exp(params[-1])
         else:
@@ -4893,6 +4911,7 @@ class NegativeBinomial(CountModel):
         """
         Hessian of NB1 model.
         """
+        params = np.asarray(params)
         if self._transparams:  # lnalpha came in during fit
             alpha = np.exp(params[-1])
         else:
@@ -4978,6 +4997,7 @@ class NegativeBinomial(CountModel):
         """
         Hessian of NB2 model.
         """
+        params = np.asarray(params)
         if self._transparams:  # lnalpha came in during fit
             alpha = np.exp(params[-1])
         else:
@@ -5047,6 +5067,7 @@ class NegativeBinomial(CountModel):
 
     # TODO: replace this with analytic where is it used?
     def score_obs(self, params):
+        params = np.asarray(params)
         sc = approx_fprime_cs(params, self.loglikeobs)
         return sc
 
@@ -5155,6 +5176,7 @@ class NegativeBinomial(CountModel):
         which="mean",
         y_values=None,
     ):
+        params = np.asarray(params)
         # avoid duplicate computation for get-distribution
         if which == "prob":
             if y_values is None:
@@ -5403,6 +5425,7 @@ class NegativeBinomial(CountModel):
     @Appender(Poisson.get_distribution.__doc__)
     def get_distribution(self, params, exog=None, exposure=None, offset=None):
         """Get a frozen instance of distribution"""
+        params = np.asarray(params)
         mu = self.predict(params, exog=exog, exposure=exposure, offset=offset)
         if self.loglike_method == "geometric":
             # distr = stats.geom(1 / (1 + mu[:, None]), loc=-1)
@@ -5522,6 +5545,11 @@ class NegativeBinomialP(CountModel):
         loglike : float
             The log-likelihood function of the model evaluated at `params`.
             See notes.
+
+        .. versionchanged:: 0.16.0
+
+           This method and the others that take `params` accept a pandas
+           Series, for which they raised a KeyError.
         """
         return np.sum(self.loglikeobs(params))
 
@@ -5541,6 +5569,7 @@ class NegativeBinomialP(CountModel):
             at `params`. See Notes
         """
 
+        params = np.asarray(params)
         alpha = np.exp(params[-1]) if self._transparams else params[-1]
         y = self.endog
         mu = self.predict(params[:-1])
@@ -6053,6 +6082,7 @@ class NegativeBinomialP(CountModel):
         self, params, exog=None, exposure=None, offset=None, which="mean", y_values=None
     ):
 
+        params = np.asarray(params)
         exog, offset, exposure = self._get_predict_arrays(
             exog=exog, offset=offset, exposure=exposure
         )
@@ -6149,6 +6179,7 @@ class NegativeBinomialP(CountModel):
     @Appender(Poisson.get_distribution.__doc__)
     def get_distribution(self, params, exog=None, exposure=None, offset=None):
         """Get a frozen instance of distribution"""
+        params = np.asarray(params)
         mu = self.predict(params, exog=exog, exposure=exposure, offset=offset)
         if params[-1] == 0:
             # the Poisson limit

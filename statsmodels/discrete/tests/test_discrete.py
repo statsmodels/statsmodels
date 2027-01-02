@@ -3994,6 +3994,45 @@ def test_negative_binomial_score_factor_endog(loglike_method):
     assert not np.allclose(score_obs, mod.score_obs(params), rtol=1e-3)
 
 
+@pytest.mark.parametrize(
+    "model_class, kwds",
+    [
+        (NegativeBinomial, {"loglike_method": "nb2"}),
+        (NegativeBinomial, {"loglike_method": "nb1"}),
+        (NegativeBinomial, {"loglike_method": "geometric"}),
+        (NegativeBinomialP, {"p": 2}),
+        (GeneralizedPoisson, {"p": 1}),
+    ],
+    ids=["nb2", "nb1", "geometric", "nbp", "gp"],
+)
+def test_count_model_series_params(model_class, kwds):
+    # params of the results of a model with pandas data are a Series, the
+    # methods of the model raised KeyError for them
+    rng = np.random.default_rng(20270103)
+    nobs = 100
+    exog = pd.DataFrame({"const": np.ones(nobs), "x1": rng.standard_normal(nobs)})
+    mean = np.exp(0.5 + 0.4 * exog["x1"])
+    endog = pd.Series(rng.poisson(mean * rng.gamma(2, 0.5, size=nobs)), name="y")
+    model = model_class(endog, exog, **kwds)
+    res = model.fit(disp=0, maxiter=200)
+    assert isinstance(res.params, pd.Series)
+    params = np.asarray(res.params)
+
+    for name in ["loglike", "loglikeobs", "score", "score_obs", "hessian"]:
+        method = getattr(model, name)
+        assert_allclose(method(res.params), method(params), rtol=1e-12)
+    for which in ["mean", "var", "prob"]:
+        assert_allclose(
+            model.predict(res.params, which=which),
+            model.predict(params, which=which),
+            rtol=1e-12,
+        )
+    dist = model.get_distribution(res.params)
+    assert_allclose(dist.mean(), res.predict(), rtol=1e-12)
+    assert_allclose(dist.var(), res.predict(which="var"), rtol=1e-12)
+    assert_allclose(model.loglike(res.params), res.llf, rtol=1e-10)
+
+
 def test_negative_binomial_geometric_score_test_exog_extra():
     endog, exog, _, _ = _count_model_data(nobs=100)
     res = NegativeBinomial(endog, exog, loglike_method="geometric").fit(disp=0)
