@@ -1,0 +1,3 @@
+- ``acorr_breusch_godfrey`` uses the whitened data of ``WLS``, ``GLS`` and
+  ``GLSAR`` results. The weights were ignored, and the test rejected too often
+  without autocorrelation. The statistic changes for these results. :pr:`13043`
