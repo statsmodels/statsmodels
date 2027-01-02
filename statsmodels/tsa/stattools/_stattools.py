@@ -4593,13 +4593,12 @@ def range_unit_root_test(x, store=False, *, result_object: bool | None = None):
     Notes
     -----
     The critical values are interpolated in the number of observations from
-    Table 1 of Aparicio et al. (2006), so `x` must have between 25 and 5000
-    observations; a ValueError is raised otherwise. The p-value is the
-    smallest tabulated probability level whose critical value is larger than
-    the statistic. If the computed statistic is below the 1% critical value
-    or at or above the 95% critical value, then an ``InterpolationWarning``
-    is issued. In the first case the actual p-value is smaller than the
-    reported 0.01 and in the second it is larger than the reported 0.95.
+    Table 1 of Aparicio et al. (2006). The p-value is the smallest tabulated
+    probability level whose critical value is larger than the statistic. If
+    the computed statistic is below the 1% critical value or at or above the
+    95% critical value, then an ``InterpolationWarning`` is issued. In the
+    first case the actual p-value is smaller than the reported 0.01 and in
+    the second it is larger than the reported 0.95.
 
     .. versionchanged:: 0.16.0
 
