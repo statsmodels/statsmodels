@@ -2117,14 +2117,25 @@ def ardl_select_order(
                 else:
                     ics[key] = compute_ics(y, x[:, perm], always_df)
     else:
+        # The columns of the blocks are these lags, which are not all the lags
+        # up to the largest one if maxlag or maxorder is a list
+        candidates = [base.ar_lags or []]
+        candidates += [base._order[var] for var in var_names]
+        first = [1] + [int(causal)] * len(var_names)
+
+        def lags_of(block, ncols):
+            # The order of the model with the first ncols lags of a block
+            lags = candidates[block][:ncols]
+            if not lags:
+                return None
+            if list(lags) == list(range(first[block], lags[-1] + 1)):
+                return lags[-1]
+            return tuple(lags)
+
         for io in product(*iter_orders):
-            key = [io[0] or None]
-            for j, val in enumerate(io[1:]):
-                var = var_names[j]
-                if causal:
-                    key.append((var, None if val == 0 else val))
-                else:
-                    key.append((var, val - 1 if val - 1 >= 0 else None))
+            key = [lags_of(0, io[0])]
+            for j, var in enumerate(var_names, start=1):
+                key.append((var, lags_of(j, io[j])))
             key = tuple(key)
             if fast_ics is not None:
                 ics[key] = InformationCriteria(*(v[io] for v in fast_ics))

@@ -1,6 +1,6 @@
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
-from itertools import combinations
+from itertools import combinations, product
 import json
 from pathlib import Path
 from typing import NamedTuple
@@ -2483,6 +2483,50 @@ def test_ardl_select_order_glob_no_candidates(singular):
 def _dane_uecm_res():
     exog = dane_data[["lry", "ibo", "ide"]]
     return UECM(dane_data.lrm, 3, exog, {"lry": 1, "ibo": 3, "ide": 2}).fit()
+
+
+@pytest.mark.parametrize("causal", [False, True])
+@pytest.mark.parametrize(
+    "maxlag, maxorder",
+    [([2, 3], [1, 2]), ([1, 3], {"a": [2, 4], "b": 2}), (3, {"a": [1], "b": None})],
+)
+def test_ardl_select_order_lag_lists(maxlag, maxorder, causal):
+    # The criteria of the first lags of a list were labelled as those of the
+    # lags 0, 1, 2, ..., so that a model that was never fit could be selected
+    rng = np.random.default_rng(0)
+    x = pd.DataFrame(rng.standard_normal((80, 2)), columns=["a", "b"])
+    y = rng.standard_normal(80)
+    for t in range(4, 80):
+        y[t] += 0.4 * y[t - 3] + x.a.iloc[t - 2] + x.b.iloc[t - 1]
+    y = pd.Series(y, name="y")
+    res = ardl_select_order(
+        y, maxlag, x, maxorder, causal=causal, ic="aic", hold_back=4
+    )
+
+    def prefixes(lags, first):
+        if lags is None:
+            return [[]]
+        if isinstance(lags, int):
+            lags = list(range(first, lags + 1))
+        return [lags[:i] for i in range(len(lags) + 1)]
+
+    orders = maxorder
+    if not isinstance(orders, dict):
+        orders = {"a": maxorder, "b": maxorder}
+    names = [name for name in orders if orders[name] is not None]
+    expected = []
+    choices = [prefixes(orders[name], int(causal)) for name in names]
+    for ar, *dl in product(prefixes(maxlag, 1), *choices):
+        order = {name: lags or None for name, lags in zip(names, dl, strict=True)}
+        for name in set(x.columns).difference(names):
+            order[name] = None
+        fit = ARDL(y, ar or None, x, order, causal=causal, hold_back=4).fit()
+        expected.append((fit.aic, ar, order))
+    aic, ar, order = min(expected, key=lambda item: item[0])
+    assert_allclose(res.aic.index, sorted(item[0] for item in expected), rtol=1e-10)
+    assert_allclose(res.model.fit().aic, aic, rtol=1e-10)
+    assert (res.ar_lags or []) == ar
+    assert res.dl_lags == {name: lags for name, lags in order.items() if lags}
 
 
 @pytest.mark.parametrize("case", [0, 6, -1, 2.5, "3", None])
