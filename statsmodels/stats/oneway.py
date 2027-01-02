@@ -455,7 +455,7 @@ def _fstat2effectsize(f_stat, df):
 
     - f2 = f_stat * df1 / df2
     - eta2 = f2 / (f2 + 1)
-    - omega2 = (f2 - df1 / df2) / (f2 + 2)
+    - omega2 = (f2 - df1 / df2) / (f2 + 1 + 1 / df2)
     - eps2 = (f2 - df1 / df2) / (f2 + 1)
 
     This differs from effect size measures in other function which define
@@ -563,7 +563,7 @@ def f2_to_wellek(f2, n_groups):
 @_returns_python_scalars
 def fstat_to_wellek(f_stat, n_groups, nobs_mean):
     """
-    Convert F statistic to wellek's effect size eps squared
+    Convert F statistic to Wellek's effect size psi squared
 
     This computes the following effect size :
 
@@ -580,8 +580,9 @@ def fstat_to_wellek(f_stat, n_groups, nobs_mean):
 
     Returns
     -------
-    eps : float or ndarray
-        Wellek's effect size used in anova equivalence test
+    es : float or ndarray
+        Wellek's squared effect size psi squared. Its square root is in the
+        units of an equivalence margin with ``margin_type="wellek"``.
 
     Notes
     -----
@@ -602,7 +603,8 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
     """
     Confidence interval for noncentrality parameter in F-test
 
-    This does not yet handle non-negativity constraint on nc.
+    The noncentrality is not negative. A limit is 0 if the cdf of the central
+    F distribution at `f_stat` is not above the probability of that limit.
     Currently only two-sided alternative is supported.
 
     .. versionchanged:: 0.16.0
@@ -783,7 +785,8 @@ def confint_effectsize_oneway(f_stat, df, alpha=0.05, nobs=None):
     """
     Confidence interval for effect size in oneway anova for F distribution
 
-    This does not yet handle non-negativity constraint on nc.
+    The noncentrality is not negative. A limit is 0 if the cdf of the central
+    F distribution at `f_stat` is not above the probability of that limit.
     Currently only two-sided alternative is supported.
 
     .. versionchanged:: 0.16.0
@@ -959,6 +962,11 @@ class AnovaResult(LimitedIterationMixin[float]):
     -----
     Unpacks as ``statistic, pvalue = result``. Other values are only
     accessible using attributes.
+
+    With ``trim_frac > 0`` in :func:`anova_oneway`, `means` are the trimmed
+    means, `vars_` are the winsorized variances rescaled to the number of
+    observations that remain after trimming, and `nobs` and `nobs_total` count
+    those observations.
     """
 
     _iter_fields: ClassVar[tuple[str, ...]] = ("statistic", "pvalue")
@@ -1004,8 +1012,8 @@ def anova_generic(
            degrees of freedom, and a float or a list raised an error.
     nobs : array_like
         Number of observations for each sample. Statistics are weighted
-        corresponding to nobs. Only relative sizes are relevant, any
-        proportional change to nobs does not change the effect size.
+        corresponding to nobs. The statistic and p-value depend on the sizes
+        of `nobs`, not only on their ratios.
     use_var : {"unequal", "equal", "bf"}, optional
         If ``use_var`` is "unequal", then the variances can differ across
         samples and the effect size for Welch anova will be computed.
@@ -1135,7 +1143,7 @@ def anova_oneway(
     data : sequence of array_like, array_like, DataFrame or Series
         Data for k independent samples, with k >= 2.
         If ``groups`` is None, then each element of a tuple or list of arrays,
-        or each column of a DataFrame, is one sample.
+        each row of a 2-d ndarray, or each column of a DataFrame, is one sample.
         If ``groups`` is given, then the data are in long format: ``data``
         holds the outcome observations, as a 1-d array_like, Series or
         one-column DataFrame, and ``groups`` the group membership.
@@ -1640,7 +1648,9 @@ def equivalence_oneway_generic(
         Array of number of observations in groups.
     equiv_margin : float or array_like
         Equivalence margin in terms of effect size. Effect size can be chosen
-        with `margin_type`. default is squared Cohen's f.
+        with `margin_type`. default is squared Cohen's f. With
+        ``margin_type="wellek"`` the margin is Wellek's psi, while
+        `effectsize` and `crit_es` of the result are psi squared.
 
         .. deprecated:: 0.16.0
 
@@ -1784,12 +1794,16 @@ def equivalence_oneway(
     If the Null is rejected, then the data supports that means are equivalent,
     i.e., within a given distance.
 
+    `reject`, `crit_f`, `crit_es` and `power_zero` of the result are for a
+    significance level of 0.05. :func:`equivalence_oneway_generic` has an
+    ``alpha`` option.
+
     Parameters
     ----------
     data : sequence of array_like, array_like, DataFrame or Series
         Data for k independent samples, with k >= 2.
         If ``groups`` is None, then each element of a tuple or list of arrays,
-        or each column of a DataFrame, is one sample.
+        each row of a 2-d ndarray, or each column of a DataFrame, is one sample.
         If ``groups`` is given, then the data are in long format: ``data``
         holds the outcome observations, as a 1-d array_like, Series or
         one-column DataFrame, and ``groups`` the group membership.
@@ -1800,7 +1814,9 @@ def equivalence_oneway(
            one sample per column are accepted.
     equiv_margin : float or array_like
         Equivalence margin in terms of effect size. Effect size can be chosen
-        with `margin_type`. default is squared Cohen's f.
+        with `margin_type`. default is squared Cohen's f. With
+        ``margin_type="wellek"`` the margin is Wellek's psi, while
+        `effectsize` and `crit_es` of the result are psi squared.
     groups : array_like or Series, optional
         If data is in long format, then groups is needed as indicator to which
         group or sample and observations belongs. The samples are ordered by
@@ -2026,9 +2042,11 @@ class SimulatePowerEquivalenceResult(NamedTuple):
     Parameters
     ----------
     f_stat : ndarray
-        Simulated F-statistics, or Wellek's effect size estimate depending
-        on `margin_type`, with one row per Monte Carlo replication and one
-        column per entry in `options_var`.
+        Simulated estimates of Wellek's squared effect size,
+        ``F * (n_groups - 1) / nobs_mean`` for the F-statistic ``F`` and the
+        average number of observations per group ``nobs_mean``, for both
+        values of `margin_type`. There is one row per Monte Carlo replication
+        and one column per entry in `options_var`.
     other : ndarray
         Simulated `crit_f`, `crit_es` and `power_zero` from
         :class:`EquivalenceOnewayResult`, stacked column-wise for each
@@ -2037,8 +2055,9 @@ class SimulatePowerEquivalenceResult(NamedTuple):
         Simulated p-values, with one row per Monte Carlo replication and
         one column per entry in `options_var`.
     reject : ndarray
-        Simulated rejection decisions, with one row per Monte Carlo
-        replication and one column per entry in `options_var`.
+        Simulated rejection decisions at a significance level of 0.05, with one
+        row per Monte Carlo replication and one column per entry in
+        `options_var`.
     """
 
     f_stat: np.ndarray
@@ -2079,7 +2098,8 @@ def simulate_power_equivalence_oneway(
         Number of observations for the samples.
     equiv_margin : float
         Equivalence margin in terms of effect size. Effect size can be
-        chosen with `margin_type`. default is squared Cohen's f.
+        chosen with `margin_type`. default is squared Cohen's f. With
+        ``margin_type="wellek"`` the margin is Wellek's psi, not squared.
     vars_ : array_like, optional
         Variances of the samples used to simulate the data. If None, then
         unit variance, i.e., standard deviation equal to 1, is used for all
@@ -2224,7 +2244,7 @@ def test_scale_oneway(
     data : sequence of array_like, array_like, DataFrame or Series
         Data for k independent samples, with k >= 2.
         If ``groups`` is None, then each element of a tuple or list of arrays,
-        or each column of a DataFrame, is one sample.
+        each row of a 2-d ndarray, or each column of a DataFrame, is one sample.
         If ``groups`` is given, then the data are in long format: ``data``
         holds the outcome observations, as a 1-d array_like, Series or
         one-column DataFrame, and ``groups`` the group membership.
@@ -2391,7 +2411,8 @@ def equivalence_scale_oneway(
     Oneway Anova test for equivalence of scale, variance or dispersion
 
     This hypothesis test performs a oneway equivalence anova test on
-    transformed data.
+    transformed data. `reject`, `crit_f`, `crit_es` and `power_zero` of the
+    result are for a significance level of 0.05.
 
     Note, the interpretation of the equivalence margin `equiv_margin` will
     depend on the transformation of the data. Transformations like
@@ -2403,7 +2424,7 @@ def equivalence_scale_oneway(
     data : sequence of array_like, array_like, DataFrame or Series
         Data for k independent samples, with k >= 2.
         If ``groups`` is None, then each element of a tuple or list of arrays,
-        or each column of a DataFrame, is one sample.
+        each row of a 2-d ndarray, or each column of a DataFrame, is one sample.
         If ``groups`` is given, then the data are in long format: ``data``
         holds the outcome observations, as a 1-d array_like, Series or
         one-column DataFrame, and ``groups`` the group membership.
@@ -2413,8 +2434,8 @@ def equivalence_scale_oneway(
            Long format with ``groups`` and DataFrames with one sample per
            column are accepted.
     equiv_margin : float
-        Equivalence margin in terms of effect size. Effect size can be chosen
-        with `margin_type`. default is squared Cohen's f.
+        Equivalence margin in terms of the squared Cohen's f effect size of
+        the transformed data.
     method : {"unequal", "equal", "bf"}, optional
         How to treat heteroscedasticity across samples. This is used as
         `use_var` option in `anova_oneway` and refers to the variance of the
@@ -2439,7 +2460,8 @@ def equivalence_scale_oneway(
         function is called on the centered data.
         Default is absolute value.
     trim_frac_mean : float in [0, 0.5), optional
-        Trim fraction for the trimmed mean when `center` is "trimmed"
+        Trim fraction for the trimmed mean when `center` is "trimmed". With
+        the default of 0 nothing is trimmed and "trimmed" is the same as "mean".
     trim_frac_anova : float in [0, 0.5), optional
         Optional trimming for Anova with trimmed mean and Winsorized variances.
         With the default trim_frac equal to zero, the oneway Anova statistics
