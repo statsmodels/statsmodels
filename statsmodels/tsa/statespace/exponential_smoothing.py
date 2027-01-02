@@ -98,6 +98,13 @@ class ExponentialSmoothing(MLEModel):
        The "heuristic" initial states changed. In a seasonal model with a trend,
        the level was ``seasonal // 2`` periods of the trend off.
 
+    .. versionchanged:: 0.16.0
+
+       With 'concentrated' initialization, all results use the concentrated
+       initial states. Standard errors with ``cov_type="approx"`` or
+       ``"robust_approx"``, covariance matrices computed after the results, and
+       the ``loglikeobs`` and ``simulate`` methods did not, and have changed.
+
     **Model timing**
 
     Typical exponential smoothing results correspond to the "filtered" output
@@ -588,6 +595,9 @@ class ExponentialSmoothing(MLEModel):
 
         return unconstrained
 
+    # True while the concentrated initial states must not be computed again
+    _hold_initial_state = False
+
     def _initialize_constant_statespace(self, initial_level,
                                         initial_trend=None,
                                         initial_seasonal=None):
@@ -624,6 +634,16 @@ class ExponentialSmoothing(MLEModel):
         params = self.handle_params(params, transformed=transformed,
                                     includes_fixed=includes_fixed)
 
+        # The concentrated initial states are needed by all that filters after
+        # `update`, for example the covariance matrices and `simulate`. They
+        # are computed first, since this sets the matrices, and at the real
+        # part, which keeps them fixed in complex step derivatives
+        states = None
+        if (self.initialization_method == "concentrated"
+                and not self._hold_initial_state):
+            states = self._compute_concentrated_states(np.real(params),
+                                                       includes_fixed=True)
+
         # State space system matrices
         self.ssm["selection", 0, 0] = 1 - params[0]
         self.ssm["selection", 1, 0] = params[0]
@@ -658,6 +678,8 @@ class ExponentialSmoothing(MLEModel):
                                          0 - np.sum(initial_seasonal)]
             self._initialize_constant_statespace(initial_level, initial_trend,
                                                  initial_seasonal)
+        elif states is not None:
+            self._initialize_constant_statespace(*states)
 
         methods = ["simple", "heuristic", "known"]
         if self.damped_trend and self.initialization_method in methods:
@@ -670,7 +692,15 @@ class ExponentialSmoothing(MLEModel):
     def _compute_concentrated_states(self, params, *args, **kwargs):
         # Apply the usual filter, but keep forecasts
         kwargs["conserve_memory"] = MEMORY_CONSERVE & ~MEMORY_NO_FORECAST
-        super().loglike(params, *args, **kwargs)
+        # The regression is for the errors from a zero initial state
+        constant = np.copy(self.ssm.initialization.constant)
+        self.ssm.initialization.constant = np.zeros(self.k_states)
+        self._hold_initial_state = True
+        try:
+            super().loglike(params, *args, **kwargs)
+        finally:
+            self._hold_initial_state = False
+            self.ssm.initialization.constant = constant
 
         # Compute the initial state vector
         y_tilde = np.array(self.ssm._kalman_filter.forecast_error[0],

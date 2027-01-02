@@ -1,0 +1,4 @@
+- State space ``ExponentialSmoothing`` with concentrated initialization uses
+  the concentrated states in all results. Standard errors of
+  ``cov_type="approx"`` and ``"robust_approx"``, later covariance matrices,
+  ``loglikeobs`` and ``simulate`` change. :pr:`13153`

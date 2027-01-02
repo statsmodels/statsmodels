@@ -782,6 +782,74 @@ def test_concentrated_initialization():
     assert_allclose(res1.initial_state, res2.initial_state, rtol=1e-5)
 
 
+def concentrated_and_known(params):
+    # A concentrated model and the same model with those states known
+    kwargs = {"seasonal": 4}
+    mod = ExponentialSmoothing(
+        aust, initialization_method="concentrated", **kwargs
+    )
+    states = np.asarray(mod.filter(params).initial_state)[0]
+    known = ExponentialSmoothing(
+        aust,
+        initialization_method="known",
+        initial_level=states[0],
+        initial_seasonal=states[1:],
+        **kwargs,
+    )
+    return mod, known
+
+
+@pytest.mark.thread_unsafe(reason="statespace cython code is not thread safe")
+@pytest.mark.parametrize(
+    "cov_type", ["opg", "oim", "approx", "robust_oim", "robust_approx"]
+)
+def test_concentrated_covariance(cov_type):
+    # The covariance matrices are computed at the concentrated initial states,
+    # also after the results were created
+    params = [0.5, 0.45]
+    mod, known = concentrated_and_known(params)
+    res = mod.smooth(params, cov_type=cov_type)
+    assert res.initial_state.to_numpy().dtype == np.float64
+    later = mod.smooth(params, cov_type="none")
+    assert_allclose(
+        getattr(later, f"cov_params_{cov_type}"), res.cov_params_default, rtol=1e-8
+    )
+
+    if cov_type == "approx":
+        # The Hessian of the profile loglikelihood
+        desired = np.linalg.inv(-mod.hessian(np.array(params)) * mod.nobs)
+        assert_allclose(res.cov_params_default, desired, rtol=1e-4)
+    elif cov_type != "robust_approx":
+        desired = known.smooth(params, cov_type=cov_type).cov_params_default
+        assert_allclose(res.cov_params_default, desired, rtol=1e-8)
+
+
+@pytest.mark.thread_unsafe(reason="statespace cython code is not thread safe")
+def test_concentrated_filtered_quantities():
+    # loglikeobs, its derivatives and simulate use the concentrated states,
+    # not states of zero
+    params = [0.5, 0.45]
+    mod, known = concentrated_and_known(params)
+    assert_allclose(mod.loglikeobs(params).sum(), mod.loglike(params))
+    unconstrained = mod.untransform_params(np.array(params))
+    assert_allclose(
+        mod.loglikeobs(unconstrained, transformed=False).sum(), mod.loglike(params)
+    )
+    assert_allclose(mod.score_obs(params), known.score_obs(params), rtol=1e-8)
+    assert_allclose(
+        mod.observed_information_matrix(params),
+        known.observed_information_matrix(params),
+        rtol=1e-8,
+    )
+    # The score of the profile loglikelihood equals that at fixed states
+    assert_allclose(
+        mod.score(params, score_method="harvey"), mod.score(params), rtol=1e-5
+    )
+    assert_allclose(
+        mod.simulate(params, 8, rng=1234), known.simulate(params, 8, rng=1234)
+    )
+
+
 class CheckConcentratedInitialization:
     @classmethod
     def setup_class(cls, mod, start_params=None, atol=0, rtol=1e-7):
