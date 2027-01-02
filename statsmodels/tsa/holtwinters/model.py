@@ -245,7 +245,17 @@ class ExponentialSmoothing(TimeSeriesModel):
         periods in a full season. The bounds of the smoothing and damping
         parameters must lie in [0, 1]. For the initial values, use None to
         indicate a non-binding constraint, e.g., (0, None) constrains a
-        parameter to be non-negative.
+        parameter to be non-negative. Since smoothing_trend <=
+        smoothing_level, unless `restrict_trend` is False, and
+        smoothing_seasonal <= 1 - smoothing_level, a lower bound of
+        smoothing_trend or smoothing_seasonal also limits smoothing_level.
+
+        .. versionchanged:: 0.16.0
+
+           The lower bound of smoothing_trend was not met if it was above the
+           estimate of smoothing_level, and a lower bound of
+           smoothing_seasonal raised unless the upper bound of smoothing_level
+           was below one minus it.
     restrict_trend : bool, optional
         Should ``smoothing_trend`` be at most ``smoothing_level``. If True, the
         default, the estimates, the bounds and the values in
@@ -703,19 +713,42 @@ class ExponentialSmoothing(TimeSeriesModel):
             if key in d:
                 raise ValueError(f"{name} must not contain '{key}'")
 
-    def _check_bound_feasibility(self, bounds):
-        if self._restrict_trend and bounds[1][0] > bounds[0][1]:
+    def _check_bound_feasibility(self, bounds, sel, alpha):
+        """
+        Limit the bounds of alpha to the values that beta and gamma allow
+
+        beta <= alpha, unless restrict_trend=False, and gamma <= 1 - alpha, so
+        a lower bound of an estimated beta or gamma is a limit of alpha.
+
+        Parameters
+        ----------
+        bounds : list of tuple
+            The bounds of the parameters. Those of alpha, the first, are
+            changed if alpha is estimated.
+        sel : ndarray
+            Flags of the estimated parameters.
+        alpha : float
+            The value of alpha if it is not estimated.
+        """
+        trend_lb = bounds[1][0] if sel[1] and self._restrict_trend else 0.0
+        season_lb = bounds[2][0] if sel[2] else 0.0
+        level_lb, level_ub = bounds[0] if sel[0] else (alpha, alpha)
+        if trend_lb > level_ub:
             raise ValueError(
                 "The bounds for smoothing_trend and smoothing_level are "
                 "incompatible since smoothing_trend <= smoothing_level "
                 "unless restrict_trend=False."
             )
-        if bounds[2][0] > (1 - bounds[0][1]):
+        level_lb = max(level_lb, trend_lb)
+        if season_lb > 0 and level_lb + season_lb >= 1:
             raise ValueError(
                 "The bounds for smoothing_seasonal and smoothing_level "
                 "are incompatible since smoothing_seasonal <= "
                 "1 - smoothing_level."
             )
+        level_ub = min(level_ub, 1 - season_lb)
+        if sel[0] and level_lb < level_ub:
+            bounds[0] = (level_lb, level_ub)
 
     def _setup_brute(self, sel, bounds, alpha):
         # More points when fewer parameters
@@ -839,7 +872,7 @@ class ExponentialSmoothing(TimeSeriesModel):
             ]
         return sel, alpha, beta, gamma, phi, l0, b0, s0
 
-    def _construct_bounds(self):
+    def _construct_bounds(self, sel, alpha):
         trend_lb = 0.0 if self.trend == "mul" else None
         season_lb = 0.0 if self.seasonal == "mul" else None
         lvl_lb = None if trend_lb is None and season_lb is None else 0.0
@@ -886,7 +919,7 @@ class ExponentialSmoothing(TimeSeriesModel):
                     f"the resulting set of bounds for {name}, {bounds[i]}, "
                     "are infeasible."
                 )
-        self._check_bound_feasibility(bounds)
+        self._check_bound_feasibility(bounds, sel, alpha)
         return bounds
 
     def _get_starting_values(
@@ -1003,7 +1036,7 @@ class ExponentialSmoothing(TimeSeriesModel):
             data.mask = sel
 
             return data
-        orig_bounds = self._construct_bounds()
+        orig_bounds = self._construct_bounds(sel, init_alpha)
 
         bounds = np.array(orig_bounds[:3], dtype=float)
         # The initial states are in the units of the data, while the smoothing
@@ -1061,6 +1094,9 @@ class ExponentialSmoothing(TimeSeriesModel):
         scaled[:3] = to_unrestricted(
             scaled, sel, hw_args.bounds, self._restrict_trend
         )
+        # A start outside of the user's bounds is outside of [0, 1] here, where
+        # TNC and least_squares raise
+        scaled[:3] = np.where(sel[:3], np.clip(scaled[:3], 0, 1), scaled[:3])
         initial_p = scaled[sel]
         # Ensure parameters are transformed internally
         hw_args.transform = True
