@@ -6621,3 +6621,73 @@ def test_confint_tiny_alpha(func, nvar, row):
     assert_allclose(
         res.confint[row], [value - halfwidth, value + halfwidth], rtol=1e-12
     )
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+def test_range_unit_root_test_non_finite_raises(value):
+    # The value was counted as an observation and a statistic was returned
+    x = np.random.default_rng(2027010201).standard_normal(100).cumsum()
+    x[10] = value
+    with pytest.raises(MissingDataError, match="NaNs or infs"):
+        range_unit_root_test(x, result_object=True)
+
+
+@pytest.mark.parametrize("subset_length", [31, 31.0, 200])
+def test_breakvar_subset_length_larger_than_nobs(subset_length):
+    resid = np.random.default_rng(2027010202).standard_normal(30)
+    with pytest.raises(ValueError, match="must not be larger than the number"):
+        breakvar_heteroskedasticity_test(resid, subset_length=subset_length)
+
+
+def test_breakvar_use_f_not_bool():
+    resid = np.random.default_rng(2027010203).standard_normal(30)
+    with pytest.warns(FutureWarning, match="use_f"):
+        res = breakvar_heteroskedasticity_test(resid, use_f="False")
+    # converted as before for now: a non-empty string is True
+    expected = breakvar_heteroskedasticity_test(resid, use_f=True)
+    assert_allclose(res.pvalue, expected.pvalue, rtol=1e-14)
+
+
+def test_pacf_burg_demean_not_bool():
+    x = np.random.default_rng(2027010207).standard_normal(30) + 2.0
+    with pytest.warns(FutureWarning, match="demean"):
+        res = pacf_burg(x, nlags=3, demean="False")
+    # converted as before for now: a non-empty string is True
+    expected = pacf_burg(x, nlags=3, demean=True)
+    assert_allclose(res.pacf, expected.pacf, rtol=1e-14)
+
+
+@pytest.mark.parametrize(
+    "func, kwargs",
+    [(pacf_yw, {}), (pacf_burg, {"demean": True}), (pacf_burg, {"demean": False})],
+)
+@pytest.mark.parametrize("nlags", [-1, -3])
+def test_pacf_estimators_negative_nlags_raises(func, kwargs, nlags):
+    x = np.random.default_rng(2027010204).standard_normal(40)
+    with pytest.raises(ValueError, match="nlags must be non-negative"):
+        func(x, nlags=nlags, **kwargs)
+
+
+@pytest.mark.parametrize("nlags", [-2, -1, 0])
+def test_levinson_durbin_pacf_nonpositive_nlags_raises(nlags):
+    # -1 dropped the last partial autocorrelation
+    with pytest.raises(ValueError, match="nlags must be positive"):
+        levinson_durbin_pacf([1.0, 0.5, -0.2, 0.1], nlags=nlags)
+
+
+@pytest.mark.parametrize(
+    "maxlag", [[1.5], [1, 2.5], np.array([2.7]), (np.float32(1.5),)]
+)
+def test_grangercausalitytests_fractional_lag_raises(maxlag):
+    x = np.random.default_rng(2027010205).standard_normal((50, 2))
+    with pytest.raises(TypeError, match="maxlag must be integer_like"):
+        grangercausalitytests(x, maxlag)
+
+
+@pytest.mark.parametrize("maxlag", [[2.0], np.array([2.0]), iter([2])])
+def test_grangercausalitytests_integral_lags(maxlag):
+    x = np.random.default_rng(2027010206).standard_normal((50, 2))
+    res = grangercausalitytests(x, maxlag)
+    assert list(res) == [2]
+    expected = grangercausalitytests(x, [2])[2][0]["ssr_ftest"]
+    assert_allclose(res[2][0]["ssr_ftest"], expected, rtol=1e-12)

@@ -20,6 +20,7 @@ import pytest
 from scipy import stats
 
 from statsmodels.tools._testing import is_python_float
+from statsmodels.tools.sm_exceptions import MissingDataError
 from statsmodels.tsa._bds import (
     correlation_sum,
     correlation_sums,
@@ -277,3 +278,19 @@ def test_correlation_sum_errors():
         correlation_sum(np.ones(5, dtype=bool), 2)
     with pytest.raises(ValueError, match="must be symmetric"):
         correlation_sum(np.ones((5, 4), dtype=bool), 2)
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+@pytest.mark.parametrize("epsilon", [None, 1.0])
+def test_bds_non_finite_raises(value, epsilon):
+    # A NaN was treated as far from every observation, and the statistic was
+    # 0 with a p-value of 1 when epsilon was computed from x
+    x = np.random.default_rng(2027010207).standard_normal(30)
+    x[4] = value
+    with pytest.raises(MissingDataError, match="NaNs or infs"):
+        bds(x, epsilon=epsilon)
+
+
+def test_bds_constant_raises():
+    with pytest.raises(ValueError, match="standard deviation of x is not positive"):
+        bds(np.full(30, 2.5))
