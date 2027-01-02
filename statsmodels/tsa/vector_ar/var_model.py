@@ -3183,7 +3183,8 @@ class FEVD:
 
         self.model = model
         self.neqs = model.neqs
-        self.names = model.model.endog_names
+        # those of the results, which reorder changes
+        self.names = model.names
 
         self.decomp = self._decompose(P)
 
