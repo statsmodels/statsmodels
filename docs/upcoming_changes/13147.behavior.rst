@@ -1,0 +1,2 @@
+- ``ThetaModel.fit`` raises for seasonal data with missing values. The
+  seasonality was ignored. :pr:`13147`
