@@ -35,7 +35,7 @@ import warnings
 import numpy as np
 from pandas import Categorical, DataFrame, Index, MultiIndex, Series, get_dummies, isna
 from scipy import special, stats
-from scipy.special import digamma, gammaln, loggamma, polygamma
+from scipy.special import digamma, gammaln, loggamma, polygamma, xlogy
 from scipy.stats import nbinom
 
 from statsmodels._options import get_option
@@ -3406,19 +3406,21 @@ class Logit(BinaryModel):
         -----
         .. math::
 
-           \\ln L=\\sum_{i}\\ln\\Lambda
-           \\left(q_{i}x_{i}^{\\prime}\\beta\\right)
+           \\ln L=\\sum_{i}\\left[y_{i}\\ln\\Lambda
+           \\left(x_{i}^{\\prime}\\beta\\right)+\\left(1-y_{i}\\right)\\ln
+           \\Lambda\\left(-x_{i}^{\\prime}\\beta\\right)\\right]
 
-        Where :math:`q=2y-1`. This simplification comes from the fact that the
-        logistic distribution is symmetric.
+        If :math:`y_{i}` is a proportion between 0 and 1, this is the
+        quasi-log-likelihood of the fractional logit model.
+
+        .. versionchanged:: 0.16.0
+
+           For proportions, the log-likelihood is the one above. Before, it
+           was :math:`\\sum_{i}\\ln\\Lambda(q_{i}x_{i}^{\\prime}\\beta)` with
+           :math:`q=2y-1`, which is only correct for 0 and 1.
         """
-        q = 2 * self.endog - 1
-        linpred = self.predict(params, which="linear")
-        # log Λ(z) = -log(1 + exp(-z)), evaluated stably so that large
-        # |z| does not overflow (gh-3923); complex inputs (used by
-        # complex-step differentiation) are preserved
-        z = -q * linpred
-        return np.sum(-_log_1pexp(z))
+        # not self.loglikeobs, which penalized models also penalize
+        return np.sum(self._loglike_terms(params))
 
     def loglikeobs(self, params):
         """
@@ -3439,19 +3441,28 @@ class Logit(BinaryModel):
         -----
         .. math::
 
-           \\ln L=\\sum_{i}\\ln\\Lambda
-           \\left(q_{i}x_{i}^{\\prime}\\beta\\right)
+           \\ln L_{i}=y_{i}\\ln\\Lambda\\left(x_{i}^{\\prime}\\beta\\right)
+           +\\left(1-y_{i}\\right)\\ln\\Lambda\\left(-x_{i}^{\\prime}\\beta\\right)
 
-        for observations :math:`i=1,...,n`
+        for observations :math:`i=1,...,n`.
 
-        where :math:`q=2y-1`. This simplification comes from the fact that the
-        logistic distribution is symmetric.
+        .. versionchanged:: 0.16.0
+
+           The result is correct for proportions :math:`y_{i}` between 0 and 1,
+           see :meth:`loglike`.
         """
-        q = 2 * self.endog - 1
+        return self._loglike_terms(params)
+
+    def _loglike_terms(self, params):
         linpred = self.predict(params, which="linear")
-        # see the note in loglike above
-        z = -q * linpred
-        return -_log_1pexp(z)
+        y = self.endog
+        return y * self._logcdf(linpred) + (1 - y) * self._logcdf(-linpred)
+
+    def _logcdf(self, X):
+        # log Λ(z) = -log(1 + exp(-z)), evaluated stably so that large
+        # |z| does not overflow (gh-3923); complex inputs (used by
+        # complex-step differentiation) are preserved
+        return -_log_1pexp(-X)
 
     def score(self, params):
         """
@@ -3691,6 +3702,9 @@ class Probit(BinaryModel):
         """
         X = array_like(X, "X", dtype=np.floating, mindim=0)
         return stats.norm._pdf(X)
+
+    def _logcdf(self, X):
+        return _norm_logcdf(X)
 
     def loglike(self, params):
         """
@@ -7312,30 +7326,30 @@ class BinaryResults(DiscreteResults):
 
         Deviance residuals are defined
 
-        .. math:: d_j = \\pm\\left(2\\left[Y_j\\ln\\left(\\frac{Y_j}{M_jp_j}\\right) + (M_j - Y_j\\ln\\left(\\frac{M_j-Y_j}{M_j(1-p_j)} \\right) \\right] \\right)^{1/2}
+        .. math:: d_j = \\pm\\left(2\\left[Y_j\\ln\\left(\\frac{Y_j}{p_j}\\right)
+                  +\\left(1-Y_j\\right)\\ln\\left(\\frac{1-Y_j}{1-p_j}\\right)
+                  \\right]\\right)^{1/2}
 
-        where
+        where :math:`p_j = cdf(X\\beta)`, the sign is that of
+        :math:`Y_j - p_j`, and :math:`0\\ln 0` is 0.
 
-        :math:`p_j = cdf(X\\beta)` and :math:`M_j` is the total number of
-        observations sharing the covariate pattern :math:`j`.
+        .. versionchanged:: 0.16.0
 
-        For now :math:`M_j` is always set to 1.
+           For proportions :math:`Y_j` between 0 and 1, the terms with
+           :math:`\\ln Y_j` and :math:`\\ln(1-Y_j)` are included. For fitted
+           probabilities close to 0 or 1, the residuals are finite and
+           accurate.
         """
-        # These are the deviance residuals
-        # model = self.model
-        endog = self.model.endog
-        # exog = model.exog
-        # M = # of individuals that share a covariate pattern
-        # so M[i] = 2 for i = two share a covariate pattern
-        M = 1
-        p = self.predict()
-        # Y_0 = np.where(exog == 0)
-        # Y_M = np.where(exog == M)
-        # NOTE: Common covariate patterns are not yet handled
-        res = -(1 - endog) * np.sqrt(2 * M * np.abs(np.log(1 - p))) + endog * np.sqrt(
-            2 * M * np.abs(np.log(p))
-        )
-        return res
+        model = self.model
+        endog = model.endog
+        linpred = self.predict(which="linear")
+        # log(p) and log(1 - p) without rounding p to 0 or 1, the logistic
+        # and the normal distribution are symmetric
+        deviance = xlogy(endog, endog) + xlogy(1 - endog, 1 - endog)
+        deviance -= endog * model._logcdf(linpred)
+        deviance -= (1 - endog) * model._logcdf(-linpred)
+        resid = endog * model.cdf(-linpred) - (1 - endog) * model.cdf(linpred)
+        return np.sign(resid) * np.sqrt(2 * np.maximum(deviance, 0))
 
     @cache_readonly
     def resid_pearson(self):
