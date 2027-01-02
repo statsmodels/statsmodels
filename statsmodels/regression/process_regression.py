@@ -944,7 +944,12 @@ class ProcessMLE(base.LikelihoodModel):
         Parameters
         ----------
         start_params : array_like, optional
-            Optional starting values.
+            Optional starting values, one for each parameter.
+
+            .. versionchanged:: 0.16.0
+
+               Values with the wrong length raise a ValueError. Too many values
+               gave a fit with parameters that are not in the model.
         method : str or list of str, optional
             Method or sequence of methods for scipy optimize. Each method
             starts from the estimates of the previous one. The default is
@@ -990,6 +995,15 @@ class ProcessMLE(base.LikelihoodModel):
 
         if start_params is None:
             start_params = self._get_start()
+        else:
+            start_params = array_like(
+                start_params,
+                "start_params",
+                ndim=1,
+                shape=(len(self.data.param_names),),
+                dtype=np.floating,
+                allow_complex=False,
+            )
 
         if isinstance(method, str):
             method = [method]
