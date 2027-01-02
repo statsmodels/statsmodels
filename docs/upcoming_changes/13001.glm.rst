@@ -1,0 +1,3 @@
+- ``resid_pearson``, ``resid_response`` and ``resid_generalized`` of binary
+  results are accurate when the fitted probability is close to 1. ``Probit``
+  returned nan there. :pr:`13001`
