@@ -1,0 +1,2 @@
+- ``cov_type="HAC"`` of regression, GLM and discrete models accepts a NumPy
+  boolean ``use_correction``; it raised a ``TypeError``. :pr:`12943`
