@@ -1073,6 +1073,41 @@ def test_drop_two_consants(time_index):
 
 
 @pytest.mark.parametrize(
+    "kwargs",
+    [
+        dict(constant=True, additional_terms=[CalendarTimeTrend("YE", order=1)]),
+        dict(constant=True, order=1, additional_terms=[TimeTrend(order=2)]),
+        dict(
+            constant=True,
+            order=1,
+            additional_terms=[CalendarTimeTrend("YE", order=1)],
+        ),
+        dict(
+            seasonal=True,
+            period=4,
+            additional_terms=[Seasonality(4, initial_period=2), TimeTrend(order=1)],
+        ),
+    ],
+    ids=["two-constants", "two-trends", "calendar-trend", "two-seasonals"],
+)
+def test_process_terms_with_the_same_column_names(kwargs):
+    # out_of_sample selected the columns of in_sample by name, so that a name
+    # used by two terms selected both columns twice
+    index = pd.date_range("1990-12-31", periods=30, freq="YE")
+    longer = pd.date_range("1990-12-31", periods=35, freq="YE")
+    dp = DeterministicProcess(index, **kwargs)
+    expected = DeterministicProcess(longer, **kwargs).in_sample()
+    in_sample = dp.in_sample()
+    assert list(in_sample.columns) == list(expected.columns)
+    np.testing.assert_array_equal(in_sample, expected.iloc[:30])
+    oos = dp.out_of_sample(5)
+    assert list(oos.columns) == list(expected.columns)
+    np.testing.assert_array_equal(oos, expected.iloc[30:])
+    combined = dp.range(25, 34)
+    np.testing.assert_array_equal(combined, expected.iloc[25:35])
+
+
+@pytest.mark.parametrize(
     "index",
     [
         pd.RangeIndex(0, 200),
