@@ -28,6 +28,28 @@ Sometimes the endogenous variable ``y`` is called a dependent variable.
 Likewise, sometimes the exogenous variables ``X`` are called the independent
 variables. You can read about this in greater detail at :ref:`endog_exog`
 
+.. _forecast-faq:
+
+How do I forecast, and which prediction method do I use?
+--------------------------------------------------------
+
+See :ref:`tsa-prediction-methods` for ``forecast``, ``predict``,
+``get_forecast`` and ``get_prediction``.
+
+.. _new-data-faq:
+
+How do I use a fitted time series model with new data?
+------------------------------------------------------
+
+See :ref:`tsa-new-data`.
+
+.. _seasonality-faq:
+
+How do I model seasonality?
+---------------------------
+
+See :ref:`tsa-seasonality`.
+
 .. _missing-faq:
 
 How does statsmodels handle missing data?
