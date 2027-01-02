@@ -671,6 +671,14 @@ class DiscreteModel(base.LikelihoodModel):
             If true, print out a full QC report upon failure.
         **kwargs
             Additional keyword arguments used when fitting the model.
+            The covariance of a ``cov_type`` leaves out the trimmed parameters,
+            whose standard errors are nan.
+
+            .. versionchanged:: 0.16.0
+
+               With a ``cov_type`` other than ``"nonrobust"``, the trimmed
+               parameters were not left out, so that all standard errors
+               were wrong.
 
         Returns
         -------
@@ -769,6 +777,15 @@ class DiscreteModel(base.LikelihoodModel):
                 "was not found (install it, or use method='l1' instead)"
             )
 
+        # a robust covariance has to leave out the trimmed parameters, which
+        # are only known after the fit
+        cov_kwds = {}
+        if kwargs.get("cov_type", "nonrobust") != "nonrobust":
+            cov_kwds = {
+                "cov_type": kwargs.pop("cov_type"),
+                "cov_kwds": kwargs.pop("cov_kwds", None) or {},
+            }
+
         mlefit = super().fit(
             start_params=start_params,
             method=method,
@@ -780,6 +797,11 @@ class DiscreteModel(base.LikelihoodModel):
             cov_params_func=cov_params_func,
             **kwargs,
         )
+        if cov_kwds:
+            mlefit.mle_settings.update(cov_kwds)
+            mlefit._get_robustcov_results(
+                cov_type=cov_kwds["cov_type"], use_self=True, **cov_kwds["cov_kwds"]
+            )
 
         return mlefit  # up to subclasses to wrap results
 

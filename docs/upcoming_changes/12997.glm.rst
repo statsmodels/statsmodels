@@ -1,0 +1,3 @@
+- ``fit_regularized`` of the discrete models with a robust ``cov_type`` leaves
+  the trimmed parameters out of the covariance. Their standard errors are nan,
+  and those of the other parameters change. :pr:`12997`
