@@ -1,0 +1,2 @@
+- ``multinomial_proportions_confint`` raises a ``ValueError`` for ``counts``
+  with two or more dimensions, except the shape (k, 1). :pr:`12957`
