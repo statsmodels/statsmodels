@@ -1780,6 +1780,31 @@ class CountModel(DiscreteModel):
             return limit
         return None
 
+    @staticmethod
+    def _is_overdispersed(res_poi, Q):
+        """
+        Whether the score with respect to alpha is clearly positive at res_poi
+
+        At alpha = 0, that score is the sum of ((y - mu)**2 - y) / (2 mu**Q).
+        If it is clearly positive at a converged estimate of the model at
+        alpha = 0, then ``_poisson_limit``, which fits that model again,
+        returns None.
+
+        Parameters
+        ----------
+        res_poi : PoissonResults
+            The results of ``_fit_poisson`` with its default settings.
+        Q : float
+            The size parameter of the model is mu**Q / alpha.
+        """
+        if not res_poi.mle_retvals["converged"]:
+            return False
+        results = res_poi._results
+        with np.errstate(all="ignore"):
+            terms = results.resid**2 - results.model.endog
+            terms /= results.predict() ** Q
+            return terms.sum() > 1e-3 * np.abs(terms).sum()
+
     def _select_poisson_limit(self, mlefit, limit, skip_hessian, caught):
         """
         Keep the estimate of the optimizer, or change it to the limit
@@ -4466,6 +4491,12 @@ def _nbinom_poisson_expansion(y, mu, alpha, Q, deriv=2):
     Scaling the power sums and means first avoids large intermediate powers.
     The scale is purely algebraic; derivatives include the mu dependence of r.
     """
+    if np.ndim(alpha) == 0 and np.ndim(Q) == 0 and 0 <= Q <= 1 and np.abs(alpha) > 0.02:
+        # scale / mu**Q below is at least 1, so that no observation is selected
+        shape = np.broadcast_shapes(np.shape(y), np.shape(mu))
+        dtype = np.result_type(y, mu, alpha, float)
+        return np.zeros(shape, dtype=bool), np.empty((6, 0), dtype=dtype)
+
     scale = np.maximum(1, np.maximum(np.abs(y), np.abs(mu)))
     a_scale = scale / mu**Q
     a = alpha * a_scale
@@ -5246,7 +5277,7 @@ class NegativeBinomial(CountModel):
         ]
         self._transparams = False  # always define attribute
 
-        params_poisson = None
+        params_poisson = res_poi = None
         if start_params is None:
             # Use poisson fit as first guess.
             res_poi = self._fit_poisson(optim_kwds_prelim)
@@ -5270,7 +5301,12 @@ class NegativeBinomial(CountModel):
         if self.loglike_method.startswith("nb") and maxiter != 0:
             # the Poisson model is the limit at alpha = 0, maxiter=0 gives the
             # results at start_params
-            limit = self._poisson_limit(params_poisson)
+            if not (
+                res_poi is not None
+                and optim_kwds_prelim is None
+                and self._is_overdispersed(res_poi, int(self.loglike_method == "nb1"))
+            ):
+                limit = self._poisson_limit(params_poisson)
 
         if callback is None:
             # work around perfect separation callback #3895
@@ -5910,7 +5946,7 @@ class NegativeBinomialP(CountModel):
             )
         use_lnalpha = use_transparams and method not in ["newton", "ncg"]
         self._transparams = False
-        params_poisson = None
+        params_poisson = res_poi = None
         if start_params is None:
             res_poi = self._fit_poisson(optim_kwds_prelim)
             start_params = params_poisson = res_poi.params
@@ -5932,7 +5968,12 @@ class NegativeBinomialP(CountModel):
         if maxiter != 0:
             # the Poisson model is the limit at alpha = 0, maxiter=0 gives the
             # results at start_params
-            limit = self._poisson_limit(params_poisson)
+            if not (
+                res_poi is not None
+                and optim_kwds_prelim is None
+                and self._is_overdispersed(res_poi, 2 - self.parameterization)
+            ):
+                limit = self._poisson_limit(params_poisson)
 
         if callback is None:
             # work around perfect separation callback #3895
