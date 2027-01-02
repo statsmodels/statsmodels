@@ -1,0 +1,3 @@
+- ``SlicedAverageVarianceEstimation`` and ``PrincipalHessianDirections`` raise
+  ``LinAlgError`` for a rank deficient ``exog``. A spurious direction could be
+  returned. :pr:`13133`

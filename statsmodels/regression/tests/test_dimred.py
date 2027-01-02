@@ -139,6 +139,25 @@ def test_missing_values_raise(model, where):
     assert_allclose(res.eigs, expected.eigs, rtol=1e-12)
 
 
+@pytest.mark.parametrize(
+    "model_class", [SAVE, PHD]
+)
+def test_rank_deficient_exog_raises(model_class):
+    # Rounding errors let the factorization succeed with a column that is the
+    # sum of two others, and a direction that is not in the data was returned
+    rng = np.random.default_rng(0)
+    x = rng.standard_normal((200, 3))
+    y = x[:, 0] + rng.standard_normal(200)
+    for column in [x[:, 0] + x[:, 1], x[:, 0], np.full(200, 0.1)]:
+        exog = np.column_stack([x, column])
+        with pytest.raises(np.linalg.LinAlgError, match="rank deficient"):
+            model_class(y, exog).fit()
+    # columns on very different scales are not dependent
+    res = model_class(y, x * [1e4, 1.0, 1e-3]).fit()
+    expected = model_class(y, x).fit()
+    assert_allclose(res.eigs, expected.eigs, rtol=1e-6)
+
+
 @pytest.mark.parametrize("where", ["endog", "exog"])
 def test_covreduce_missing_values_raise(where):
     endog, exog = _core_data()
