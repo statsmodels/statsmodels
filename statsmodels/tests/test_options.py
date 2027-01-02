@@ -121,7 +121,8 @@ def test_pandas_predict_environment_variable(env_value, expected):
         text=True,
         check=True,
     )
-    assert out.stdout.strip() == str(expected)
+    # An editable install can print its rebuild command first
+    assert out.stdout.strip().splitlines()[-1] == str(expected)
 
 
 @pytest.mark.parametrize("outside", [False, True])

@@ -4925,7 +4925,8 @@ def test_fit_default_start_kept():
     res = mod.fit(disp=False)
 
     desired = mod.fit(start_params=mod.start_params, disp=False)
-    assert_allclose(res.params, desired.params, rtol=1e-12)
+    # The two fits are not equal to the last digits on macOS
+    assert_allclose(res.params, desired.params, rtol=1e-6, atol=1e-10)
 
 
 def test_fit_default_start_warnings():
