@@ -2952,19 +2952,35 @@ def test_select_coint_rank_det_order_greater_than_one(det_order):
 
 
 @pytest.mark.parametrize(
-    "deterministic, k_ar_diff",
-    [("co", 1), ("n", 2), ("co", 0), ("colo", 1)],
+    "deterministic, k_ar_diff, exog_coint",
+    [
+        ("co", 1, False),
+        ("n", 2, False),
+        ("co", 0, False),
+        ("colo", 1, False),
+        ("ci", 1, False),
+        ("li", 2, False),
+        ("cili", 1, False),
+        ("co", 1, True),
+    ],
 )
-def test_summary_coint_rank_zero(deterministic, k_ar_diff):
+def test_summary_coint_rank_zero(deterministic, k_ar_diff, exog_coint):
     # With coint_rank 0 the VECM is a VAR in differences estimated by OLS, so
     # the summary has the tables of the lagged differences and of the
     # deterministic terms outside the relation, and no tables of alpha or
-    # beta. summary raised an IndexError (or an UnboundLocalError).
+    # beta. summary raised an IndexError (or an UnboundLocalError). Terms inside
+    # the relation (ci, li, exog_coint) drop out of the model, but standard
+    # errors and irf raised a shape error with them.
     from statsmodels.datasets import danish_data
 
     endog = danish_data.load_pandas().data[["lrm", "lry", "ibo", "ide"]]
+    z = np.random.default_rng(0).standard_normal((len(endog), 1))
     res = VECM(
-        endog, k_ar_diff=k_ar_diff, coint_rank=0, deterministic=deterministic
+        endog,
+        exog_coint=z if exog_coint else None,
+        k_ar_diff=k_ar_diff,
+        coint_rank=0,
+        deterministic=deterministic,
     ).fit()
     y = endog.to_numpy()
     nobs_tot, neqs = y.shape
@@ -2982,6 +2998,16 @@ def test_summary_coint_rank_zero(deterministic, k_ar_diff):
     params = np.hstack((res.det_coef, res.gamma))
     assert_allclose(params, coef, rtol=1e-8)
     assert_allclose(np.hstack((res.stderr_det_coef, res.stderr_gamma)), stderr, rtol=1e-8)
+
+    # the VAR in levels is A_1 = I + Gamma_1, A_i = Gamma_i - Gamma_{i-1} and
+    # A_p = -Gamma_{p-1}, so its covariance follows from that of Gamma
+    cov_gamma = np.linalg.inv(x.T @ x)[len(det) :, len(det) :]
+    w = np.eye(p, p - 1) - np.eye(p, p - 1, k=-1)
+    w = np.kron(w, np.eye(neqs**2))
+    cov_var = w @ np.kron(cov_gamma, sigma_u) @ w.T
+    # atol for the elements that are zero up to rounding
+    assert_allclose(res.cov_var_repr, cov_var, rtol=1e-8, atol=1e-12)
+    assert np.isfinite(res.irf(4).stderr()).all()
 
     tables = res.summary().tables
     assert len(tables) == neqs

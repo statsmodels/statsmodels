@@ -1915,7 +1915,9 @@ class VECMResults:
     def cov_params_default(self):  # p.296 (7.2.21)
         # Sigma_co described on p. 287
         beta = self.beta
-        if self.det_coef_coint.size > 0:
+        # with coint_rank=0 the array of the terms inside the relation has a
+        # size of 0, but its rows are still columns of the levels
+        if self.det_coef_coint.shape[0] > 0:
             beta = vstack((beta, self.det_coef_coint))
         dt = self.deterministic
         num_det = ("co" in dt) + ("lo" in dt)
