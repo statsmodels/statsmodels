@@ -1550,6 +1550,18 @@ def test_poisson_2indep(
     rates_cmle = None
 
     compare = string_like(compare, "compare", options=("diff", "ratio"), lower=False)
+    etest_names = ("etest", "etest-score", "etest-wald")
+    is_etest = isinstance(method, str) and method.startswith("etest")
+    if is_etest and method not in etest_names:
+        # the name selects the statistic by its end, "wald" or else "score"
+        if not method.endswith(("score", "wald")):
+            raise ValueError(f'method "{method}" not recognized')
+        warnings.warn(
+            f'method "{method}" is deprecated and will raise a ValueError in '
+            "statsmodels 0.18. Use 'etest-score' or 'etest-wald'.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
     if compare == "ratio":
         if method is None:
             # default method
