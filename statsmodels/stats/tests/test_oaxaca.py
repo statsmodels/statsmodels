@@ -191,6 +191,63 @@ def test_oaxaca_hasconst_none():
     assert not np.allclose(res_none[:2], res_false[:2], rtol=1e-3)
 
 
+@pytest.fixture
+def two_group_data():
+    rng = np.random.default_rng(20270102)
+    nobs = 120
+    group = np.repeat([0.0, 1.0], [50, 70])
+    x1 = rng.standard_normal(nobs) + group
+    x2 = rng.standard_normal(nobs) + 2 * group
+    y = 1 + x1 * (1 + group) + x2 + 2 * group + rng.standard_normal(nobs)
+    return y, x1, x2, group
+
+
+def _decompositions(model, std):
+    kwds = {"std": std, "n": 30}
+    res = [model.three_fold(**kwds)]
+    for two_fold_type in ("pooled", "neumark", "cotton", "reimers"):
+        res.append(model.two_fold(two_fold_type=two_fold_type, **kwds))
+    return res
+
+
+@pytest.mark.parametrize("std", [False, True])
+def test_oaxaca_negative_bifurcate_without_const(two_group_data, std):
+    # -2 is the group column of exog as given. It was counted in exog with the
+    # constant appended, which is x2.
+    y, x1, x2, group = two_group_data
+    exog_g = np.column_stack((x1, group, x2))
+    negative = OaxacaBlinder(y, exog_g, -2, hasconst=False, rng=5214)
+    positive = OaxacaBlinder(y, exog_g, 1, hasconst=False, rng=5214)
+    for res, res2 in zip(
+        _decompositions(negative, std), _decompositions(positive, std), strict=True
+    ):
+        assert_allclose(res.params, res2.params, rtol=1e-12)
+        if std:
+            assert_allclose(res.std, res2.std, rtol=1e-12)
+
+
+# the regression of the group with the constant column is rank deficient
+@pytest.mark.filterwarnings(
+    "ignore::statsmodels.tools.sm_exceptions.SingularMatrixWarning"
+)
+@pytest.mark.parametrize("std", [False, True])
+def test_oaxaca_column_constant_in_one_group(two_group_data, std):
+    # A dummy that is 1 for every member of the first group: the constant was
+    # only added to the other group, which raised.
+    y, x1, _, group = two_group_data
+    rng = np.random.default_rng(84)
+    dummy = np.where(group == 0, 1.0, rng.integers(0, 2, len(y)))
+    exog_g = np.column_stack((x1, dummy, group))
+    added = OaxacaBlinder(y, exog_g, 2, hasconst=False, rng=5214)
+    given = OaxacaBlinder(y, add_constant(exog_g, prepend=False), 2, rng=5214)
+    for res, res2 in zip(
+        _decompositions(added, std), _decompositions(given, std), strict=True
+    ):
+        assert_allclose(res.params, res2.params, rtol=1e-12)
+        if std:
+            assert_allclose(res.std, res2.std, rtol=1e-12)
+
+
 @pytest.mark.parametrize("std", [1, np.True_])
 def test_oaxaca_std_true_values(std):
     # Only std=True computed the bootstrap standard errors, other true values

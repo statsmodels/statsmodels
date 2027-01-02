@@ -85,6 +85,13 @@ class OaxacaBlinder:
             a decomposition of the first two groups that used all groups in
             the pooled regression.
 
+        .. versionchanged:: 0.16.0
+
+            With ``hasconst=False``, a negative column number is counted from
+            the end of `exog` as given. It was counted after the constant had
+            been added, which gave wrong pooled decompositions and no
+            standard errors.
+
         .. deprecated:: 0.16.0
 
             Rows with nan in this column are dropped with a ``FutureWarning``.
@@ -166,6 +173,10 @@ class OaxacaBlinder:
             exog = array_like(exog, "exog", ndim=2)
 
         bi_col = exog[:, bifurcate]
+        if bi_col.ndim == 1 and bifurcate < 0:
+            # counted from the end of exog as given, not of exog with the
+            # constant that is appended if hasconst is False
+            bifurcate += exog.shape[1]
         missing = np.isnan(bi_col)
         if missing.any() and len(np.unique(bi_col[~missing])) == 2:
             warnings.warn(
@@ -177,6 +188,11 @@ class OaxacaBlinder:
             )
             exog = exog[~missing]
             endog = np.asarray(endog)[~missing]
+
+        # The constant is added to the whole sample. A group in which a column
+        # is constant still gets it.
+        if hasconst is not None and not hasconst:
+            exog = add_constant(exog, prepend=False, has_constant="skip")
 
         self.two_fold_type = None
         self.bifurcate = bifurcate
@@ -220,14 +236,6 @@ class OaxacaBlinder:
         # The group sizes after a swap, so that they match the groups of
         # _f_model and _s_model
         self.len_f, self.len_s = len(endog_f), len(endog_s)
-
-        if hasconst is not None and not hasconst:
-            exog_f = add_constant(exog_f, prepend=False, has_constant="skip")
-            exog_s = add_constant(exog_s, prepend=False, has_constant="skip")
-            self.exog = add_constant(self.exog, prepend=False, has_constant="skip")
-            self.neumark = add_constant(
-                self.neumark, prepend=False, has_constant="skip"
-            )
 
         self.exog_f_mean = np.mean(exog_f, axis=0)
         self.exog_s_mean = np.mean(exog_s, axis=0)
@@ -347,12 +355,6 @@ class OaxacaBlinder:
             endog = endog[:, 1]
 
             two_fold_type = self.two_fold_type
-
-            if self.hasconst is not None and not self.hasconst:
-                exog_f = add_constant(exog_f, prepend=False, has_constant="skip")
-                exog_s = add_constant(exog_s, prepend=False, has_constant="skip")
-                exog = add_constant(exog, prepend=False, has_constant="skip")
-                neumark = add_constant(neumark, prepend=False, has_constant="skip")
 
             _f_model = OLS(endog_f, exog_f).fit(
                 cov_type=self.cov_type, cov_kwds=self.cov_kwds
