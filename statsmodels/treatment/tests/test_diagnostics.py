@@ -9,8 +9,10 @@ from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
 
+from statsmodels import option_context
 from statsmodels.discrete.discrete_model import Logit
 from statsmodels.regression.linear_model import OLS
+from statsmodels.tools.sm_exceptions import LabelMatchingWarning
 from statsmodels.treatment.treatment_effects import TreatmentEffect
 
 
@@ -94,6 +96,34 @@ def test_custom_exog_list(teff):
     assert_allclose(result.loc["x0", "smd"], 1)
     assert_allclose(result.loc["x0", "smd_weighted"], 6 / 7)
     assert result.loc["x1", ["smd", "smd_weighted"]].isna().all()
+
+
+@pytest.mark.parametrize("option", [False, True])
+def test_custom_exog_labels(teff, option):
+    # a DataFrame in another row order was paired by position without a warning
+    index = ["a", "b", "c", "d"]
+    selection = teff.results_select
+    teff = TreatmentEffect(
+        OLS(pd.Series([0.0, 1.0, 3.0, 2.0], index=index), np.ones((4, 1))),
+        np.array([0, 0, 1, 1]),
+        results_select=selection,
+    )
+    x = pd.DataFrame({"x": [0.0, 2.0, 2.0, 4.0]}, index=index)
+    expected = teff.balance_table(x.to_numpy())
+    with option_context("future.match_labels", option):
+        # no warning for the same order
+        assert_allclose(teff.balance_table(x), expected)
+        shuffled = x.loc[["c", "a", "d", "b"]]
+        if option:
+            assert_allclose(teff.balance_table(shuffled), expected)
+        else:
+            by_position = teff.balance_table(shuffled.to_numpy())
+            with pytest.warns(
+                LabelMatchingWarning, match="TreatmentEffect.balance_table"
+            ) as record:
+                table = teff.balance_table(shuffled)
+            assert record[0].filename == __file__
+            assert_allclose(table, by_position)
 
 
 def test_constant_column_unequal_groups():
