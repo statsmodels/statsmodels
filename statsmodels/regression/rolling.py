@@ -253,6 +253,10 @@ class RollingWLS:
             missing, "missing", options=("drop", "raise", "skip")
         )
         temp_msng = "drop" if missing != "raise" else "raise"
+        from statsmodels.base.data import _match_endog_exog
+
+        # the data arrays are built from endog and exog, so pair their rows
+        endog, exog = _match_endog_exog(endog, exog)
         Model.__init__(self, endog, exog, missing=temp_msng, hasconst=None)
         k_const = self.k_constant
         const_idx = self.data.const_idx

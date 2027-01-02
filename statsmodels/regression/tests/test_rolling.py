@@ -376,6 +376,21 @@ def test_rsquared_after_remove_data(cls, name):
     assert_allclose(getattr(res, name), expected)
 
 
+@pytest.mark.parametrize("cls", [RollingOLS, RollingWLS])
+def test_exog_matched_to_endog_index(cls):
+    # Rows of exog in another order than endog were used by position
+    rng = np.random.default_rng(17)
+    index = pd.date_range("2000-01-01", periods=40)
+    exog = pd.DataFrame(
+        {"const": 1.0, "x": rng.standard_normal(40)}, index=index
+    )
+    endog = pd.Series(1 + exog["x"] + rng.standard_normal(40), index=index)
+    expected = cls(endog, exog, window=10).fit().params
+    shuffled = exog.iloc[rng.permutation(40)]
+    params = cls(endog, shuffled, window=10).fit().params
+    pd.testing.assert_frame_equal(params, expected)
+
+
 def test_formula():
     y, x, w = gen_data(250, 3, True, pandas=True)
     fmla = "y ~ 1 + x0 + x1 + x2"
