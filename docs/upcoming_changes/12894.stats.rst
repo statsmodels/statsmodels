@@ -1,0 +1,4 @@
+- ``Table2x2`` and ``Table2x2.from_data`` no longer return wrong results if
+  the row and column labels of the table differ. The union of the labels was 
+  used, which expanded the 2x2 table and resulted in incorrect odds and risk 
+  ratios. :issue:`12893`, :pr:`12894`
