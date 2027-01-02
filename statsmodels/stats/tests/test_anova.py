@@ -602,6 +602,16 @@ class TestAnova3HC3(TestAnovaLM):
         np.testing.assert_almost_equal(results["PR(>F)"].values, PrF)
 
 
+@pytest.mark.parametrize("name", ["type", "Typ", "robust_cov"])
+def test_anova_lm_unknown_keyword(name):
+    # type=2 gave the Type I table
+    res = ols("np.log(Days+1) ~ C(Duration) + C(Weight)", kidney_table).fit()
+    small = ols("np.log(Days+1) ~ C(Duration)", kidney_table).fit()
+    for models in [(res,), (small, res)]:
+        with pytest.raises(TypeError, match=f"unexpected keyword arguments: {name}"):
+            anova_lm(*models, **{name: 2})
+
+
 def test_anova_lm_model_order_error():
     # Models passed in decreasing order of complexity should raise,
     # rather than silently producing NaN via negative df_diff.

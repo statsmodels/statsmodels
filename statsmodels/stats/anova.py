@@ -719,7 +719,12 @@ def anova_lm(*args, **kwargs):
         If `test` is not one of the values listed, or if it is "Cp" for the
         table of a single model.
     TypeError
-        If `test` is not a string or None.
+        If `test` is not a string or None, or for a keyword argument that is
+        not one of the parameters.
+
+        .. versionchanged:: 0.16.0
+
+           Other keyword arguments, such as ``type``, were ignored.
 
     Notes
     -----
@@ -809,6 +814,10 @@ def anova_lm(*args, **kwargs):
     C(fcategory, Sum):C(partner_status, Sum)   175.488928   2.0   4.184623  0.022572
     Residual                                   817.763961  39.0        NaN       NaN
     """
+    unknown = sorted(set(kwargs) - {"scale", "test", "typ", "robust"})
+    if unknown:
+        # a misspelled option, such as type=2, was ignored
+        raise TypeError(f"unexpected keyword arguments: {', '.join(unknown)}")
     typ = kwargs.get("typ", 1)
 
     # Farm Out Single model Anova Type I, II, III, and IV ###
