@@ -603,7 +603,8 @@ class QIF(base.Model):
 
         if start_params is None:
             model = GLM(self.endog, self.exog, family=self.family)
-            result = model.fit()
+            # only starting values, QIF reports its own convergence
+            result = model.fit(warn_convergence=False)
             params = result.params
         else:
             # A copy, since the iterations update params in place

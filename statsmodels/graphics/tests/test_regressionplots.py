@@ -34,7 +34,10 @@ from statsmodels.graphics.regressionplots import (
     plot_partregress_grid,
     plot_regress_exog,
 )
-from statsmodels.tools.sm_exceptions import SpecificationWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    SpecificationWarning,
+)
 
 try:
     from matplotlib.colors import to_rgba
@@ -1136,8 +1139,9 @@ def test_added_variable_resids_errors():
     with pytest.raises(ValueError, match="'resid_bogus' residual type not available"):
         added_variable_resids(res, 1, resid_type="resid_bogus")
     # One iteration cannot converge; fit_kwargs are passed to fit
-    with pytest.raises(ValueError, match="did not converge"):
-        added_variable_resids(res, 1, fit_kwargs={"maxiter": 1})
+    with pytest.warns(ConvergenceWarning, match="IRLS did not converge"):
+        with pytest.raises(ValueError, match="did not converge"):
+            added_variable_resids(res, 1, fit_kwargs={"maxiter": 1})
     rlm = sm.RLM(endog, exog).fit()
     with pytest.raises(ValueError, match="model type RLM not supported"):
         added_variable_resids(rlm, 1)
