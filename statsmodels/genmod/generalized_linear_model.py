@@ -1189,14 +1189,22 @@ class GLM(base.LikelihoodModel):
         """
         The deviance with scale 1 if the step is finite, or None
 
-        The mean, the deviance and the IRLS weights have to be finite.
+        The mean, the deviance and the IRLS weights have to be finite. The
+        weights are kept for the next step of IRLS, see _irls_weights.
         """
         if not np.all(np.isfinite(mu)):
             return None
-        if not np.all(np.isfinite(self.family.weights(mu))):
+        weights = self.family.weights(mu)
+        if not np.all(np.isfinite(weights)):
             return None
+        self._step_weights = mu, weights
         dev = self._unscaled_deviance(mu)
-        return float(dev) if np.isfinite(dev) else None
+        return dev if np.isfinite(dev) else None
+
+    def _irls_weights(self, mu):
+        """family.weights(mu), reusing those of _finite_deviance for this mu"""
+        step_mu, weights = self._step_weights
+        return weights if step_mu is mu else self.family.weights(mu)
 
     def _mean_in_domain(self, mu):
         """
@@ -1357,16 +1365,21 @@ class GLM(base.LikelihoodModel):
                     break
         return lin_pred, mu
 
-    def _update_history(self, tmp_result, mu, history):
+    def _update_history(self, tmp_result, mu, history, unscaled_dev=None):
         """
         Helper method to update history during iterative fit.
+
+        `unscaled_dev` is the deviance of mu with a scale of 1, if it is known.
+        It is the deviance of the history if the scale is 1.
         """
         history["params"].append(tmp_result.params)
-        history["deviance"].append(
-            self.family.deviance(
+        if unscaled_dev is not None and self.scale == 1:
+            deviance = unscaled_dev
+        else:
+            deviance = self.family.deviance(
                 self.endog, mu, self.var_weights, self.freq_weights, self.scale
             )
-        )
+        history["deviance"].append(deviance)
         return history
 
     def estimate_scale(self, mu):
@@ -2161,8 +2174,9 @@ class GLM(base.LikelihoodModel):
             self.scale = self.estimate_scale(mu)
             wls_results = lm.RegressionResults(self, start_params, None)
             iteration = 0
+        self._step_weights = None, None
         for iteration in range(maxiter):
-            self.weights = self.iweights * self.n_trials * self.family.weights(mu)
+            self.weights = self.iweights * self.n_trials * self._irls_weights(mu)
             wlsendog = (
                 lin_pred
                 + self.family.link.deriv(mu) * (self.endog - mu)
@@ -2177,6 +2191,8 @@ class GLM(base.LikelihoodModel):
             lin_pred += self._offset_exposure
             halved = False
             restarted = False
+            # the deviance of mu with a scale of 1, if it is computed below
+            dev = None
             if params_prev is not None:
                 # a step that gives a non-finite deviance (or a larger one or
                 # a negative mean, for a canonical link) is halved towards the
@@ -2210,13 +2226,13 @@ class GLM(base.LikelihoodModel):
                     lin_pred, mu = self._halve_start_step(lin_pred, lin_pred_prev)
                     restarted = True
                 if monotone:
-                    dev_prev = self._unscaled_deviance(mu)
+                    dev = dev_prev = self._unscaled_deviance(mu)
             last_halved = halved
             # the linear predictor of a restart is not a fit of the model
             params_prev = (
                 None if restarted else np.asarray(wls_results.params, dtype=float)
             )
-            history = self._update_history(wls_results, mu, history)
+            history = self._update_history(wls_results, mu, history, dev)
             self.scale = self.estimate_scale(mu)
             if endog.squeeze().ndim == 1 and np.allclose(mu - endog, 0):
                 msg = (
@@ -2235,6 +2251,7 @@ class GLM(base.LikelihoodModel):
             )
             if converged:
                 break
+        del self._step_weights
         self.mu = mu
 
         if maxiter > 0:  # Only if iterative used
