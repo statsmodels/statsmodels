@@ -1,0 +1,2 @@
+- Passing a value that is not a bool, such as the string ``"False"``, as a flag
+  of VAR, SVAR and impulse response methods is deprecated. :pr:`13194`
