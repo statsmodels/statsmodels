@@ -24,6 +24,7 @@ from statsmodels.genmod.qif import QIFAutoregressive
 from statsmodels.miscmodels.ordinal_model import OrderedModel
 from statsmodels.othermod.betareg import BetaModel
 from statsmodels.regression.process_regression import ProcessMLE
+from statsmodels.regression.rolling import RollingWLS
 from statsmodels.sandbox.regression.gmm import IV2SLS
 from statsmodels.tools.sm_exceptions import LabelMatchingWarning
 from statsmodels.treatment.treatment_effects import TreatmentEffect
@@ -188,6 +189,15 @@ CASES = {
         "weights",
         lambda d: d["weights"],
         lambda d, v: sm.WLS(d["endog"], d["exog"], weights=v).fit().params,
+    ),
+    "RollingWLS-weights": (
+        "weights",
+        lambda d: d["weights"],
+        lambda d, v: (
+            RollingWLS(d["endog"], d["exog"], window=60, weights=v)
+            .fit()
+            .params.dropna()
+        ),
     ),
     "GLS-sigma": (
         "sigma",
