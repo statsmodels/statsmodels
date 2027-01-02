@@ -1,0 +1,2 @@
+- ``DecomposeResult.plot`` raised a ``TypeError`` if only one component was
+  selected. :pr:`13108`
