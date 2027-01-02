@@ -902,6 +902,18 @@ class OrderedModel(GenericLikelihoodModel):
         -------
         OrderedResults
             The results instance.
+
+        Raises
+        ------
+        ValueError
+            If `start_params` is None and a category of endog has no
+            observations, because the thresholds of such a level are not
+            identified.
+
+            .. versionchanged:: 0.16.0
+
+               The estimates were meaningless or the fit failed with an
+               unrelated error.
         """
 
         if len(self.labels) != self.k_levels:
@@ -912,6 +924,16 @@ class OrderedModel(GenericLikelihoodModel):
                 f"{len(self.labels)} levels of endog. The thresholds of the "
                 "levels that are not in the sample are not identified."
             )
+        if start_params is None:
+            counts = np.bincount(self.endog, minlength=self.k_levels)
+            if np.any(counts == 0):
+                unused = [str(self.labels[i]) for i in np.flatnonzero(counts == 0)]
+                raise ValueError(
+                    f"endog has no observations of the levels {unused}. Their "
+                    "thresholds are not identified, remove the unused "
+                    "categories, for example with "
+                    "endog.cat.remove_unused_categories()."
+                )
         fit_method = super().fit
         mlefit = fit_method(
             start_params=start_params,

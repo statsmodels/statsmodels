@@ -660,6 +660,30 @@ def test_bootstrap_distr(distr):
         assert_allclose(params_boot[i], res_i.params, rtol=1e-8)
 
 
+@pytest.mark.parametrize("position", [0, 1, 3])
+def test_fit_unused_category(position):
+    # without observations of a level the default start values are infinite,
+    # the slopes were zero or nan, or the fit raised about shapes
+    columns = ["pared", "public", "gpa"]
+    data = ds.df
+    categories = list(data["apply"].cat.categories)
+    ref = OrderedModel(data["apply"], data[columns], distr="logit")
+    res_ref = ref.fit(method="bfgs", disp=False)
+    categories.insert(position, "never")
+    endog = data["apply"].cat.set_categories(categories, ordered=True)
+    mod = OrderedModel(endog, data[columns], distr="logit")
+
+    with pytest.raises(ValueError, match=r"no observations of the levels \['never'\]"):
+        mod.fit(method="bfgs", disp=False)
+
+    # with start values the other parameters are estimated
+    start_params = np.array([0.0, 0.0, 0.0, 2.0, -0.5, 0.5])
+    res = mod.fit(start_params=start_params, method="bfgs", disp=False)
+    # the precision of bfgs with its default gtol
+    assert_allclose(res.params[:3], res_ref.params[:3], atol=2e-3)
+    assert_allclose(res.llf, res_ref.llf, rtol=1e-6)
+
+
 @pytest.mark.parametrize("nrep", [1, 5])
 def test_bootstrap_missing_level(nrep):
     # a bootstrap sample without the observations of a rare level raises
