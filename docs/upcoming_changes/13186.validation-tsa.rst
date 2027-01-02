@@ -1,0 +1,2 @@
+- ``VARResults.reorder`` raises a ``ValueError`` if ``order`` is not a
+  permutation of the variables; the results were wrong. :pr:`13186`

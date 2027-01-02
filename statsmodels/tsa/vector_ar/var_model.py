@@ -2609,6 +2609,11 @@ class VARResults(VARProcess):
            ``trend="n"`` and one exog variable the coefficients of the
            reordered results were wrong; other trends than "c", and exog,
            raised an error.
+
+        .. versionchanged:: 0.16.0
+
+           A repeated variable or a negative position raises a ValueError.
+           The results were wrong.
         """
         if len(order) != len(self.params[0, :]):
             raise ValueError(
@@ -2621,6 +2626,11 @@ class VARResults(VARProcess):
             for i, _ in enumerate(order):
                 order_new.append(self.names.index(order[i]))
             order = order_new
+        if sorted(order) != list(range(self.neqs)):
+            raise ValueError(
+                "order must contain each variable exactly once, by name or by "
+                f"its position from 0 to {self.neqs - 1}"
+            )
         return _reordered(self, order)
 
     # -----------------------------------------------------------
