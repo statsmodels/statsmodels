@@ -93,6 +93,11 @@ class _ConditionalModel(base.LikelihoodModel):
                 msg = "'endog' and 'groups' should have the same dimensions"
                 raise ValueError(msg)
 
+            offset = kwargs.get("offset")
+            if offset is not None and offset.size != np.size(endog):
+                msg = "'endog' and 'offset' should have the same dimensions"
+                raise ValueError(msg)
+
             if np.shape(exog)[0] != np.size(endog):
                 msg = (
                     "The leading dimension of 'exog' should equal the length of "
