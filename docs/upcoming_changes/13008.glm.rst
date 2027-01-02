@@ -1,0 +1,2 @@
+- ``score_test`` with ``hypothesis="separate"`` and ``cov_type="HC0"`` raises a
+  ``NotImplementedError``. It returned the joint test. :pr:`13008`
