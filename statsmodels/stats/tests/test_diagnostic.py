@@ -3961,6 +3961,40 @@ def test_compare_encompassing_wls_direct(cov_type):
     assert_allclose(result, expected, rtol=1e-10)
 
 
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC1"])
+@pytest.mark.parametrize("case", ["dummies", "large regressor"])
+def test_compare_encompassing_shared_regressors(case, cov_type):
+    # the test of each model is the Wald test of the regressors that only the
+    # other model has, in the regression that has the regressors of both
+    rng = np.random.default_rng(20270102)
+    nobs = 80
+    x1, x2 = rng.standard_normal((2, nobs))
+    y = 1 + x1 + 0.5 * x2 + rng.standard_normal(nobs)
+    const = np.ones(nobs)
+    if case == "dummies":
+        group = np.arange(nobs) % 3
+        shared = np.column_stack([const, group == 1, group == 2, x1]).astype(float)
+    else:
+        income = rng.normal(5e4, 1e4, nobs)
+        shared = np.column_stack([const, income])
+        y = y + income / 1e4
+    own_x = x2[:, None] if case == "dummies" else x1[:, None]
+    own_z = np.exp(x2 / 5)[:, None]
+    res_x = OLS(y, np.column_stack([shared, own_x])).fit()
+    res_z = OLS(y, np.column_stack([shared, own_z])).fit()
+
+    full = OLS(y, np.column_stack([shared, own_x, own_z])).fit(cov_type=cov_type)
+    k_vars = full.model.exog.shape[1]
+    expected = []
+    # x is tested by the coefficient of own_z, z by the coefficient of own_x
+    for idx in (k_vars - 1, k_vars - 2):
+        test = full.wald_test(np.eye(k_vars)[[idx]], use_f=True, scalar=True)
+        expected.append([test.statistic, test.pvalue, test.df_num, test.df_denom])
+
+    result = smsdia.compare_encompassing(res_x, res_z, cov_type=cov_type)
+    assert_allclose(result, expected, rtol=1e-8)
+
+
 @pytest.mark.parametrize("func", NONNESTED_TESTS)
 @pytest.mark.parametrize("case", ["wls-weights", "ols-wls", "glsar-rho", "glsar-order"])
 def test_nonnested_different_whitening(case, func):
