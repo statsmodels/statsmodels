@@ -1,0 +1,3 @@
+- ``test_poisson_2indep`` raises a ``ValueError`` for a ``method`` that starts
+  with ``"etest"`` and is not a known name, for example ``"etest-Wald"``, which
+  selected the score statistic. :pr:`12972`

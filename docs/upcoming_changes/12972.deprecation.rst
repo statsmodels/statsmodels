@@ -1,0 +1,4 @@
+- ``test_poisson_2indep`` method names that start with ``"etest"``, end with
+  ``"score"`` or ``"wald"`` and are not ``"etest"``, ``"etest-score"`` or
+  ``"etest-wald"`` are deprecated. They will raise a ``ValueError`` in
+  statsmodels 0.18. :pr:`12972`
