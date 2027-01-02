@@ -1,6 +1,7 @@
 from statsmodels.compat.pytest import pytest_warns
 
 from itertools import product
+import re
 import warnings
 
 import numpy as np
@@ -751,6 +752,22 @@ def test_summary_parameter_table(use_mle):
     assert_allclose(values, res.params.to_numpy(), rtol=5e-4)
     digits = [len(row[1].replace("-", "").replace(".", "").lstrip("0")) for row in rows]
     assert max(digits) <= 4
+
+
+@pytest.mark.parametrize("seasonal", [True, False])
+def test_summary_deseasonalized(seasonal):
+    # With the test, data without seasonality are not deseasonalized, which
+    # the summary showed as Deseasonalized: True with a method and a period
+    rng = np.random.default_rng(20270102)
+    y = 50 + rng.standard_normal(96)
+    if seasonal:
+        y += 5 * np.sin(2 * np.pi * np.arange(96) / 12)
+    res = ThetaModel(y, period=12).fit()
+    assert bool(res.forecast_components(12)["seasonal"].std() > 0) is seasonal
+    text = res.summary().tables[0].as_text()
+    assert re.search(rf"Deseasonalized:\s+{seasonal}", text)
+    assert ("Deseas. Method:" in text) is seasonal
+    assert ("Period:" in text) is seasonal
 
 
 @pytest.mark.parametrize("use_mle", [True, False])
