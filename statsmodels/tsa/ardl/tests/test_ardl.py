@@ -666,6 +666,49 @@ def test_prediction_replacements(data, fixed):
     assert_index_equal(direct.index, alt.index)
 
 
+@pytest.mark.parametrize("dynamic", [False, True, 3])
+@pytest.mark.parametrize("start, end", [(0, 4), (1, 9), (10, 14), (30, 49)])
+def test_predict_replacement_exog_end_in_sample(start, end, dynamic):
+    # With exog or fixed and an end before the last observation, predict
+    # returned the predictions of the last observations of the sample
+    rng = np.random.default_rng(0)
+    x = pd.DataFrame(rng.standard_normal((50, 2)), columns=["a", "b"])
+    z = pd.DataFrame(rng.standard_normal((50, 1)), columns=["z"])
+    y = pd.Series(rng.standard_normal(50).cumsum(), name="y")
+    res = ARDL(y, 2, x, 1, fixed=z).fit()
+    new_x = x + rng.standard_normal(x.shape)
+    new_z = z + rng.standard_normal(z.shape)
+    const, phi1, phi2, a0, a1, b0, b1, gamma = res.params
+    expected = np.full(50, np.nan)
+    first_dynamic = 50 if dynamic is False else start + (0 if dynamic is True else 3)
+    for t in range(2, end + 1):
+        lags = [
+            expected[t - i] if t - i >= max(first_dynamic, 2) else y[t - i]
+            for i in (1, 2)
+        ]
+        expected[t] = (
+            const
+            + phi1 * lags[0]
+            + phi2 * lags[1]
+            + a0 * new_x.a[t]
+            + a1 * new_x.a[t - 1]
+            + b0 * new_x.b[t]
+            + b1 * new_x.b[t - 1]
+            + gamma * new_z.z[t]
+        )
+    pred = res.predict(start, end, dynamic=dynamic, exog=new_x, fixed=new_z)
+    assert_allclose(pred, expected[start : end + 1], rtol=1e-10)
+    # The positional index is int32 on 32-bit platforms
+    assert_index_equal(pred.index, y.index[start : end + 1], exact=False)
+    mean = res.get_prediction(
+        start, end, dynamic=dynamic, exog=new_x, fixed=new_z
+    ).predicted_mean
+    assert_allclose(mean, expected[start : end + 1], rtol=1e-10)
+    unchanged = res.predict(start, end, dynamic=dynamic)
+    assert_allclose(res.predict(start, end, dynamic=dynamic, exog=x), unchanged)
+    assert_allclose(res.predict(start, end, dynamic=dynamic, fixed=z), unchanged)
+
+
 def test_prediction_wrong_shape(data):
     x = np.asarray(data.x)
     res = ARDL(data.y, 4, x, [1, 3]).fit()
