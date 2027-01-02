@@ -613,9 +613,9 @@ class ARDL(AutoReg):
         cov_type: str = "nonrobust",
         cov_kwds: dict[str, Any] | None = None,
         use_t: bool = True,
-    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, bool]:
         if self._x.shape[1] == 0:
-            return np.empty((0,)), np.empty((0, 0)), np.empty((0, 0))
+            return np.empty((0,)), np.empty((0, 0)), np.empty((0, 0)), use_t
         ols_mod = OLS(self._y, self._x)
         ols_res = ols_mod.fit(cov_type=cov_type, cov_kwds=cov_kwds, use_t=use_t)
         cov_params = ols_res.cov_params()
@@ -626,7 +626,7 @@ class ARDL(AutoReg):
             scale = nobs / (nobs - k)
             cov_params /= scale
 
-        return ols_res.params, cov_params, ols_res.normalized_cov_params
+        return ols_res.params, cov_params, ols_res.normalized_cov_params, use_t
 
     def fit(
         self,
@@ -691,7 +691,8 @@ class ARDL(AutoReg):
         Use ``OLS`` to estimate model parameters and to estimate parameter
         covariance.
         """
-        params, cov_params, norm_cov_params = self._fit(
+        # use_t of the OLS fit is set by cov_type if use_t is None
+        params, cov_params, norm_cov_params, use_t = self._fit(
             cov_type=cov_type, cov_kwds=cov_kwds, use_t=use_t
         )
         res = ARDLResults(self, params, cov_params, norm_cov_params, use_t=use_t)
@@ -2613,7 +2614,7 @@ class UECM(ARDL):
         cov_kwds: dict[str, Any] | None = None,
         use_t: bool = True,
     ) -> UECMResults:
-        params, cov_params, norm_cov_params = self._fit(
+        params, cov_params, norm_cov_params, use_t = self._fit(
             cov_type=cov_type, cov_kwds=cov_kwds, use_t=use_t
         )
         res = UECMResults(self, params, cov_params, norm_cov_params, use_t=use_t)
