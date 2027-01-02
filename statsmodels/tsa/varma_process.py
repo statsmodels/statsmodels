@@ -751,7 +751,7 @@ class VarmaPoly:
         else:
             name = string_like(name, "name", options=("ar", "ma"))
             _a = self.ar if name == "ar" else self.ma
-        return _a.reshape(-1, self.nvarall)
+        return _a.reshape(-1, self.nvars)
 
     # @property
     def hstack(self, a=None, name="ar"):

@@ -79,6 +79,14 @@ def test_vstack_hstack_are_reshapes_of_the_source_array():
     assert_array_equal(vp.vstack(a=ma22, name="invalid"), ma22.reshape(-1, 2))
 
 
+def test_vstack_with_exog():
+    # more rows than variables: the lag matrices are stacked on each other
+    ar = np.arange(12.0).reshape(2, 3, 2)
+    vp = VarmaPoly(ar)
+    assert_array_equal(vp.vstack(), np.vstack(list(ar)))
+    assert_array_equal(vp.hstack(), np.hstack(list(ar)))
+
+
 def test_vstack_hstack_stacksquare_invalid_name_raises():
     import pytest
 
