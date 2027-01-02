@@ -4358,10 +4358,8 @@ class RegressionResults(base.LikelihoodModelResults):
             df_correction = kwargs.get("df_correction", None)
             # TODO: check also use_correction, do I need all combinations?
 
-            if df_correction is not False:  # i.e., in [None, True]:
-                # user did not explicitly set it to False
-
-                adjust_df = True
+            # None and True adjust; False, also as np.False_ or 0, does not
+            adjust_df = df_correction is None or bool(df_correction)
         res.cov_kwds["adjust_df"] = adjust_df
 
         # verify and set kwargs, and calculate cov
