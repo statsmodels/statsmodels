@@ -1,0 +1,3 @@
+- ``GLMResults.score_test`` with ``cov_type="HC0"`` and ``freq_weights`` is the
+  test of the data with each observation repeated. It used the squares of the
+  frequency weights in the covariance of the score. :pr:`13059`
