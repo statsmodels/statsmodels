@@ -788,7 +788,7 @@ class GLM(base.LikelihoodModel):
             scale = self.estimate_scale(mu)
 
         score_factor = (self.endog - mu) / self.family.link.deriv(mu)
-        score_factor /= self.family.variance(mu)
+        score_factor /= self.family.variance(self.family._link_mean(mu))
         score_factor *= self.iweights * self.n_trials
 
         if not scale == 1:
@@ -825,7 +825,9 @@ class GLM(base.LikelihoodModel):
         if scale is None:
             scale = self.estimate_scale(mu)
 
-        eim_factor = 1 / (self.family.link.deriv(mu) ** 2 * self.family.variance(mu))
+        mu_link = self.family._link_mean(mu)
+        var = self.family.variance(mu_link)
+        eim_factor = 1 / (self.family.link.deriv(mu) ** 2 * var)
         eim_factor *= self.iweights * self.n_trials
 
         if not observed:
@@ -837,8 +839,8 @@ class GLM(base.LikelihoodModel):
 
         score_factor = self.score_factor(params, scale=1.0)
 
-        tmp = self.family.variance(mu) * self.family.link.deriv2(mu)
-        tmp += self.family.variance.deriv(mu) * self.family.link.deriv(mu)
+        tmp = var * self.family.link.deriv2(mu)
+        tmp += self.family.variance.deriv(mu_link) * self.family.link.deriv(mu)
 
         tmp = score_factor * tmp
         # correct for duplicatee iweights in oim_factor and score_factor

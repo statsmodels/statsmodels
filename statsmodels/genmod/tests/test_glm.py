@@ -5706,6 +5706,80 @@ def test_irls_start_mean_not_finite_inverse_gaussian():
     assert_allclose(res.scale, 1.8652313449468576, rtol=1e-8)
 
 
+def _log_link_peak_data():
+    # counts of a peak on a wide range, the fitted means in the tails are far
+    # below machine epsilon
+    x = np.linspace(-12, 12, 25)
+    y = np.round(np.exp(4 - 0.8 * x**2))
+    return y, np.column_stack([np.ones_like(x), x, x**2])
+
+
+@pytest.mark.parametrize("method", ["IRLS", "newton"])
+def test_log_link_means_below_eps(method):
+    # Log.deriv clips the mean at eps and the variance did not, so that an
+    # observation with mean 1e-50 had an IRLS weight of 1e18. IRLS reported
+    # convergence at other estimates.
+    endog, exog = _log_link_peak_data()
+    mod = GLM(endog, exog, family=sm.families.Poisson())
+    res = mod.fit(method=method, tol=1e-12, disp=False)
+    assert res.converged
+    # Reference values from R 4.6.2, x <- seq(-12, 12, length.out = 25)
+    # glm(round(exp(4 - 0.8 * x^2)) ~ x + I(x^2), family = poisson,
+    #     control = glm.control(epsilon = 1e-14, maxit = 100))
+    params = [4.02308950462029, 0.0, -0.825503989020848]
+    bse = [0.117237697446140, 0.123091490979333, 0.111649823760693]
+    assert_allclose(res.params, params, rtol=1e-8, atol=1e-8)
+    assert_allclose(res.bse, bse, rtol=1e-5)
+    assert_allclose(res.deviance, 0.172424850400587, rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "family",
+    [
+        sm.families.Poisson(),
+        sm.families.Gamma(sm.families.links.Log()),
+        sm.families.InverseGaussian(sm.families.links.Log()),
+        sm.families.Tweedie(var_power=1.5),
+        sm.families.Gaussian(sm.families.links.Log()),
+    ],
+    ids=lambda fam: type(fam).__name__,
+)
+def test_log_link_weights_mean_below_eps(family):
+    # the link derivative and the variance use the same mean, the weights of
+    # a smaller mean are those of machine epsilon
+    eps = np.finfo(float).eps
+    weights = family.weights(np.array([1e-70, eps, 2.0]))
+    assert_allclose(weights[0], weights[1], rtol=1e-12)
+    expected = 1 / (0.5**2 * family.variance(2.0))
+    assert_allclose(weights[2], expected, rtol=1e-12)
+
+
+def test_log_link_score_mean_below_eps():
+    # the third mean is 4e-44, the score of the canonical link is X'(y - mu)
+    # and the Hessian X' diag(mu) X
+    exog = np.column_stack([np.ones(3), [0.0, 1.0, 100.0]])
+    endog = np.array([1.0, 0.0, 2.0])
+    mod = GLM(endog, exog, family=sm.families.Poisson())
+    params = np.array([0.0, -1.0])
+    mu = np.exp(exog @ params)
+    assert_allclose(mod.score(params), exog.T @ (endog - mu), rtol=1e-12)
+    hessian = -(exog.T * mu) @ exog
+    assert_allclose(mod.hessian(params), hessian, rtol=1e-10)
+
+
+def test_log_link_mean_underflow():
+    # exp(-800) is 0, the deviance and the log-likelihood of an observation
+    # of 0 with this mean are 0 and not nan
+    family = sm.families.Poisson()
+    mu = family.fitted(np.array([-800.0, 0.0]))
+    assert_allclose(mu, [0.0, 1.0], atol=1e-300)
+    assert mu[0] > 0
+    assert_allclose(family.deviance(np.array([0.0, 1.0]), mu), 0.0, atol=1e-12)
+    assert np.isfinite(family.loglike_obs(0.0, mu[0]))
+    # -inf is an exposure of 0, whose mean is 0
+    assert family.fitted(-np.inf) == 0
+
+
 def _halve_irls(devs, dev_prev):
     """Halve a step of GLM for the deviances `devs` of the trial steps"""
     mod = _poisson_overflow_model()

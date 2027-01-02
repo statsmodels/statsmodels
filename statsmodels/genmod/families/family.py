@@ -199,6 +199,14 @@ class Family:
         .. math::
 
            w = 1 / (g'(\mu)^2  * Var(\mu))
+
+        For the log link, the mean of both factors is at least machine
+        epsilon.
+
+        .. versionchanged:: 0.16.0
+
+           The variance of the log link uses the same mean as the derivative.
+           Before, the weights of means below machine epsilon were huge.
         """
         # the weights do not depend on mu
         if (
@@ -215,7 +223,21 @@ class Family:
             )
             return np.float64(1.0)
         mu = array_like(mu, "mu", dtype=None, mindim=0)
-        return 1.0 / (self.link.deriv(mu) ** 2 * self.variance(mu))
+        var = self.variance(self._link_mean(mu))
+        return 1.0 / (self.link.deriv(mu) ** 2 * var)
+
+    def _link_mean(self, mu):
+        """
+        The mean at which the derivatives of the link are evaluated
+
+        ``Log.deriv`` and ``Log.deriv2`` clip the mean at machine epsilon. A
+        variance that is combined with them must be that of the same mean.
+        Otherwise an observation with a mean of 1e-70 has the weight 5e38
+        instead of at most machine epsilon in the Poisson family.
+        """
+        if isinstance(self.link, L.Log):
+            return np.maximum(mu, FLOAT_EPS)
+        return mu
 
     def deviance(self, endog, mu, var_weights=1.0, freq_weights=1.0, scale=1.0):
         r"""
@@ -333,10 +355,16 @@ class Family:
         -------
         mu : ndarray
             The mean response variables given by the inverse of the link
-            function.
+            function. For the log link, a mean that underflows is the smallest
+            positive normal number and not 0, unless `lin_pred` is -inf.
         """
         lin_pred = array_like(lin_pred, "lin_pred", dtype=None, mindim=0)
         fits = self.link.inverse(lin_pred[()])
+        if isinstance(self.link, L.Log):
+            # the deviance and the log-likelihood are nan at an exact zero.
+            # -inf, an exposure of 0, keeps its mean of 0.
+            floor = np.where(lin_pred > -np.inf, np.finfo(float).tiny, 0.0)
+            fits = np.maximum(fits, floor[()])
         return fits
 
     def predict(self, mu):
