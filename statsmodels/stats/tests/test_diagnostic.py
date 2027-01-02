@@ -1288,8 +1288,13 @@ class TestDiagnosticG:
 
         ad1 = smsdia.normal_ad(res.resid)
         compare_to_reference(ad1, adr1, decimal=(11, 13))
+        # R, log.p of pnorm, the formula of nortest::ad.test:
+        # > w <- sort((e2 - mean(e2)) / sd(e2)); n <- length(w)
+        # > -n - mean((2 * seq_len(n) - 1) *
+        # +     (pnorm(w, log.p = TRUE) + pnorm(-rev(w), log.p = TRUE)))
         ad2 = smsdia.normal_ad(res.resid**2)
-        assert_(np.isinf(ad2[0]))
+        assert_allclose(ad2[0], 25.44640749261654, rtol=1e-10)
+        assert_equal(ad2[1], 0.0)
         ad3 = smsdia.normal_ad(resid)
         compare_to_reference(ad3, adr3, decimal=(11, 12))
 

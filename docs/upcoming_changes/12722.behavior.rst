@@ -1,0 +1,4 @@
+- ``normal_ad`` and ``anderson_statistic`` return a finite statistic if an
+  observation is far above the mean, for example more than 8.3 standard
+  deviations. The statistic was infinite and the p-value 0, so that a single
+  outlier in a large sample rejected normality. :pr:`12722`
