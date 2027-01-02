@@ -1,0 +1,4 @@
+- ``lpol_sdiff`` with ``s < 1``, ``index2lpol`` with a negative or repeated
+  index, ``arma_generate_sample`` with a negative ``burnin`` and ``ar2arma``
+  with a ``start`` of the wrong size raise a ``ValueError`` instead of
+  returning another result than the one asked for. :pr:`13102`

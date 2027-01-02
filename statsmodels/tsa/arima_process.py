@@ -192,6 +192,8 @@ def arma_generate_sample(
     if np.ndim(nsample) == 0:
         nsample = [nsample]
     if burnin:
+        if burnin < 0:
+            raise ValueError(f"burnin must be non-negative, got {burnin}")
         # handle burin time for nd arrays
         # maybe there is a better trick in scipy.fft code
         newsize = list(nsample)
@@ -697,7 +699,9 @@ def ar2arma(ar_des, p, q, n=20, mse="ar", start=None):
     mse : str, optional
         Not used.
     start : array_like, optional
-        Initial values to use when finding the approximation.
+        Initial values to use when finding the approximation. Must have
+        ``p + q - 2`` elements, the coefficients of the AR and then of the MA
+        lag polynomial without the leading ones.
 
     Returns
     -------
@@ -716,6 +720,11 @@ def ar2arma(ar_des, p, q, n=20, mse="ar", start=None):
     .. versionchanged:: 0.16.0
 
        ``ar_des`` can be a tuple. It used to raise a TypeError.
+
+    .. versionchanged:: 0.16.0
+
+       A ``start`` with another number of elements raises a ValueError. The
+       approximation had another MA order than ``q``.
     """
 
     # TODO: convert MA lag polynomial, ma_app, to be invertible, by mirroring
@@ -732,6 +741,11 @@ def ar2arma(ar_des, p, q, n=20, mse="ar", start=None):
         arma0 = np.r_[-0.9 * np.ones(p - 1), np.zeros(q - 1)]
     else:
         arma0 = start
+        if np.size(arma0) != p + q - 2:
+            raise ValueError(
+                f"start must have p + q - 2 = {p + q - 2} elements, got "
+                f"{np.size(arma0)}"
+            )
     # leastsq would unpack a tuple ar_des into separate arguments
     res = optimize.leastsq(msear_err, arma0, args=(ar_des,), maxfev=5000)
     arma_app = np.atleast_1d(res[0])
@@ -809,7 +823,15 @@ def index2lpol(coeffs, index):
     .. versionchanged:: 0.16.0
 
        ``index`` can be a tuple. It used to raise an IndexError.
+
+    .. versionchanged:: 0.16.0
+
+       A negative or repeated value in ``index`` raises a ValueError. A
+       coefficient was moved to another lag or silently dropped.
     """
+    lags = np.asarray(index)
+    if np.any(lags < 0) or np.unique(lags).size != lags.size:
+        raise ValueError(f"index must contain distinct non-negative lags, got {index}")
     n = max(index)
     ar = np.zeros(n + 1)
     # A tuple would index more than one dimension
@@ -886,7 +908,18 @@ def lpol_sdiff(s):
     Returns
     -------
     sdiff : list, length s+1
+
+    Raises
+    ------
+    ValueError
+        If ``s`` is smaller than 1.
+
+        .. versionchanged:: 0.16.0
+
+           ``s`` smaller than 1 returned the first difference.
     """
+    if s < 1:
+        raise ValueError(f"s must be a positive integer, got {s}")
     return [1] + [0] * (s - 1) + [-1]
 
 
