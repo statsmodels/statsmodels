@@ -47,6 +47,19 @@ class _DimReductionRegression(model.Model):
         # Split the data into slices
         self._split_wexog = np.array_split(x, n_slice)
 
+    def _check_rank(self):
+        # Rounding errors can let the factorization of a singular cross product
+        # succeed, which gives a direction that is not in the data
+        x = self.exog - self.exog.mean(0)
+        constant = np.any(np.ptp(x, axis=0) == 0)
+        if constant or (
+            np.linalg.matrix_rank(x / np.linalg.norm(x, axis=0)) < x.shape[1]
+        ):
+            raise np.linalg.LinAlgError(
+                "exog is rank deficient: a column is constant or a linear "
+                "combination of other columns"
+            )
+
 
 class SlicedInverseReg(_DimReductionRegression):
     """
@@ -336,6 +349,12 @@ class PrincipalHessianDirections(_DimReductionRegression):
     """
     Principal Hessian Directions (PHD)
 
+    .. versionchanged:: 0.16.0
+
+       ``fit`` raises a LinAlgError for columns of exog that are linearly
+       dependent. Rounding errors could hide the dependence, which gave
+       a spurious direction without an error.
+
     Parameters
     ----------
     endog : array_like, 1d
@@ -391,6 +410,7 @@ class PrincipalHessianDirections(_DimReductionRegression):
         """
         y = self.endog - self.endog.mean()
         x = self.exog - self.exog.mean(0)
+        self._check_rank()
 
         if resid:
             from statsmodels.regression.linear_model import OLS
@@ -419,6 +439,12 @@ class PrincipalHessianDirections(_DimReductionRegression):
 class SlicedAverageVarianceEstimation(_DimReductionRegression):
     """
     Sliced Average Variance Estimation (SAVE)
+
+    .. versionchanged:: 0.16.0
+
+       ``fit`` raises a LinAlgError for columns of exog that are linearly
+       dependent. Rounding errors could hide the dependence, which gave
+       a spurious direction without an error.
 
     Parameters
     ----------
@@ -490,6 +516,7 @@ class SlicedAverageVarianceEstimation(_DimReductionRegression):
         # Number of slices
         n_slice = self.exog.shape[0] // slice_n
 
+        self._check_rank()
         self._prep(n_slice)
 
         cv = [np.cov(z.T) for z in self._split_wexog]
