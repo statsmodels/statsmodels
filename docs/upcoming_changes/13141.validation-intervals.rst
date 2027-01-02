@@ -1,0 +1,2 @@
+- ``ProcessMLE.fit`` raises ``ValueError`` if ``start_params`` does not have
+  one value for each parameter. :pr:`13141`
