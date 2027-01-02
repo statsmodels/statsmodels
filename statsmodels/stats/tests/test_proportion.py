@@ -2024,6 +2024,34 @@ def test_test_2indep_invalid_compare_raises():
         smprop.test_proportions_2indep(7, 34, 1, 34, method="wald", compare="bogus")
 
 
+@pytest.mark.parametrize("value", [2, -1.5, np.array([0, 2])])
+@pytest.mark.parametrize("method", ["wald", "agresti-caffo", "score"])
+def test_2indep_diff_value_outside_range_raises(value, method):
+    # value=2 had a p-value of 8e-119, the difference cannot be 2
+    with pytest.raises(ValueError, match="value must be in the range"):
+        smprop.test_proportions_2indep(7, 34, 1, 34, value=value, method=method)
+    with pytest.raises(ValueError, match="value must be in the range"):
+        smprop.score_test_proportions_2indep(7, 34, 1, 34, value=value)
+    # the difference can be -1 or 1
+    res = smprop.test_proportions_2indep(7, 34, 1, 34, value=1, method=method)
+    assert res.pvalue < 1e-6
+
+
+def test_tost_2indep_margins():
+    counts = (7, 34, 1, 34)
+    with pytest.raises(ValueError, match="low < upp"):
+        smprop.tost_proportions_2indep(*counts, 0.3, -0.3)
+    with pytest.raises(ValueError, match="value must be in the range"):
+        smprop.tost_proportions_2indep(*counts, -2, 0.1)
+    with pytest.warns(FutureWarning, match="low equal to upp"):
+        res = smprop.tost_proportions_2indep(*counts, 0.1, 0.1)
+    pvalues = [
+        smprop.test_proportions_2indep(*counts, value=0.1, alternative=alt).pvalue
+        for alt in ("larger", "smaller")
+    ]
+    assert_allclose(res.pvalue, max(pvalues), rtol=1e-13)
+
+
 def test_equivalence_2indep():
     # this checks the pvalue of the equivalence test at value equal to the
     # confidence limit
