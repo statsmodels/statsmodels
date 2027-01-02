@@ -1,0 +1,2 @@
+- ``NonlinearIVGMM.jac_error`` uses ``centered`` and ``epsilon``, which it
+  ignored. :pr:`13208`
