@@ -13,7 +13,7 @@ from scipy import stats
 
 from statsmodels._options import option_context
 from statsmodels.base.model import LikelihoodModelResults
-from statsmodels.datasets import macrodata
+from statsmodels.datasets import anes96, macrodata
 from statsmodels.discrete.discrete_model import Logit
 from statsmodels.iolib.summary import Summary
 from statsmodels.miscmodels.ordinal_model import OrderedModel, OrderedResults
@@ -1537,3 +1537,94 @@ def test_average_prediction_r(weighted):
     # rtol: numerical derivatives of marginaleffects
     assert_allclose(pred.se, se, rtol=1e-5)
     assert_allclose(pred.conf_int(), np.column_stack((lower, upper)), rtol=1e-5)
+
+
+# The thresholds of MASS::polr with Hess=TRUE, and qnorm for the p-values and
+# the 95% confidence intervals, for anes96. R 4.6.2, MASS 7.3-66:
+#   d$y <- factor(d$PID, ordered = TRUE)
+#   polr(y ~ selfLR + age + educ, data = d, method = "logistic", Hess = TRUE,
+#        control = list(reltol = 1e-15, maxit = 2000, ndeps = rep(1e-5, 9)))
+# and method = "probit". The columns are coef, std err, z, P>|z|, lower, upper.
+POLR_THRESHOLDS = {
+    "logit": [
+        [3.483690, 0.3473086, 10.03053, 1.119133e-23, 2.802978, 4.164403],
+        [4.700468, 0.3573367, 13.15417, 1.610354e-39, 4.000101, 5.400835],
+        [5.383048, 0.3682372, 14.61842, 2.143070e-48, 4.661316, 6.104779],
+        [5.633172, 0.3731601, 15.09586, 1.724311e-51, 4.901792, 6.364552],
+        [6.274032, 0.3853430, 16.28168, 1.331648e-59, 5.518773, 7.029290],
+        [7.433074, 0.4054812, 18.33149, 4.640286e-75, 6.638345, 8.227802],
+    ],
+    "probit": [
+        [1.955778, 0.1991852, 9.818893, 9.336349e-23, 1.565382, 2.346174],
+        [2.652618, 0.2022512, 13.115459, 2.685524e-39, 2.256213, 3.049023],
+        [3.047810, 0.2063795, 14.767989, 2.356405e-49, 2.643313, 3.452306],
+        [3.191477, 0.2083511, 15.317788, 5.816299e-53, 2.783117, 3.599838],
+        [3.561513, 0.2132758, 16.699098, 1.330603e-62, 3.143500, 3.979526],
+        [4.229910, 0.2218416, 19.067255, 4.724670e-81, 3.795109, 4.664712],
+    ],
+}
+
+
+def _anes96_model(distr):
+    data = anes96.load_pandas().data
+    return OrderedModel(data["PID"], data[["selfLR", "age", "educ"]], distr=distr)
+
+
+@pytest.mark.parametrize("distr", ["logit", "probit"])
+def test_threshold_table_polr(distr):
+    res = _anes96_model(distr).fit(method="bfgs", disp=False)
+    table = res.threshold_table()
+
+    names = ["0.0/1.0", "1.0/2.0", "2.0/3.0", "3.0/4.0", "4.0/5.0", "5.0/6.0"]
+    assert table.index.tolist() == names
+    columns = ["coef", "std err", "z", "P>|z|", "Conf. Int. Low", "Conf. Int. Upp."]
+    assert table.columns.tolist() == columns
+    ref = np.array(POLR_THRESHOLDS[distr])
+    # rtol: the optimizers and the numerical Hessians
+    assert_allclose(table[["coef", "std err", "z"]], ref[:, :3], rtol=1e-5)
+    assert_allclose(table[["Conf. Int. Low", "Conf. Int. Upp."]], ref[:, 4:], rtol=1e-5)
+    # the relative error of a small p-value is about z**2 times that of z
+    assert_allclose(table["P>|z|"], ref[:, 3], rtol=1e-3)
+
+    # only the intervals depend on alpha
+    table10 = res.threshold_table(alpha=0.1)
+    half = stats.norm.ppf(0.95) * table["std err"]
+    assert_allclose(table10["Conf. Int. Low"], table["coef"] - half)
+    assert_allclose(table10["Conf. Int. Upp."], table["coef"] + half)
+
+
+def test_threshold_table_no_exog():
+    # Without explanatory variables the model is saturated: the thresholds are
+    # the logits of the cumulative frequencies F, with variances
+    # 1 / (nobs F (1 - F))
+    y = np.repeat([0, 1, 2, 3], [20, 50, 80, 50])
+    res = OrderedModel(y, None, distr="logit").fit(method="bfgs", disp=False, gtol=1e-8)
+    table = res.threshold_table()
+
+    freq = np.array([20, 70, 150]) / 200
+    assert table.index.tolist() == ["0/1", "1/2", "2/3"]
+    assert_allclose(table["coef"], np.log(freq / (1 - freq)), rtol=1e-6)
+    assert_allclose(table["std err"], 1 / np.sqrt(200 * freq * (1 - freq)), rtol=1e-6)
+
+
+def test_threshold_table_cov_type_use_t():
+    res = _anes96_model("logit").fit(
+        method="bfgs", disp=False, cov_type="HC0", use_t=True
+    )
+    table = res.threshold_table()
+
+    columns = ["coef", "std err", "t", "P>|t|", "Conf. Int. Low", "Conf. Int. Upp."]
+    assert table.columns.tolist() == columns
+    # the first threshold is a parameter, its row agrees with the summary
+    first = res.model.k_vars
+    assert_allclose(table["coef"].iloc[0], res.params.iloc[first])
+    assert_allclose(table["std err"].iloc[0], res.bse.iloc[first])
+    assert_allclose(table["P>|t|"].iloc[0], res.pvalues.iloc[first])
+    assert_allclose(table.iloc[0, 4:], res.conf_int().iloc[first])
+
+
+@pytest.mark.parametrize("alpha", [0, 1, 5])
+def test_threshold_table_alpha_raises(alpha):
+    res = OrderedModel(np.arange(9) % 3, None).fit(disp=False)
+    with pytest.raises(ValueError, match="alpha must be between 0 and 1"):
+        res.threshold_table(alpha=alpha)

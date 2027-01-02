@@ -27,11 +27,17 @@ from statsmodels.discrete.discrete_margins import (
     _get_dummy_effects,
 )
 from statsmodels.formula.formulatools import advance_eval_env
+from statsmodels.iolib.summary import summary_params_frame
 
 # for results wrapper:
 import statsmodels.regression.linear_model as lm
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools._validation import PandasWrapper, array_like, string_like
+from statsmodels.tools._validation import (
+    PandasWrapper,
+    array_like,
+    float_like,
+    string_like,
+)
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import (
     SpecificationWarning,
@@ -1063,6 +1069,92 @@ class OrderedResults(GenericLikelihoodModelResults):
                 "explanatory variables."
             )
         return DiscreteMargins(self, (at, method, atexog, dummy, count))
+
+    def threshold_table(self, alpha=0.05):
+        """
+        Table of the thresholds (cut points) and their standard errors
+
+        The parameters of the model, and with them the rows of `summary`, are
+        the first threshold and the logarithms of the increments between
+        successive thresholds. This table has the thresholds themselves.
+
+        .. versionadded:: 0.16.0
+
+        Parameters
+        ----------
+        alpha : float, optional
+            The significance level of the confidence intervals. The default
+            0.05 gives 95% confidence intervals.
+
+        Returns
+        -------
+        DataFrame
+            One row for each threshold, indexed by the names of the threshold
+            parameters, for example "low/mid". The columns are "coef", the
+            threshold, "std err", "z" and "P>|z|" of the test that the
+            threshold is zero, and "Conf. Int. Low" and "Conf. Int. Upp.".
+            With `use_t` the columns "z" and "P>|z|" are "t" and "P>|t|".
+
+        Raises
+        ------
+        ValueError
+            If `alpha` is not between 0 and 1.
+
+        Notes
+        -----
+        The standard errors use the delta method with `cov_params` of the
+        results, so that a robust covariance is also used here. The
+        confidence intervals are symmetric around the thresholds.
+
+        Examples
+        --------
+        >>> import statsmodels.api as sm
+        >>> from statsmodels.miscmodels.ordinal_model import OrderedModel
+        >>> data = sm.datasets.anes96.load_pandas().data
+        >>> model = OrderedModel(
+        ...     data["PID"], data[["selfLR", "age", "educ"]], distr="logit"
+        ... )
+        >>> results = model.fit(method="bfgs", disp=False)
+        >>> table = results.threshold_table()
+        >>> print(table[["coef", "std err"]].round(2))
+                 coef  std err
+        0.0/1.0  3.48     0.35
+        1.0/2.0  4.70     0.36
+        2.0/3.0  5.38     0.37
+        3.0/4.0  5.63     0.37
+        4.0/5.0  6.27     0.39
+        5.0/6.0  7.43     0.41
+        """
+        alpha = float_like(alpha, "alpha")
+        if not 0 < alpha < 1:
+            raise ValueError("alpha must be between 0 and 1")
+
+        k_vars = self.model.k_vars
+        params = np.asarray(self.params)
+        thresh = self.model.transform_threshold_params(params)[1:-1]
+        # The thresholds are t_m = p_0 + sum_{i=1}^m exp(p_i) for the
+        # transformed thresholds p
+        jac = np.tril(np.ones((len(thresh), len(thresh))))
+        jac[:, 1:] *= np.exp(params[k_vars + 1 :])
+        cov = np.asarray(self.cov_params())[k_vars:, k_vars:]
+        bse = np.sqrt(np.diag(jac @ cov @ jac.T))
+
+        # the same distribution as for the parameters in summary
+        if self.use_t:
+            df_resid = getattr(self, "df_resid_inference", self.df_resid)
+            dist = stats.t(df_resid)
+        else:
+            dist = stats.norm
+        tvalues = thresh / bse
+        pvalues = 2 * dist.sf(np.abs(tvalues))
+        q = dist.ppf(1 - alpha / 2)
+        conf_int = np.column_stack((thresh - q * bse, thresh + q * bse))
+        return summary_params_frame(
+            (self, thresh, bse, tvalues, pvalues, conf_int),
+            xname=self.model.exog_names[k_vars:],
+            alpha=alpha,
+            use_t=self.use_t,
+        )
 
     def pred_table(self):
         """
