@@ -1,0 +1,4 @@
+- ``linear_lm`` does not count transformed regressors that are redundant, for
+  example the square of a dummy variable, in the degrees of freedom, which were
+  too large. A ``func`` that returns another number of columns than ``exog``
+  has no longer raises. :pr:`13031`
