@@ -2390,10 +2390,10 @@ def test_poisson_2indep_other_functions_zero_counts_valid(compare):
 @pytest.mark.parametrize(
     "method, alternative, expected",
     [
-        ("exact-cond", "two-sided", np.nan),
+        ("exact-cond", "two-sided", 1.0),
         ("exact-cond", "larger", 1.0),
         ("exact-cond", "smaller", 1.0),
-        ("cond-midp", "two-sided", np.nan),
+        ("cond-midp", "two-sided", 0.5),
         ("cond-midp", "larger", 0.5),
         ("cond-midp", "smaller", 0.5),
     ],
@@ -2402,8 +2402,9 @@ def test_poisson_2indep_other_functions_zero_counts_valid(compare):
 def test_poisson_2indep_exact_cond_without_events(
     count1, count2, method, alternative, expected
 ):
-    # Without any event the conditional distribution has the single outcome
-    # 0, the values are those of statsmodels 0.15.0. A missing count gives nan.
+    # Without any event the conditional distribution has the single outcome 0.
+    # R: poisson.test(c(0, 0), c(20, 30)) gives 1, exactci::poisson.exact with
+    # midp=TRUE and tsmethod="minlike" gives 0.5. A missing count gives nan.
     if np.isnan(count1):
         expected = np.nan
     kwds = {"method": method, "alternative": alternative}

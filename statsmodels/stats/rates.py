@@ -1363,6 +1363,9 @@ def test_poisson_2indep(
        The nan ``statistic`` of the methods 'exact-cond' and 'cond-midp' has the shape
        of ``pvalue``. It was a scalar.
 
+       The two-sided p-value of 'exact-cond' is 1 if both counts are zero, and that
+       of 'cond-midp' is 0.5. They were nan.
+
        NumPy integer and boolean counts and exposures are converted to double. The
        products of int8 counts overflowed and gave wrong score tests.
 
@@ -1589,8 +1592,7 @@ def test_poisson_2indep(
             bp = r_d / (1 + r_d)
             y_total = y1 + y2
             # binom_test rejects nobs 0 or nan and a nan prop, here two zero
-            # counts or a missing value, that give nan or, one-sided without
-            # events, 1
+            # counts, where the p-value is 1, or a missing value, that gives nan
             observed = (y_total > 0) & ~np.isnan(bp)
             pvalue = proportion.binom_test(
                 np.where(observed, y1, 0)[()],
@@ -1598,8 +1600,7 @@ def test_poisson_2indep(
                 prop=np.where(observed, bp, 0.5)[()],
                 alternative=alternative,
             )
-            one_sided = alternative != "two-sided"
-            no_events = (y_total == 0) & ~np.isnan(bp) & one_sided
+            no_events = (y_total == 0) & ~np.isnan(bp)
             pvalue = np.where(observed, pvalue, np.where(no_events, 1, np.nan))[()]
             if method == "cond-midp":
                 # not inplace in case we still want binom pvalue
