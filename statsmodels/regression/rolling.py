@@ -314,6 +314,20 @@ class RollingWLS:
 
         return has_nan.astype(bool)
 
+    def _find_singular(self):
+        """
+        Windows with a column of zeros or with two constant columns
+
+        The regressors of these windows are collinear, which rounding errors
+        can hide from the inverse of the moving window inner products.
+        """
+        used = ~self._is_nan & (self._weights != 0)
+        x = DataFrame(np.where(used[:, None], self._x, np.nan))
+        windows = x.rolling(self._window, min_periods=1)
+        high, low = windows.max().to_numpy(), windows.min().to_numpy()
+        constant = high == low
+        return (constant & (high == 0)).any(1) | (constant.sum(1) > 1)
+
     def _get_data(self, idx):
         window = self._window
         if idx >= window:
@@ -337,6 +351,8 @@ class RollingWLS:
         self, idx, wxpwx, wxpwy, nobs, store, params_only, method, robust=True
     ):
         if nobs < self._min_nobs:
+            return
+        if self._singular[idx - 1] and (method == "inv" or not params_only):
             return
         try:
             if (method == "inv") or not params_only:
@@ -478,6 +494,7 @@ class RollingWLS:
             xpx = zpz[sel - start, :k, :k]
             xpy = zpz[sel - start, :k, k:]
             xpxi, ok = _batched_inverse(xpx)
+            ok &= ~self._singular[sel]
             sel = sel[ok]
             store.params[sel] = (xpxi[ok] @ xpy[ok])[..., 0]
             if not params_only:
@@ -701,6 +718,14 @@ class RollingWLS:
         observations beyond the arrays that hold the results. The
         heteroskedasticity-robust middle term ``X'diag(e**2)X`` is only
         computed when cov_type is 'HCCM' or 'HC0'.
+
+        The results of a window in which a column of exog is zero, or two
+        columns are constant, are nan. With ``method`` "lstsq" or "pinv" and
+        ``params_only=True``, the minimum norm parameters are returned.
+
+        .. versionchanged:: 0.16.0
+
+           Rounding errors can no longer lead to estimates for these windows.
         """
         method = string_like(
             method, "method", options=("inv", "lstsq", "pinv")
@@ -729,6 +754,7 @@ class RollingWLS:
         )
         first = self._min_nobs if self._expanding else self._window
         robust = cov_type != "nonrobust"
+        self._singular = self._find_singular()
         if self._use_batched(first, method):
             self._fit_batched(first, method, reset, params_only, robust, store)
         else:

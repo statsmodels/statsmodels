@@ -1158,6 +1158,31 @@ def test_batched_singular_windows(method, params_only):
         assert_allclose(res.params[window - 1 : 60, 2], 0.0, atol=1e-12)
 
 
+@pytest.mark.parametrize("method", ["inv", "lstsq", "pinv"])
+@pytest.mark.parametrize("level", [0.0, 0.25])
+def test_constant_column_windows_not_estimated(method, level):
+    # A regressor that does not vary in a window, for example an interest rate
+    # at its lower bound, makes the window singular. Rounding errors in the
+    # moving window inner products hid this from inv, which returned estimates
+    # with standard errors of the order of 1e7
+    rng = np.random.default_rng(3)
+    n, window = 80, 12
+    rate = rng.uniform(0.3, 2.0, n)
+    rate[30:60] = level
+    x = np.column_stack([np.ones(n), rng.standard_normal(n), rate])
+    y = 1 + x[:, 1] + rng.standard_normal(n)
+    res = RollingOLS(y, x, window=window).fit(method=method)
+    singular = np.zeros(n, dtype=bool)
+    singular[30 + window - 1 : 60] = True
+    assert np.all(np.isnan(res.params[singular]))
+    assert np.all(np.isnan(res.bse[singular]))
+    assert np.all(np.isfinite(res.params[window - 1 : 30]))
+    for i in (window - 1, 29, n - 1):
+        sub = slice(i - window + 1, i + 1)
+        expected = WLS(y[sub], x[sub]).fit().params
+        assert_allclose(res.params[i], expected, rtol=1e-8)
+
+
 @pytest.mark.parametrize("weighted", [False, True])
 def test_batched_large_offset(weighted):
     # x + 1e4 is ill-conditioned. The exact estimates are a linear
