@@ -165,9 +165,11 @@ def test_fleiss_kappa_results_errors():
         fleiss_kappa([[2, 0], [2, 0]], return_results=True)
     with pytest.raises(ValueError, match="at least two"):
         fleiss_kappa([[1, 0], [0, 1]], return_results=True)
-    with pytest.raises(ValueError, match="same number of ratings"):
+    with pytest.raises(ValueError, match="same number of ratings if return_"):
         fleiss_kappa([[2, 0], [1, 0]], return_results=True)
-    with pytest.raises(ValueError, match="same number of ratings"):
+    with pytest.raises(ValueError, match="same number of ratings if return_"):
+        fleiss_kappa([[3, 1], [2, 1]], return_results=True)
+    with pytest.raises(ValueError, match="or at least two ratings"):
         fleiss_kappa([[2, 0], [1, 0]])
     with pytest.raises(ValueError, match="at least one subject"):
         fleiss_kappa(np.empty((0, 2)), return_results=True)
@@ -1045,12 +1047,71 @@ def test_fleiss_kappa_rejects_1d_table():
         fleiss_kappa(np.array([5, 5, 5]))
 
 
+def _diagnoses_with_missing():
+    # subject i = 1, ..., 30 lost its last i % 5 ratings, so that the
+    # subjects have between 2 and 6 ratings
+    ratings = diagnoses.astype(float)
+    n_missing = np.arange(1, len(ratings) + 1) % 5
+    ratings[np.arange(6) >= 6 - n_missing[:, None]] = np.nan
+    return ratings
+
+
+def _counts_with_missing():
+    # aggregate_raters has no code for a missing rating
+    ratings = _diagnoses_with_missing()
+    table, categories = aggregate_raters(np.where(np.isnan(ratings), -1, ratings))
+    return table[:, categories != -1]
+
+
+# Reference values from R package irrCAC 1.4:
+#   fleiss.kappa.dist(counts) for "fleiss", the same value as
+#   fleiss.kappa.raw(ratings) with NA for the missing ratings, and
+#   bp.coeff.dist(counts) for "randolph"
+@pytest.mark.parametrize(
+    "table, method, expected",
+    [
+        (_counts_with_missing(), "fleiss", 0.5515475114390419),
+        (_counts_with_missing(), "randolph", 0.5555555555555555),
+        ([[3, 1], [2, 1], [0, 4]], "fleiss", 0.2198142414860682),
+        ([[3, 1], [2, 1], [0, 4]], "randolph", 0.2222222222222221),
+    ],
+    ids=["diagnoses", "diagnoses-randolph", "small", "small-randolph"],
+)
+def test_fleiss_kappa_unequal_number_of_ratings(table, method, expected):
+    # GH 7781, this raised
+    res = fleiss_kappa(table, method=method)
+    assert isinstance(res, float)
+    assert_allclose(res, expected, rtol=1e-13)
+
+
+def test_fleiss_kappa_unequal_counts_of_missing_ratings():
+    counts = _counts_with_missing()
+    n_ratings = counts.sum(1)
+    assert_equal(n_ratings, (~np.isnan(_diagnoses_with_missing())).sum(1))
+    assert_equal([n_ratings.min(), n_ratings.max()], [2, 6])
+
+
+@pytest.mark.parametrize(
+    "dtype", [bool, np.int8, np.uint8, np.intp, np.float32, np.float64]
+)
+def test_fleiss_kappa_unequal_dtypes(dtype):
+    table = np.array([[1, 1, 0], [1, 1, 1], [0, 1, 1], [1, 0, 1]])
+    expected = fleiss_kappa(table.astype(float))
+    rtol = 1e-6 if dtype is np.float32 else 1e-13
+    assert_allclose(fleiss_kappa(table.astype(dtype)), expected, rtol=rtol)
+
+
+def test_fleiss_kappa_unequal_nullable(nullable_dtype):
+    table = pd.DataFrame([[3, 1], [2, 1], [0, 4]])
+    result = fleiss_kappa(table.astype(nullable_dtype))
+    assert_allclose(result, fleiss_kappa(table.to_numpy()), rtol=1e-13)
+
+
 @pytest.mark.parametrize("method", ["fleiss", "randolph"])
-def test_fleiss_kappa_unequal_number_of_ratings(method):
-    # the second subject has 3 ratings, the others 4; this raised an
-    # AssertionError without a message (or passed with python -O)
-    table = [[3, 1], [2, 1], [0, 4]]
-    with pytest.raises(ValueError, match="same number of ratings, got between 3"):
+@pytest.mark.parametrize("row", [[1, 0], [0, 0], [np.nan, 2]])
+def test_fleiss_kappa_unequal_too_few_ratings(method, row):
+    table = [[3, 1], row, [0, 4]]
+    with pytest.raises(ValueError, match="or at least two ratings, got between"):
         fleiss_kappa(table, method=method)
 
 

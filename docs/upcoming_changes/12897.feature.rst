@@ -1,0 +1,3 @@
+- ``fleiss_kappa`` computes kappa for subjects with different numbers of
+  ratings, for example with missing ratings. Each subject needs at least two
+  ratings. Before, such a table raised an error. :issue:`7781`, :pr:`12897`
