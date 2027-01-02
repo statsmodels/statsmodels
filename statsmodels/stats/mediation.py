@@ -50,6 +50,56 @@ def _resample_exog_vc(model, rows):
     return VCSpec(exog_vc.names, colnames, mats)
 
 
+def _data_column(key, models, what, *, in_any=False):
+    """
+    The column of the data of the formula models that `key` selects
+
+    The design of a formula model is built again from its data with new values
+    in this column.
+
+    Parameters
+    ----------
+    key : str, int or pair of int
+        A name, a position, or the positions in the models of `models`.
+    models : tuple of Model
+        The models that use the variable, the outcome model first.
+    what : str
+        The kind of variable, for the error message.
+    in_any : bool, optional
+        Whether it is enough that one of the models has the column.
+
+    Returns
+    -------
+    object
+        The column name, or `key` if no model in `models` has a formula.
+    """
+    formula = [(i, m) for i, m in enumerate(models) if hasattr(m, "formula")]
+    if not formula:
+        return key
+    if isinstance(key, str):
+        names = {key}
+    else:
+        names = {
+            maybe_name_or_idx(key[i] if np.iterable(key) else key, m)[0]
+            for i, m in formula
+        }
+    if len(names) > 1:
+        raise ValueError(
+            f"the positions {key} of the {what} select different variables in "
+            f"the two models, {sorted(names)}"
+        )
+    name = names.pop()
+    found = [name in m.data.frame.columns for _, m in formula]
+    if not (any(found) if in_any else all(found)):
+        raise ValueError(
+            f"{what} {name!r} is not a column of the data of the formula model. "
+            "Its values are set in the data and the formula is applied again, "
+            "which is not possible for a term such as np.log(x) or C(x)[T.1]. "
+            "Add the variable to the data as a column."
+        )
+    return name
+
+
 class Mediation:
     """
     Conduct a mediation analysis
@@ -72,6 +122,17 @@ class Mediation:
         and the second integer is the position of the exposure variable
         in the mediator model.  If a string is given, it must be the name
         of the exposure variable in both regression models.
+
+        For a model with a formula, the exposure, the mediator and the
+        moderators must be columns of the data of the model, since the formula
+        is applied again to the data with new values.
+
+        .. versionchanged:: 0.16.0
+
+           With formula models, a variable that is not a column of the data
+           raises ``ValueError`` and positions select the column. Before, a new
+           column was added to the data, so that the effects were zero or the
+           moderator was ignored.
     mediator : {None, str, int}, optional
         The name or column position of the mediator variable in the
         outcome regression model.  If None, infer the name from the
@@ -205,6 +266,15 @@ class Mediation:
 
         # Position of the mediator variable in the outcome model.
         self._med_pos_outcome = self._variable_pos("mediator", "outcome")
+
+        # Formula models use the names of the columns of their data
+        both = (outcome_model, mediator_model)
+        self.exposure = _data_column(self.exposure, both, "exposure")
+        self.mediator = _data_column(self.mediator, both[:1], "mediator")
+        self.moderators = {
+            _data_column(key, both, "moderator", in_any=True): value
+            for key, value in self.moderators.items()
+        }
 
         # Populated by `fit`; declared here so they exist (as None) even
         # before `fit` has been called.
