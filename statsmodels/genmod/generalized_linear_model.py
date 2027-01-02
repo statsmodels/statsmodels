@@ -2767,6 +2767,7 @@ class GLM(base.LikelihoodModel):
         else:
             res._results.normalized_cov_params = None
         res._results.scale = res_constr.scale
+        res._results._scaletype = res_constr._scaletype
         # without redundant constraints
         k_constr = int(np.linalg.matrix_rank(R))
         # not those of the unconstrained model adjusted by k_constr, whose exog
@@ -2922,6 +2923,8 @@ class GLMResults(base.LikelihoodModelResults):
             self._n_trials = 1
         self.df_resid = model.df_resid
         self.df_model = model.df_model
+        # another fit of the model changes the scaletype of the model
+        self._scaletype = getattr(model, "scaletype", None)
         self._cache = {}
         # are these intermediate results needed or can we just
         # call the model's attributes?
@@ -3084,20 +3087,33 @@ class GLMResults(base.LikelihoodModelResults):
         """
         return self.model.predict(self.params)
 
-    @cache_readonly
-    def null(self):
+    def _get_null_model_kwds(self):
         """
-        Fitted values of the null model
+        Design and keyword arguments for the constant-only null model
+
+        Returns the exog of the null model together with the
+        initialization keywords of the full model, adjusted for the
+        null model. Used everywhere a null model is constructed, so
+        that the adjustment stays in one place.
         """
-        endog = self._endog
         model = self.model
-        exog = np.ones((len(endog), 1))
+        exog = np.ones((len(self._endog), 1))
 
         kwargs = model._get_init_kwds().copy()
         kwargs.pop("family")
 
         for key in getattr(model, "_null_drop_keys", []):
             del kwargs[key]
+
+        return exog, kwargs
+
+    @cache_readonly
+    def null(self):
+        """
+        Fitted values of the null model
+        """
+        endog = self._endog
+        exog, kwargs = self._get_null_model_kwds()
         oe = self.model._offset_exposure
         if not (np.size(oe) == 1 and oe == 0):
             # not without offset, the link of NominalGEE is not implemented
@@ -3137,14 +3153,52 @@ class GLMResults(base.LikelihoodModelResults):
     def llnull(self):
         """
         Log-likelihood of the model fit with a constant as the only regressor
+
+        This is ``llf`` of the null model. Its scale is estimated in the same
+        way as the scale of the full model, using the fitted values and the
+        residual degrees of freedom of the null model. The concentrated
+        log-likelihood is used if the family is Gaussian and the link is
+        linear, as in ``llf``.
+
+        .. versionchanged:: 0.16.0
+
+           The scale of the null model is used. Before, it was the scale of
+           the full model.
         """
+        scale = self._concentrated_scale(self.null)
+        if scale is None:
+            exog, kwargs = self._get_null_model_kwds()
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", DomainWarning)
+                null_model = GLM(self._endog, exog, family=self.family, **kwargs)
+            null_model.scaletype = self._scaletype
+            scale = null_model.estimate_scale(self.null)
+
         return self.family.loglike(
             self._endog,
             self.null,
             var_weights=self._var_weights,
             freq_weights=self._freq_weights,
-            scale=self.scale,
+            scale=scale,
         )
+
+    def _concentrated_scale(self, mu):
+        """
+        Scale of the concentrated Gaussian log-likelihood at the mean `mu`
+
+        None if the family is not Gaussian or the link is not linear.
+        """
+        link = self.family.link
+        if (
+            isinstance(self.family, families.Gaussian)
+            and isinstance(link, families.links.Power)
+            and link.power == 1.0
+        ):
+            # the scale parameter is profiled out
+            return (np.power(self._endog - mu, 2) * self._iweights).sum() / (
+                self.model.wnobs
+            )
+        return None
 
     @_returns_python_scalars
     def llf_scaled(self, scale=None):
@@ -3167,17 +3221,8 @@ class GLMResults(base.LikelihoodModelResults):
 
         _modelfamily = self.family
         if scale is None:
-            if (
-                isinstance(self.family, families.Gaussian)
-                and isinstance(self.family.link, families.links.Power)
-                and (self.family.link.power == 1.0)
-            ):
-                # Scale for the concentrated Gaussian log likelihood
-                # (profile log likelihood with the scale parameter
-                # profiled out).
-                scale = (np.power(self._endog - self.mu, 2) * self._iweights).sum()
-                scale /= self.model.wnobs
-            else:
+            scale = self._concentrated_scale(self.mu)
+            if scale is None:
                 scale = self.scale
         val = _modelfamily.loglike(
             self._endog,

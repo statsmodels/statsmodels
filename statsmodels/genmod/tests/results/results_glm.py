@@ -85,8 +85,9 @@ class Longley:
         # TODO: taken from Stata; not available in sm yet
         self.chi2 = 1981.711859508729
 
-        self.prsquared = 0.90
-        self.prsquared_cox_snell = 1.00
+        # 1 - llf / llnull and the R-squared of the linear regression
+        self.prsquared = 0.2826535712
+        self.prsquared_cox_snell = 0.9954790046
 
         # self.pearson_chi2 = 836424.1293162981   # from Stata (?)
         self.fittedvalues = np.array([
@@ -800,8 +801,9 @@ class Scotvote:
         # self.llf = -82.47352  # Very close to ours as is
         self.scale = 0.003584283
         self.pearson_chi2 = .0860228056
-        self.prsquared = 0.429
-        self.prsquared_cox_snell = 0.97971
+        # from statsmodels, llnull with the scale of the null model, GH 9025
+        self.prsquared = 0.25568
+        self.prsquared_cox_snell = 0.83175
         self.resids = glm_test_resids.scotvote_resids
         self.fittedvalues = np.array([
             57.80431482,  53.2733447, 50.56347993, 58.33003783,
