@@ -1,0 +1,4 @@
+- The results of ``fit_constrained`` of ``GLM``, ``Poisson``, ``Logit`` and
+  ``Probit`` use ``use_t``, which was ignored, and the degrees of freedom of a
+  cluster covariance. Those of ``GLM`` report the ``cov_type`` of the fit,
+  which was "nonrobust". :pr:`13061`

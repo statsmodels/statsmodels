@@ -2728,6 +2728,10 @@ class GLM(base.LikelihoodModel):
            Redundant constraints, which are implied by the others, do not
            change the results. Before, the parameters could be wrong, for
            example zero, or a ValueError was raised.
+
+           `use_t` and `cov_type` apply to the results. Before, `use_t` was
+           ignored and `cov_type` of the results was "nonrobust" also for a
+           robust covariance.
         """
 
         from statsmodels.base._constraints import (
@@ -2776,6 +2780,10 @@ class GLM(base.LikelihoodModel):
         res._results.constraints = LinearConstraints.from_formula_parser(lc)
         res._results.k_constr = k_constr
         res._results.results_constrained = res_constr
+        # the dummy results have the defaults of the covariance and of use_t
+        for name in ("cov_type", "cov_kwds", "use_t", "df_resid_inference"):
+            if hasattr(res_constr, name):
+                setattr(res._results, name, getattr(res_constr, name))
         # report the constrained fit, not the dummy fit
         res._results.converged = res_constr.converged
         res._results.method = res_constr.method
