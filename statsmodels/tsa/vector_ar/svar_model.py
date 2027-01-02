@@ -1302,6 +1302,8 @@ class SVARResults(SVARProcess, VARResults):
         responses Phi_h A^{-1} B (see `svar_ma_rep`), as `sirf_errband_mc`
         does. Returns an array of shape (repl, steps + 1, neqs, neqs).
         """
+        if burn < 0:
+            raise ValueError(f"burn must be non-negative, got {burn}")
         rng = check_random_state(rng, deprecated=True)
         start_A = self.A[self.A_mask]
         start_B = self.B[self.B_mask]
@@ -1405,6 +1407,11 @@ class SVARResults(SVARProcess, VARResults):
                rng for passing a random number generator or seed.
         burn : int, optional
             number of initial observations to discard for simulation
+
+            .. versionchanged:: 0.16.0
+
+               A negative value raises a ValueError. Only the last -burn
+               simulated values were used.
         cum : bool, optional
             produce cumulative irf error bands
 
@@ -1462,6 +1469,9 @@ class SVARResults(SVARProcess, VARResults):
             if cum:
                 return impulses.cumsum(axis=0)
             return impulses
+
+        if burn < 0:
+            raise ValueError(f"burn must be non-negative, got {burn}")
 
         # Normalize once so that the same generator instance is advanced
         # across replications instead of being re-seeded from the same

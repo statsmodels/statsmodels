@@ -319,6 +319,11 @@ class LocalProjections:
         the bandwidth at horizon :math:`h` is
         ``max(h, ceil(4*(max(h,1)/100)^{2/9}))``.
 
+        .. versionchanged:: 0.16.0
+
+           A negative value raises a ValueError. It gave the errors without
+           any lags.
+
     Attributes
     ----------
     endog : ndarray
@@ -464,6 +469,8 @@ class LocalProjections:
             raise ValueError("lags must be non-negative.")
         if horizons < 0:
             raise ValueError("horizons must be non-negative.")
+        if nw_lags is not None and nw_lags < 0:
+            raise ValueError("nw_lags must be non-negative.")
 
         self.lags = int(lags)
         self.horizons = int(horizons)

@@ -1,0 +1,3 @@
+- A negative ``burn`` in the Monte Carlo impulse response bands of a VAR or
+  SVAR and a negative ``nw_lags`` of ``LocalProjections`` raise a
+  ``ValueError``. :pr:`13189`
