@@ -1598,6 +1598,13 @@ def test_tukeyhsd_small_integer_means(dtype):
     assert_equal(res[1], expected[1])
 
 
+@pytest.mark.parametrize("alpha", [-0.05, 5, np.nan])
+def test_tukeyhsd_function_alpha_out_of_range(alpha):
+    # the critical value was nan and no pair was rejected
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        tukeyhsd([1.0, 2.0, 3.0], 10, 1.0, alpha=alpha)
+
+
 @pytest.mark.parametrize("alpha", [0, 1])
 def test_tukeyhsd_alpha_end_points_warn(alpha):
     rng = np.random.default_rng(5)

@@ -659,6 +659,14 @@ def test_anova_lm_compare_scale():
     assert np.isnan(table.loc[0, "Pr(>F)"])
 
 
+def test_anova_lm_compare_negative_scale():
+    # gave negative F statistics with a p-value of 1
+    m2 = ols("np.log(Days+1) ~ C(Duration) + C(Weight)", kidney_table).fit()
+    m3 = ols("np.log(Days+1) ~ C(Duration) * C(Weight)", kidney_table).fit()
+    with pytest.raises(ValueError, match="scale must be positive"):
+        anova_lm(m2, m3, scale=-1.0)
+
+
 def test_anova_lm_invalid_typ():
     res = ols("np.log(Days+1) ~ C(Duration) + C(Weight)", kidney_table).fit()
     for typ in (4, "IV"):

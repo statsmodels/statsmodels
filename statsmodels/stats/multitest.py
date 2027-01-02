@@ -466,6 +466,10 @@ def fdrcorrection(pvals, alpha=0.05, method="indep", is_sorted=False):
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
 
+    .. versionchanged:: 0.16.0
+
+       ``pvals`` outside of [0, 1] raise a ValueError.
+
     See Also
     --------
     multipletests
@@ -479,6 +483,9 @@ def fdrcorrection(pvals, alpha=0.05, method="indep", is_sorted=False):
     alpha = float_like(alpha, "alpha")
     if not 0 <= alpha <= 1:
         raise ValueError(f"alpha must be in the range (0, 1], got {alpha}")
+    # sums of probabilities can round to more than 1, as in multipletests
+    if pvals.size and (pvals.min() < 0 or pvals.max() > 1 + 1e-8):
+        raise ValueError("p-values must be in the range [0, 1]")
     if alpha == 0:
         warnings.warn(
             "alpha=0 in fdrcorrection is deprecated and will raise a ValueError in "
@@ -564,6 +571,8 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
         .. versionchanged:: 0.16.0
 
            P-values of 0 are allowed, see Notes. They raised a ValueError.
+           P-values outside of [0, 1] and a negative `null_proportion` raise
+           a ValueError.
     null_proportion : float, optional
         Estimate of :math:`\pi_0`, the proportion of true null hypotheses.
         Defaults to the conservative choice ``1.0``, i.e. all hypotheses
@@ -649,6 +658,13 @@ def local_fdr_correction(pvals, null_proportion=1.0, is_sorted=False):
     pvals = array_like(pvals, "pvals", maxdim=1, ndim=1, dtype=float)
     null_proportion = float_like(null_proportion, "null_proportion")
     is_sorted = bool_like(is_sorted, "is_sorted")
+    # sums of probabilities can round to more than 1, as in multipletests
+    if pvals.size and (pvals.min() < 0 or pvals.max() > 1 + 1e-8):
+        raise ValueError("p-values must be in the range [0, 1]")
+    if null_proportion < 0:
+        raise ValueError(
+            f"null_proportion must be non-negative, got {null_proportion}"
+        )
 
     nobs = len(pvals)
 
@@ -749,6 +765,9 @@ def fdrcorrection_twostage(
            The iteration stops at a stage that rejects all hypotheses. It
            ran one more stage, and all corrected p-values were 0.
 
+           ``pvals`` outside of [0, 1] and a negative ``maxiter`` other than
+           -1 raise a ValueError. A negative ``maxiter`` was used as 0.
+
        Complex ``pvals`` with a nonzero imaginary part is deprecated and gives a
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
@@ -776,7 +795,8 @@ def fdrcorrection_twostage(
     Raises
     ------
     ValueError
-        If ``alpha`` is not in the range (0, 1).
+        If ``alpha`` is not in the range (0, 1), if any of the p-values is
+        outside of [0, 1], or if ``maxiter`` is negative other than -1.
     TypeError
         If the removed keyword ``iter`` is not None.
 
@@ -813,6 +833,8 @@ def fdrcorrection_twostage(
         maxiter = len(pvals) if maxiter else 1
     elif maxiter in [-1, None]:
         maxiter = len(pvals)
+    elif maxiter < 0:
+        raise ValueError(f"maxiter must be -1 or non-negative, got {maxiter}")
     # otherwise we use maxiter unchanged
 
     if not is_sorted:
@@ -917,6 +939,9 @@ def local_fdr(zscores, null_proportion=1.0, null_pdf=None, deg=7, nbins=30, alph
 
        Integer `zscores` are converted to double. They raised a UFuncTypeError.
 
+       A negative `null_proportion` or `alpha`, and an unpenalized fit with
+       fewer than ``deg + 2`` values of `nbins`, raise a ValueError.
+
     References
     ----------
     .. [1] B Efron (2008).  Microarrays, Empirical Bayes, and the Two-Groups
@@ -950,6 +975,18 @@ def local_fdr(zscores, null_proportion=1.0, null_pdf=None, deg=7, nbins=30, alph
     nbins = int_like(nbins, "nbins", optional=False)
     if nbins < 2:
         raise ValueError(f"nbins must be a positive integer >= 2, got {nbins}")
+    if not alpha >= 0:
+        raise ValueError(f"alpha must be non-negative, got {alpha}")
+    if alpha == 0 and nbins - 1 < deg + 1:
+        # nbins edges give nbins - 1 bins
+        raise ValueError(
+            f"nbins must be at least deg + 2 = {deg + 2} to fit the {deg + 1} "
+            f"coefficients of the polynomial, got {nbins}"
+        )
+    if np.any(np.less(null_proportion, 0)):
+        raise ValueError(
+            f"null_proportion must be non-negative, got {null_proportion}"
+        )
 
     zscores = _to_float(
         np.asarray(zscores) if isinstance(zscores, (list, tuple)) else zscores

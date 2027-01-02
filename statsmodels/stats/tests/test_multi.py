@@ -35,6 +35,7 @@ from statsmodels.stats.multitest import (
     multitest_alias,
     multitest_methods_names,
 )
+from statsmodels.tools.sm_exceptions import SingularMatrixWarning
 
 pval0 = np.array([
     0.838541367553,  0.642193923795,  0.680845947633,
@@ -1128,6 +1129,49 @@ def test_multitest_alpha_range():
     with pytest.raises(ValueError, match=match):
         fdrcorrection(pvals, alpha=1.5)
     assert fdrcorrection(pvals, alpha=1.0)[0].all()
+
+
+@pytest.mark.parametrize("bad", [-0.2, 1.5, 5.0])
+@pytest.mark.parametrize(
+    "func", [fdrcorrection, fdrcorrection_twostage, local_fdr_correction]
+)
+def test_fdr_functions_pvalues_out_of_range(func, bad):
+    # multipletests raises, these returned corrected values outside of [0, 1]
+    with pytest.raises(ValueError, match="p-values must be in the range"):
+        func(np.array([0.01, 0.2, bad, 0.5]))
+
+
+def test_fdr_functions_pvalues_above_one_by_rounding():
+    pvals = np.array([0.001, 0.02, 1 + 4e-12])
+    assert_allclose(fdrcorrection(pvals)[1], [0.003, 0.03, 1.0], rtol=1e-10)
+    assert fdrcorrection_twostage(pvals)[1].max() <= 1
+    assert local_fdr_correction(pvals).fdr.max() <= 1
+
+
+@pytest.mark.parametrize("maxiter", [-2, -10])
+def test_fdr_twostage_negative_maxiter(maxiter):
+    # used as maxiter=0
+    with pytest.raises(ValueError, match="maxiter must be -1 or non-negative"):
+        fdrcorrection_twostage(_PVALS_ARGS, maxiter=maxiter)
+
+
+def test_local_fdr_out_of_range_options():
+    zscores = np.random.default_rng(1).standard_normal(200)
+    for kwargs, match in [
+        ({"null_proportion": -0.5}, "null_proportion must be non-negative"),
+        ({"alpha": -1}, "alpha must be non-negative"),
+        ({"alpha": np.nan}, "alpha must be non-negative"),
+        ({"deg": 7, "nbins": 8}, "nbins must be at least deg"),
+        ({"deg": 3, "nbins": 4}, "nbins must be at least deg"),
+    ]:
+        with pytest.raises(ValueError, match=match):
+            local_fdr(zscores, **kwargs)
+    # enough bins, and a ridge fit with fewer bins than coefficients
+    assert local_fdr(zscores, deg=3, nbins=6).shape == (200,)
+    with pytest.warns(SingularMatrixWarning):  # of the starting values
+        assert local_fdr(zscores, deg=7, nbins=6, alpha=0.1).shape == (200,)
+    with pytest.raises(ValueError, match="null_proportion must be non-negative"):
+        local_fdr_correction(_PVALS_ARGS, null_proportion=-0.5)
 
 
 def test_fdrcorrection_alpha_zero_deprecated():

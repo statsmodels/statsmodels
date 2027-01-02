@@ -1193,6 +1193,11 @@ def tukeyhsd(mean_all, nobs_all, var_all, df=None, alpha=0.05, q_crit=None):
     alpha : float, optional
         The family-wise error rate of the reject decisions and of the
         simultaneous confidence intervals. Default is 0.05.
+
+        .. versionchanged:: 0.16.0
+
+           A value outside of [0, 1] raises a ValueError. The critical value
+           was nan and no pair was rejected.
     q_crit : float, optional
         Critical value of the studentized range that is used instead of its
         ``1 - alpha`` quantile.
@@ -1250,6 +1255,8 @@ def tukeyhsd(mean_all, nobs_all, var_all, df=None, alpha=0.05, q_crit=None):
     >>> res[8].round(4)
     array([0.6247, 0.0418, 0.9677, 0.3642, 0.8715, 0.1033])
     """
+    if q_crit is None and not 0 <= alpha <= 1:
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     # differences of small integer means wrap around
     mean_all = array_like(mean_all, "mean_all", dtype=np.floating)
     # check if or when other ones need to be arrays
