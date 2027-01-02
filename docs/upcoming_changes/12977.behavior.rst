@@ -1,0 +1,9 @@
+- ``multipletests``, ``fdrcorrection``, ``fdrcorrection_twostage``,
+  ``local_fdr`` and ``NullDistribution`` raise a ``ValueError`` if the input
+  contains NaN. Before, ``fdr_bh`` and other methods returned NaN for every
+  corrected p-value and could still reject hypotheses, and ``local_fdr`` and
+  ``NullDistribution`` counted NaN as observations. Correct only the p-values
+  that are not NaN. ``outlier_test``, ``allpairtest``, ``t_test_multi``,
+  ``t_test_pairwise`` and ``AllPairsResults`` correct the other p-values as if
+  a NaN p-value was 1, also for the methods that returned NaN for all.
+  :issue:`2899`, :pr:`12977`
