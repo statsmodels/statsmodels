@@ -486,7 +486,7 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         and 'quadratic_spectral'.
 
       ``use_correction``: bool, optional
-        If true, use small sample correction
+        If True, use the small sample correction. The default is False.
 
       The rows are the consecutive periods of one time series. With
       frequency weights, such as ``freq_weights`` of GLM, a copy of a row is
@@ -675,7 +675,9 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         and 'quadratic_spectral'.
       ``use_correction`` : {False, 'hac', 'cluster'}, optional
         If False the sandwich covariance is calculated without
-        small sample correction.
+        small sample correction. 'hac', the default, uses the correction of
+        a single time series, ``nobs / (nobs - k_params)``, and 'cluster'
+        the one of cov_type 'cluster' with the units as clusters.
       ``df_correction`` : bool, optional
         Adjustment to df_resid, see cov_type 'cluster' above
 

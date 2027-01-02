@@ -1263,7 +1263,7 @@ def cov_cluster_2groups(
     crv_type : {"cluster"}, optional
        Only 'cluster' (default), computing the additive two-way CRV1
        combination ``cov0 + cov1 - cov01``, is supported here. Passing
-       'cluster-crv3' or 'cluster-jk' raises ``ValueError``; use
+       'cluster-crv3' or 'cluster-jk' raises ``NotImplementedError``; use
        :func:`cov_cluster` directly with one-way clustering for those
        options.
 

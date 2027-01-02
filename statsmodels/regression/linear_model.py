@@ -3682,11 +3682,13 @@ class RegressionResults(base.LikelihoodModelResults):
             Flag indicating whether to demean the scores based on the
             residuals from the restricted model.  If True, the covariance of
             the scores are used and the LM test is identical to the large
-            sample version of the LR test.
+            sample version of the LR test. It has no effect with
+            ``cov_type="nonrobust"``.
         use_lr : bool, optional
             A flag indicating whether to estimate the covariance of the model
             scores using the unrestricted model. Setting this to True improves
-            the power of the test.
+            the power of the test. It has no effect with
+            ``cov_type="nonrobust"``.
         fix_psd : bool, optional
             Only used with two-way clustering. If True, the default, and the
             two-way cluster covariance of the scores is not positive
@@ -4123,7 +4125,7 @@ class RegressionResults(base.LikelihoodModelResults):
             and 'quadratic_spectral'.
 
           ``use_correction``: bool, optional
-            If true, use small sample correction
+            If True, use the small sample correction. The default is False.
 
         - 'cluster': clustered covariance estimator (CRV1)
 
@@ -4273,7 +4275,9 @@ class RegressionResults(base.LikelihoodModelResults):
             and 'quadratic_spectral'.
           ``use_correction`` : {False, 'hac', 'cluster'}, optional
             If False the sandwich covariance is calculated without
-            small sample correction.
+            small sample correction. 'hac', the default, uses the correction
+            of a single time series, ``nobs / (nobs - k_params)``, and
+            'cluster' the one of cov_type 'cluster' with the units as clusters.
           ``df_correction`` : bool, optional
             Adjustment to df_resid, see cov_type 'cluster' above
 
