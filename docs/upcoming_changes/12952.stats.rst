@@ -1,0 +1,3 @@
+- ``tost_proportions_2indep`` stores the method that was used in ``method`` of
+  the result, which was None for the default, and ``compare`` is "odds-ratio"
+  for "or". :pr:`12952`
