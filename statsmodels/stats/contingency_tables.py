@@ -829,6 +829,16 @@ class Table2x2(SquareTable):
     respect to the rows and columns of the contingency table.  The two
     rows define population subgroups, column 0 is the number of
     'events', and column 1 is the number of 'non-events'.
+
+    If `table` is a DataFrame with different sets of row and column labels,
+    the rows and columns are used in the order given. If the sets are equal
+    but ordered differently, both are first put into a common order, as in
+    `SquareTable`.
+
+    .. versionchanged:: 0.16.0
+
+       A DataFrame with different sets of row and column labels was expanded
+       to a larger table, which gave wrong results.
     """
 
     def __init__(self, table, shift_zeros=True):
@@ -839,7 +849,14 @@ class Table2x2(SquareTable):
         if (table.ndim != 2) or (table.shape[0] != 2) or (table.shape[1] != 2):
             raise ValueError("Table2x2 takes a 2x2 table as input.")
 
-        super().__init__(table, shift_zeros)
+        if isinstance(table, pd.DataFrame) and set(table.index) != set(
+            table.columns
+        ):
+            # Rows and columns are different variables, so that taking the
+            # union of their labels would add cells to the table.
+            Table.__init__(self, table, shift_zeros)
+        else:
+            super().__init__(table, shift_zeros)
 
     @classmethod
     def from_data(cls, data, shift_zeros=True):
