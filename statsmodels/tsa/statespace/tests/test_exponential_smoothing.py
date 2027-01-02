@@ -927,6 +927,11 @@ def test_invalid():
     with pytest.raises(ValueError, match=r"Cannot have a seasonal period of 1."):
         ExponentialSmoothing(aust, seasonal=1)
 
+    # a seasonal model was estimated wrongly, without seasonal an IndexError
+    for seasonal in [None, 4]:
+        with pytest.raises(ValueError, match="Can only dampen the trend"):
+            ExponentialSmoothing(aust, damped_trend=True, seasonal=seasonal)
+
     with pytest.raises(
         TypeError,
         match=(

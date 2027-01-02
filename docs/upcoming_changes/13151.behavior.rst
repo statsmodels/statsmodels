@@ -1,0 +1,3 @@
+- Invalid ``theta``, ``alpha``, ``params``, ``damped_trend`` and ``fix_params``
+  values of the exponential smoothing and Theta models raise; unused smoothing
+  parameters and non-bool flags are deprecated. :pr:`13151`

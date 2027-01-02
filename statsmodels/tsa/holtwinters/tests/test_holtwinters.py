@@ -2904,6 +2904,75 @@ def test_fit_invalid_smoothing_parameters_raises():
     assert_allclose(res.forecast(1)[0], y[-1])
 
 
+@pytest.mark.parametrize(
+    "name", ["smoothing_trend", "smoothing_seasonal", "damping_trend"]
+)
+@pytest.mark.parametrize("value", [-0.5, 1.5])
+def test_fix_params_outside_unit_interval_raises(noisy_seasonal, name, value):
+    # fit rejects these, while fix_params accepted them and fit used them
+    mod = ExponentialSmoothing(
+        noisy_seasonal,
+        trend="add",
+        damped_trend=True,
+        seasonal="add",
+        seasonal_periods=12,
+        restrict_trend=False,
+        initialization_method="estimated",
+    )
+    match = f"{name} must be"
+    with pytest.raises(ValueError, match=match):
+        with mod.fix_params({name: value}):
+            pass
+
+
+@pytest.mark.parametrize(
+    "name, value",
+    [
+        ("smoothing_trend", 0.1),
+        ("smoothing_seasonal", 0.1),
+        ("damping_trend", 0.9),
+    ],
+)
+def test_fit_unused_smoothing_parameter_warns(noisy_seasonal, name, value):
+    mod = ExponentialSmoothing(noisy_seasonal, initialization_method="estimated")
+    with pytest.warns(FutureWarning, match=f"{name} is ignored"):
+        res = mod.fit(**{name: value})
+    assert_allclose(res.fittedvalues, mod.fit().fittedvalues, rtol=1e-12)
+
+
+def test_fit_unused_smoothing_parameter_placeholders(noisy_seasonal):
+    # nan and a damping_trend of 1 stand for a component that is not there
+    mod = ExponentialSmoothing(noisy_seasonal, initialization_method="estimated")
+    expected = mod.fit(smoothing_level=0.5)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        res = mod.fit(
+            smoothing_level=0.5,
+            smoothing_trend=np.nan,
+            smoothing_seasonal=expected.params["smoothing_seasonal"],
+            damping_trend=1,
+        )
+    assert_allclose(res.fittedvalues, expected.fittedvalues, rtol=1e-12)
+
+
+@pytest.mark.parametrize("flag", ["optimized", "remove_bias", "use_brute"])
+def test_fit_flags_not_bool_warn(noisy_seasonal, flag):
+    mod = ExponentialSmoothing(noisy_seasonal, initialization_method="estimated")
+    with pytest.warns(FutureWarning, match=flag):
+        mod.fit(smoothing_level=0.5, **{flag: "False"})
+
+
+def test_holt_flags_not_bool_warn(noisy_seasonal):
+    # A non-empty string is still read as True
+    with pytest.warns(FutureWarning, match="exponential"):
+        mod = Holt(
+            noisy_seasonal, exponential="False", initialization_method="estimated"
+        )
+    assert mod.trend == "mul"
+    with pytest.warns(FutureWarning, match="force"):
+        mod.initial_values(force="x")
+
+
 @pytest.mark.parametrize("trend", ["add", "mul"])
 @pytest.mark.parametrize("seasonal", SEASONALS)
 def test_damped_initial_trend_round_trip(trend, seasonal):

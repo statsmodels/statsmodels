@@ -2258,6 +2258,55 @@ def test_invalid_arguments_raise(austourists, kwargs, match):
         ETSModel(endog, **kwargs)
 
 
+@pytest.mark.parametrize("alpha", [-0.1, 1.5, 2, np.nan])
+@pytest.mark.parametrize("method", ["exact", "simulated"])
+def test_pred_int_invalid_alpha(austourists, method, alpha):
+    # These gave nan or a lower limit above the upper limit
+    res = ETSModel(austourists).fit(disp=False)
+    pred = res.get_prediction(
+        start=60, end=71, method=method, simulate_repetitions=10
+    )
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        pred.pred_int(alpha=alpha)
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        pred.summary_frame(alpha=alpha)
+
+
+def test_pred_int_simulated_array_alpha_raises(austourists):
+    # This gave an array with twice as many columns as predictions
+    res = ETSModel(np.asarray(austourists)).fit(disp=False)
+    pred = res.get_prediction(
+        start=60, end=71, method="simulated", simulate_repetitions=10
+    )
+    with pytest.raises(TypeError, match="alpha must be float_like"):
+        pred.pred_int(alpha=np.full(12, 0.1))
+
+
+@pytest.mark.parametrize("method", ["loglike", "score", "hessian", "smooth", "fit"])
+def test_too_many_params_raise(oildata, method):
+    # The extra parameters were ignored, and the score and hessian had a row
+    # and column for each of them
+    model = ETSModel(oildata, error="add", trend="add")
+    params = np.r_[model.start_params, 0.5]
+    with pytest.raises(ValueError, match="params must have 4 elements"):
+        if method == "fit":
+            model.fit(start_params=params, disp=False)
+        else:
+            getattr(model, method)(params)
+
+
+@pytest.mark.parametrize("value", ["False", "no"])
+def test_flags_not_bool_warn(oildata, value):
+    # A non-empty string is still read as True
+    model = ETSModel(oildata)
+    with pytest.warns(FutureWarning, match="return_params"):
+        params = model.fit(disp=False, return_params=value)
+    assert isinstance(params, np.ndarray)
+    with pytest.warns(FutureWarning, match="return_raw"):
+        states = model.smooth(params, return_raw=value)
+    assert isinstance(states, tuple)
+
+
 def test_endog_two_columns_raises(austourists):
     with pytest.raises(ValueError, match="endog must be 1-dimensional"):
         ETSModel(np.column_stack([austourists, austourists]))
