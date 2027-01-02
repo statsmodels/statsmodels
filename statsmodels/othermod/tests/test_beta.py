@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 from scipy import optimize, special, stats
 
+from statsmodels._options import option_context
 from statsmodels.api import families
 import statsmodels.formula
 from statsmodels.formula._manager import HAVE_FORMULAIC, HAVE_PATSY, FormulaManager
@@ -341,6 +342,7 @@ class TestBetaMeth:
         cls.res1 = mod.fit(cov_type="eim")
         cls.res2 = resultsb.results_meth
 
+    @option_context("future.pandas_predict", True)
     def test_basic(self):
         res1 = self.res1
         res2 = self.res2
@@ -417,6 +419,7 @@ class TestBetaMeth:
         assert_allclose(res1.tvalues[k_mean:], zv, rtol=1e-3)
         assert_allclose(res1.pvalues[k_mean:], pv, rtol=1e-2)
 
+    @option_context("future.pandas_predict", True)
     def test_predict_distribution(self):
         res1 = self.res1
         mean = res1.predict()

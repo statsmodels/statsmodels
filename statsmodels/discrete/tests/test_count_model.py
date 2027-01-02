@@ -169,6 +169,7 @@ class TestZeroInflatedModel_offset(CheckGeneric):
         assert_allclose(self.res1.bse, self.res2.bse, rtol=1e-4)
 
     @pytest.mark.thread_unsafe(reason="count models are not threadsafe")
+    @option_context("future.pandas_predict", True)
     def test_exposure(self):
         # This test mostly the equivalence of offset and exposure = exp(offset)
         # use data arrays from class model

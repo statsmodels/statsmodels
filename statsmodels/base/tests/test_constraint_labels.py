@@ -68,7 +68,7 @@ def _ols(data):
 
 
 TESTS = {
-    "t_test": lambda res, r: _contrast_value(res.t_test(r, flat=True)),
+    "t_test": lambda res, r: _contrast_value(res.t_test(r, future_shape=True)),
     "f_test": lambda res, r: _contrast_value(res.f_test(r)),
     "wald_test": lambda res, r: _contrast_value(res.wald_test(r, scalar=True)),
 }
@@ -197,7 +197,7 @@ def test_shuffled_default_rows(data, option):
 def test_series_one_restriction(data, option):
     res = _ols(data)
     row = R.iloc[0]
-    t_test = partial(res.t_test, flat=True)
+    t_test = partial(res.t_test, future_shape=True)
     positional = t_test(row[REORDERED].to_numpy()).tvalue
     matched = t_test(row.to_numpy()).tvalue
     with option_context("future.match_labels", option):

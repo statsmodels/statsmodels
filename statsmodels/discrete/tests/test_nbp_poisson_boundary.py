@@ -941,7 +941,9 @@ def test_truncated_fit_poisson_limit(seed, p, method):
     assert_allclose(res.bse[:-1], limit.bse, rtol=1e-4)
     assert_allclose(res.llf, limit.llf, rtol=1e-10)
     # inference on the other parameters does not depend on the nan
-    assert_allclose(res.t_test("x1 = 0").tvalue, limit.t_test("x1 = 0").tvalue, rtol=1e-4)
+    tt = res.t_test("x1 = 0", future_shape=True)
+    tt_limit = limit.t_test("x1 = 0", future_shape=True)
+    assert_allclose(tt.tvalue, tt_limit.tvalue, rtol=1e-4)
 
 
 @pytest.mark.parametrize("dist", ["poisson", "negbin"])

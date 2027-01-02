@@ -4787,7 +4787,7 @@ def test_t_test():
     assert_allclose(test.pvalue, res.pvalues)
     assert_allclose(test.conf_int(), res.conf_int())
     # the means of the regimes
-    test = res.t_test("const[0] = const[1]")
+    test = res.t_test("const[0] = const[1]", future_shape=True)
     wald = res.wald_test("const[0] = const[1]", scalar=True)
     assert_allclose(test.statistic**2, wald.statistic)
     assert_allclose(test.pvalue, wald.pvalue)

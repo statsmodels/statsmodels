@@ -11,6 +11,7 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels._options import option_context
 from statsmodels.base.model import LikelihoodModelResults
 from statsmodels.datasets import macrodata
 from statsmodels.discrete.discrete_model import Logit
@@ -88,6 +89,7 @@ class CheckOrdinalModelMixin:
         assert_allclose(res1.model.endog, resf.model.endog, rtol=1e-10)
         assert_allclose(res1.model.exog, resf.model.exog, rtol=1e-10)
 
+    @option_context("future.pandas_predict", True)
     def test_results_other(self):
 
         res1 = self.res1  # numpy
@@ -432,6 +434,7 @@ class TestProbitModel(CheckOrdinalModelMixin):
         assert_allclose(allvecs[0], mod.start_params, rtol=1e-15)
         assert_allclose(allvecs[-1], res.params, rtol=1e-15)
 
+    @option_context("future.pandas_predict", True)
     def test_offset(self):
 
         resp = self.resp
@@ -596,6 +599,7 @@ class TestLogitModelFormula:
         modp = OrderedModel(data["apply"], data[columns], distr="logit")
         cls.resp = modp.fit(method="bfgs", disp=False)
 
+    @option_context("future.pandas_predict", True)
     def test_setup(self):
         data = self.data
         resp = self.resp

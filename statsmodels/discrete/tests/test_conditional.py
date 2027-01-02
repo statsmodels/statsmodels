@@ -2055,7 +2055,7 @@ def test_t_test(model_class):
         assert_allclose(test.statistic, res.tvalues)
         assert_allclose(test.pvalue, res.pvalues)
         assert_allclose(test.conf_int(), res.conf_int())
-    test = res.t_test("x1 = x2")
+    test = res.t_test("x1 = x2", future_shape=True)
     wald = res.wald_test("x1 = x2", scalar=True)
     assert_allclose(test.statistic**2, wald.statistic)
     assert_allclose(test.pvalue, wald.pvalue)
@@ -2104,18 +2104,19 @@ def test_conditional_mnlogit_inference_logit(k_exog):
     # these raised for all hypotheses
     r_matrix = np.eye(2 * k_exog)[:2]
     for hypothesis in (r_matrix, r_matrix[:1] - r_matrix[1:]):
-        tt = res.t_test(hypothesis)
-        tt_logit = res_logit.t_test(hypothesis)
+        tt = res.t_test(hypothesis, future_shape=True)
+        tt_logit = res_logit.t_test(hypothesis, future_shape=True)
         for name in ("effect", "sd", "tvalue", "pvalue"):
             assert_allclose(getattr(tt, name), getattr(tt_logit, name), **tol)
         for use_f in (False, True):
             wt = res.wald_test(hypothesis, use_f=use_f)
             wt_logit = res_logit.wald_test(hypothesis, use_f=use_f)
             assert_allclose(wt.statistic, wt_logit.statistic, **tol)
-    by_name = res.t_test("y2_x1 = y1_x1")
+    by_name = res.t_test("y2_x1 = y1_x1", future_shape=True)
     contrast = np.zeros(2 * k_exog)
     contrast[[0, k_exog]] = -1, 1
-    assert_allclose(by_name.tvalue, res.t_test(contrast).tvalue, rtol=1e-12)
+    by_array = res.t_test(contrast, future_shape=True)
+    assert_allclose(by_name.tvalue, by_array.tvalue, rtol=1e-12)
 
 
 def test_conditional_mnlogit_labels():
@@ -2135,7 +2136,7 @@ def test_conditional_mnlogit_labels():
     assert list(conf_int.columns) == ["lower", "upper"]
     assert_allclose(conf_int, res_logit.conf_int(), rtol=1e-5, atol=1e-8)
     assert list(res.fittedvalues.columns) == [1, 2]
-    effect = res.t_test("y2_a = 0").effect
+    effect = res.t_test("y2_a = 0", future_shape=True).effect
     assert_allclose(effect, res.params.loc["a"].iloc[1], rtol=1e-12)
 
 

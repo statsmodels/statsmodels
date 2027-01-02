@@ -21,6 +21,7 @@ from pandas.testing import assert_index_equal, assert_series_equal
 import pytest
 from scipy import special, stats
 
+from statsmodels._options import option_context
 import statsmodels.api as sm
 from statsmodels.datasets import cpunish, longley
 from statsmodels.discrete import discrete_model as discrete
@@ -270,6 +271,7 @@ class CheckModelResultsMixin:
             warnings.simplefilter("ignore", DomainWarning)
             self.res1.summary2()
 
+    @option_context("future.pandas_predict", True)
     def test_get_distribution(self):
         res1 = self.res1
         if not hasattr(res1.model.family, "get_distribution"):
@@ -5534,6 +5536,7 @@ def test_get_prediction_one_of_offset_exposure_keeps_other():
         assert_allclose(pred_x.predicted, res.predict(exog=x, **kwds), rtol=1e-10)
 
 
+@option_context("future.pandas_predict", True)
 def test_get_prediction_default_offset_formula_pandas():
     rng = np.random.default_rng(2468)
     nobs = 100

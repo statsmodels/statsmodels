@@ -1,0 +1,10 @@
+- ``wald_test_terms`` with ``scalar=False`` returns the statistic and the
+  p-value of each term with the shapes of statsmodels 0.15, (1, 1) and 0-d,
+  with a ``FutureWarning``. In statsmodels 0.18 they will be 1-d arrays of
+  shape (1,). The new keyword ``future_shape`` selects the shapes, as for
+  ``wald_test``. :pr:`12892`
+- ``PHRegResults.predict()`` without ``exog`` returns arrays in
+  ``predicted_values`` and ``standard_errors`` for a model with pandas data
+  again, as in statsmodels 0.15.0, with a ``FutureWarning``. With the option
+  ``future.pandas_predict``, and in statsmodels 0.18, they are Series with the
+  index of the data. :pr:`12892`

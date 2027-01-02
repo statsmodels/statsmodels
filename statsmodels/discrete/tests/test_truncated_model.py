@@ -9,6 +9,7 @@ import pytest
 from scipy import optimize, special, stats
 
 from statsmodels import datasets
+from statsmodels._options import option_context
 import statsmodels.api as sm
 from statsmodels.discrete.discrete_model import (
     GeneralizedPoisson,
@@ -405,6 +406,7 @@ class TestHurdlePoissonR:
         vcov = res2.vcov[idx[:, None], idx]
         assert_allclose(np.asarray(res1.cov_params()), vcov, rtol=1e-4, atol=1e-8)
 
+    @option_context("future.pandas_predict", True)
     def test_predict(self):
         res1 = self.res1
         res2 = self.res2
@@ -452,7 +454,7 @@ class TestHurdlePoissonR:
 
         p2a = res1.predict(which="prob", y_values=np.arange(3))
         p2b = res1.get_prediction(which="prob", y_values=np.arange(3), average=True)
-        assert_allclose(p2a.mean(0), p2b.predicted, rtol=1e-10, atol=1e-10)
+        assert_allclose(np.asarray(p2a).mean(0), p2b.predicted, rtol=1e-10, atol=1e-10)
 
         # TODO: which="var" raises AttributeError
         for which in ["mean", "mean-main", "prob-main", "prob-zero", "linear"]:

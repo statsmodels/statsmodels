@@ -15,6 +15,7 @@ import pandas as pd
 import pytest
 
 from statsmodels import datasets
+from statsmodels._options import option_context
 from statsmodels.base._constraints import fit_constrained
 from statsmodels.discrete.discrete_model import Logit, Poisson, Probit
 from statsmodels.formula._manager import FormulaManager
@@ -464,6 +465,7 @@ class TestGLMPoissonConstrained1b(CheckPoissonConstrainedMixin):
         cls.constraints = lc
         cls.res1m = mod.fit_constrained(constr, atol=1e-10)._results
 
+    @option_context("future.pandas_predict", True)
     def test_compare_glm_poisson(self):
         res1 = self.res1m
         res2 = self.res2

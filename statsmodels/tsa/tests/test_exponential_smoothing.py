@@ -3543,7 +3543,7 @@ def test_t_test_wald_test_constraints(use_pandas):
         use_f=True,
         df_constraints=4,
         scalar=False,
-        flat=True,
+        future_shape=True,
     )
     assert np.shape(wald_test.fvalue) == np.shape(wald_test.pvalue) == (1,)
     assert_allclose(wald_test.fvalue, wald / 16, rtol=1e-10)

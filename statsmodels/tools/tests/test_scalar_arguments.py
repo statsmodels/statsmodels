@@ -56,7 +56,12 @@ FLOAT_CASES = [
     ("regression get_prediction.conf_int", lambda v: OLS_RES.get_prediction(X[:3]).conf_int(alpha=v), 0.1, RANGE),
     ("glm get_prediction.conf_int", lambda v: GLM_RES.get_prediction(X[:3]).conf_int(alpha=v), 0.1, RANGE),
     ("glm get_prediction.conf_int delta", lambda v: GLM_RES.get_prediction(X[:3]).conf_int(method="delta", alpha=v), 0.1, RANGE),
-    ("t_test.conf_int", lambda v: OLS_RES.t_test("x1 = 0").conf_int(alpha=v), 0.1, RANGE),
+    (
+        "t_test.conf_int",
+        lambda v: OLS_RES.t_test("x1 = 0", future_shape=True).conf_int(alpha=v),
+        0.1,
+        RANGE,
+    ),
     ("multipletests", lambda v: multipletests(PVALS, alpha=v), 0.1, RANGE),
     # 0 is deprecated and does not raise yet
     ("fdrcorrection", lambda v: fdrcorrection(PVALS, alpha=v), 0.1, [NAN, -0.1, 1.5]),
