@@ -1,0 +1,4 @@
+- ``fdrcorrection_twostage`` raises a ValueError for a negative ``maxiter``
+  other than -1, ``local_fdr`` for a negative ``alpha`` and for fewer than
+  ``deg + 2`` values of ``nbins`` without a penalty, and ``anova_lm`` for a
+  negative ``scale``. :pr:`13018`

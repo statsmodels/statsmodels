@@ -1,0 +1,3 @@
+- ``fdrcorrection``, ``fdrcorrection_twostage`` and ``local_fdr_correction``
+  raise a ValueError for p-values outside of [0, 1], and ``local_fdr`` and
+  ``local_fdr_correction`` for a negative ``null_proportion``. :pr:`13018`

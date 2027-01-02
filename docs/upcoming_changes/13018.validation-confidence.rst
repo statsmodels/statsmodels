@@ -1,0 +1,2 @@
+- ``tukeyhsd`` raises a ValueError for an ``alpha`` outside of [0, 1]. It
+  rejected nothing. :pr:`13018`
