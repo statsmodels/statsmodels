@@ -7350,17 +7350,18 @@ class BinaryResults(DiscreteResults):
         observations sharing the covariate pattern :math:`j`.
 
         For now :math:`M_j` is always set to 1.
+
+        .. versionchanged:: 0.16.0
+
+           Accurate for probabilities close to 0 and 1, the residuals were
+           infinite or nan if a probability rounded to 0 or 1.
         """
-        # Pearson residuals
-        # model = self.model
-        endog = self.model.endog
-        # exog = model.exog
-        # M = # of individuals that share a covariate pattern
-        # so M[i] = 2 for i = two share a covariate pattern
-        # use unique row pattern?
-        M = 1
-        p = self.predict()
-        return (endog - M * p) / np.sqrt(M * p * (1 - p))
+        # TODO: common covariate patterns are not handled, M_j = 1
+        model = self.model
+        linpred = self.predict(which="linear")
+        # cdf(-linpred) is 1 - p without cancellation for p close to 1
+        var = model.cdf(linpred) * model.cdf(-linpred)
+        return self.resid_response / np.sqrt(var)
 
     @cache_readonly
     def resid_response(self):
@@ -7372,8 +7373,16 @@ class BinaryResults(DiscreteResults):
         .. math:: y - p
 
         where :math:`p=cdf(X\\beta)`.
+
+        .. versionchanged:: 0.16.0
+
+           Accurate for probabilities close to 0 and 1.
         """
-        return self.model.endog - self.predict()
+        model = self.model
+        endog = model.endog
+        linpred = self.predict(which="linear")
+        # cdf(-linpred) is 1 - p without cancellation for p close to 1
+        return endog * model.cdf(-linpred) - (1 - endog) * model.cdf(linpred)
 
 
 class LogitResults(BinaryResults):
@@ -7394,8 +7403,7 @@ class LogitResults(BinaryResults):
         where :math:`p=cdf(X\\beta)`. This is the same as the `resid_response`
         for the Logit model.
         """
-        # Generalized residuals
-        return self.model.endog - self.predict()
+        return self.resid_response.copy()
 
     def get_influence(self):
         """
@@ -7430,14 +7438,16 @@ class ProbitResults(BinaryResults):
         The generalized residuals for the Probit model are defined
 
         .. math:: y\\frac{\\phi(X\\beta)}{\\Phi(X\\beta)}-(1-y)\\frac{\\phi(X\\beta)}{1-\\Phi(X\\beta)}
+
+        .. versionchanged:: 0.16.0
+
+           Accurate for probabilities close to 0 and 1, the residuals were
+           infinite or nan if a probability rounded to 0 or 1.
         """
-        # generalized residuals
-        model = self.model
-        endog = model.endog
+        endog = self.model.endog
         XB = self.predict(which="linear")
-        pdf = model.pdf(XB)
-        cdf = model.cdf(XB)
-        return endog * pdf / cdf - (1 - endog) * pdf / (1 - cdf)
+        # phi(x) / (1 - Phi(x)) is the inverse Mills ratio at -x
+        return endog * _norm_mills(XB) - (1 - endog) * _norm_mills(-XB)
 
 
 class L1BinaryResults(BinaryResults):

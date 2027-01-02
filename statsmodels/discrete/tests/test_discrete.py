@@ -28,6 +28,7 @@ from numpy.testing import (
 import pandas as pd
 import pytest
 from scipy import stats
+from scipy.special import log_expit, log_ndtr
 from scipy.stats import nbinom
 
 from statsmodels import option_context
@@ -6546,6 +6547,35 @@ def test_fitted_values_and_residuals(kind):
     assert_allclose(res.fittedvalues, linpred, rtol=1e-10)
     assert_allclose(res.resid_response, endog - mean, rtol=1e-10)
     assert_allclose(res.resid_pearson, (endog - mean) / np.sqrt(var), rtol=1e-8)
+
+
+@pytest.mark.parametrize("model_class", [Logit, Probit])
+def test_binary_residuals_probability_near_0_or_1(model_class):
+    # cdf(x) and 1 - cdf(x) = cdf(-x) are computed on the log scale for the
+    # reference, 1 - cdf(x) rounds to 0 for the largest x
+    linpred = np.array([-30, -12, -9, -1, 0.5, 2, 9, 12, 30], float)
+    endog = np.array([0, 1, 0, 1, 0, 1, 1, 0, 0])
+    exog = np.column_stack((np.ones(linpred.size), linpred))
+    res = model_class(endog, exog).fit(
+        start_params=[0, 1], maxiter=0, disp=0, warn_convergence=False
+    )
+    assert_allclose(res.fittedvalues, linpred, rtol=1e-15)
+    logcdf = log_expit if model_class is Logit else log_ndtr
+    logp, logq = logcdf(linpred), logcdf(-linpred)
+
+    sign = 2 * endog - 1
+    log_other = np.where(endog, logq, logp)
+    assert_allclose(res.resid_response, sign * np.exp(log_other), rtol=1e-12)
+    log_odds = np.where(endog, logq - logp, logp - logq)
+    assert_allclose(res.resid_pearson, sign * np.exp(log_odds / 2), rtol=1e-12)
+    if model_class is Logit:
+        expected = res.resid_response
+    else:
+        # the derivative of the log-likelihood with respect to the linear
+        # predictor, phi(x) / Phi(x) for y = 1
+        logpdf = stats.norm.logpdf(linpred)
+        expected = sign * np.exp(logpdf - np.where(endog, logp, logq))
+    assert_allclose(res.resid_generalized, expected, rtol=1e-12)
 
 
 def test_results_pickle_with_callback_and_l1():
