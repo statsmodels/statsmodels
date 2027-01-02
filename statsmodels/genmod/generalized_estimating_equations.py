@@ -1915,7 +1915,8 @@ class GEE(GLM):
                 offset=offset,
                 freq_weights=self.weights,
             )
-        result = model.fit()
+        # only starting values, GEE.fit reports its own convergence
+        result = model.fit(warn_convergence=False)
         return result.params
 
     @Appender(_gee_fit_doc)

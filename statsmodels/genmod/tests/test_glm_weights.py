@@ -354,7 +354,7 @@ class TestGlmTweedieAwNr(CheckWeight):
             family=sm.families.Tweedie(var_power=1.55, link=sm.families.links.Log()),
             var_weights=aweights,
         )
-        cls.res1 = model.fit(rtol=1e-25, atol=0)
+        cls.res1 = model.fit(rtol=1e-25, atol=0, warn_convergence=False)
         cls.res2 = res_r.results_tweedie_aweights_nonrobust
 
 
@@ -377,7 +377,7 @@ class TestGlmGammaAwNr(CheckWeight):
             family=sm.families.Gamma(link=sm.families.links.Log()),
             var_weights=aweights,
         )
-        cls.res1 = model.fit(rtol=1e-25, atol=0)
+        cls.res1 = model.fit(rtol=1e-25, atol=0, warn_convergence=False)
         cls.res2 = res_r.results_gamma_aweights_nonrobust
 
     def test_r_llf(self):
@@ -408,7 +408,7 @@ class TestGlmGaussianAwNr(CheckWeight):
             family=sm.families.Gaussian(link=sm.families.links.Log()),
             var_weights=aweights,
         )
-        cls.res1 = model.fit(rtol=1e-25, atol=0)
+        cls.res1 = model.fit(rtol=1e-25, atol=0, warn_convergence=False)
         cls.res2 = res_r.results_gaussian_aweights_nonrobust
 
     def test_r_llf(self):
@@ -615,7 +615,10 @@ def test_wtd_gradient_irls(family_and_link, binom_version):
         mod_irls = sm.GLM(
             endog, exog, var_weights=wts, family=family_class(link=link())
         )
-    rslt_irls = mod_irls.fit(method="IRLS", atol=1e-10, tol_criterion="params")
+    # with the sqrt link the params do not settle to atol
+    rslt_irls = mod_irls.fit(
+        method="IRLS", atol=1e-10, tol_criterion="params", warn_convergence=False
+    )
 
     # Try with and without starting values.
     for max_start_irls, start_params in ((0, rslt_irls.params), (3, None)):
@@ -734,7 +737,9 @@ class TestTweedieRepeatedvsAggregated(CheckWeight):
         link = sm.families.links.Log
         endog = gen_endog(lin_pred, family, link)
         mod1 = sm.GLM(endog, exog, family=family(link=link(), var_power=1.5))
-        cls.res1 = mod1.fit(rtol=1e-20, atol=0, tol_criterion="params")
+        cls.res1 = mod1.fit(
+            rtol=1e-20, atol=0, tol_criterion="params", warn_convergence=False
+        )
 
         agg = pd.DataFrame(exog)
         agg["endog"] = endog
@@ -750,7 +755,9 @@ class TestTweedieRepeatedvsAggregated(CheckWeight):
             exposure=agg_wt,
             var_weights=agg_wt**0.5,
         )
-        cls.res2 = mod2.fit(rtol=1e-20, atol=0, tol_criterion="params")
+        cls.res2 = mod2.fit(
+            rtol=1e-20, atol=0, tol_criterion="params", warn_convergence=False
+        )
 
 
 class TestTweedieRepeatedvsAverage(CheckWeight):
@@ -770,7 +777,13 @@ class TestTweedieRepeatedvsAverage(CheckWeight):
         link = sm.families.links.Log
         endog = gen_endog(lin_pred, family, link)
         mod1 = sm.GLM(endog, exog, family=family(link=link(), var_power=1.5))
-        cls.res1 = mod1.fit(rtol=1e-10, atol=0, tol_criterion="params", scaletype="x2")
+        cls.res1 = mod1.fit(
+            rtol=1e-10,
+            atol=0,
+            tol_criterion="params",
+            scaletype="x2",
+            warn_convergence=False,
+        )
 
         agg = pd.DataFrame(exog)
         agg["endog"] = endog
@@ -785,7 +798,9 @@ class TestTweedieRepeatedvsAverage(CheckWeight):
             family=family(link=link(), var_power=1.5),
             var_weights=agg_wt,
         )
-        cls.res2 = mod2.fit(rtol=1e-10, atol=0, tol_criterion="params")
+        cls.res2 = mod2.fit(
+            rtol=1e-10, atol=0, tol_criterion="params", warn_convergence=False
+        )
 
 
 class TestBinomial0RepeatedvsAverage(CheckWeight):
@@ -805,7 +820,13 @@ class TestBinomial0RepeatedvsAverage(CheckWeight):
         link = sm.families.links.Logit
         endog = gen_endog(lin_pred, family, link, binom_version=0)
         mod1 = sm.GLM(endog, exog, family=family(link=link()))
-        cls.res1 = mod1.fit(rtol=1e-10, atol=0, tol_criterion="params", scaletype="x2")
+        cls.res1 = mod1.fit(
+            rtol=1e-10,
+            atol=0,
+            tol_criterion="params",
+            scaletype="x2",
+            warn_convergence=False,
+        )
 
         agg = pd.DataFrame(exog)
         agg["endog"] = endog
@@ -817,7 +838,9 @@ class TestBinomial0RepeatedvsAverage(CheckWeight):
         mod2 = sm.GLM(
             avg_endog, agg_exog, family=family(link=link()), var_weights=agg_wt
         )
-        cls.res2 = mod2.fit(rtol=1e-10, atol=0, tol_criterion="params")
+        cls.res2 = mod2.fit(
+            rtol=1e-10, atol=0, tol_criterion="params", warn_convergence=False
+        )
 
 
 class TestBinomial0RepeatedvsDuplicated(CheckWeight):

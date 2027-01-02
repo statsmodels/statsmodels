@@ -908,7 +908,10 @@ def test_glm_freq_weights_marginaleffects(case, option):
     endog = data["ftv"] if case == "poisson" else data["bwt"] / 1000
     exog = add_constant(data[["age", "lwt", "smoke"]])
     weights = 1 + data["ptl"].to_numpy()
-    res = GLM(endog, exog, family=family, freq_weights=weights).fit(tol=1e-14)
+    # tol can be below the rounding error of the deviance
+    res = GLM(endog, exog, family=family, freq_weights=weights).fit(
+        tol=1e-14, warn_convergence=False
+    )
     kwds = {
         "dydx": {"dummy": True},
         "eyex": {"method": "eyex"},

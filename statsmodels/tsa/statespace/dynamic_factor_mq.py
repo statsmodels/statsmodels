@@ -2079,9 +2079,12 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             factor_exog = lagmat(factors[:, factor_ix], 4, original="in")
             mod_glm = GLM(self.endog[:, i], factor_exog, missing="drop")
             # The scale is not used, so it is fixed. It cannot be estimated
-            # without residual degrees of freedom, as with a short series
+            # without residual degrees of freedom, as with a short series.
+            # This is least squares, so that the convergence test of IRLS can
+            # fail only by rounding
             res_glm = mod_glm.fit_constrained(self.loading_constraints(i),
-                                              scale=1.0)
+                                              scale=1.0,
+                                              warn_convergence=False)
             loadings += res_glm.params[:len(factor_ix)].tolist()
             resid.append(res_glm.resid_response)
         params[self._p["loadings"]] = loadings

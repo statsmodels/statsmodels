@@ -51,6 +51,7 @@ from statsmodels.tools._decorators import (
 )
 from statsmodels.tools._validation import (
     array_like,
+    bool_like,
     float_like,
     is_float_like,
     match_by_labels,
@@ -1773,7 +1774,22 @@ class GLM(base.LikelihoodModel):
             weights at start_params are not finite, for example if the
             exponential of the linear predictor overflows.
         maxiter : int, optional
-            Default is 100.
+            Default is 100. A ``ConvergenceWarning`` is issued if the fit
+            does not converge in `maxiter` iterations. With "IRLS",
+            ``maxiter=0`` does not iterate, gives the results at
+            `start_params` and does not warn. IRLS tests the absolute change,
+            see `atol`, so that a fit with a large deviance or with an
+            ill-conditioned exog can be at the optimum and still not be
+            reported as converged.
+
+            .. versionchanged:: 0.16.0
+
+               The warning is also issued with "IRLS". Before, only
+               ``converged`` was False.
+
+        warn_convergence : bool, optional
+            If False, no ``ConvergenceWarning`` is issued if the fit does not
+            converge. The results are the same. The default is True.
         method : str, optional
             Default is 'IRLS' for iteratively reweighted least squares.
             Otherwise gradient optimization is used.
@@ -1997,6 +2013,7 @@ class GLM(base.LikelihoodModel):
         self.scaletype = 1.0
 
         if (max_start_irls > 0) and (start_params is None):
+            # the few iterations for the starting values need not converge
             irls_rslt = self._fit_irls(
                 start_params=start_params,
                 maxiter=max_start_irls,
@@ -2005,7 +2022,7 @@ class GLM(base.LikelihoodModel):
                 cov_type="nonrobust",
                 cov_kwds=None,
                 use_t=None,
-                **kwargs,
+                **{**kwargs, "warn_convergence": False},
             )
             start_params = irls_rslt.params
             del irls_rslt
@@ -2102,6 +2119,9 @@ class GLM(base.LikelihoodModel):
         iteratively reweighted least squares (IRLS).
         """
         attach_wls = kwargs.pop("attach_wls", False)
+        warn_convergence = bool_like(
+            kwargs.get("warn_convergence", True), "warn_convergence"
+        )
         atol = kwargs.get("atol")
         rtol = kwargs.get("rtol", 0.0)
         tol_criterion = kwargs.get("tol_criterion", "deviance")
@@ -2265,6 +2285,14 @@ class GLM(base.LikelihoodModel):
         history["iteration"] = iteration + 1
         glm_results.fit_history = history
         glm_results.converged = converged
+        # maxiter=0 evaluates the results at start_params
+        if maxiter > 0 and not converged and warn_convergence:
+            warnings.warn(
+                f"IRLS did not converge in maxiter={maxiter} iterations. Check "
+                "fit_history and the scaling of endog and exog.",
+                ConvergenceWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         return GLMResultsWrapper(glm_results)
 
     def fit_regularized(

@@ -27,6 +27,7 @@ from statsmodels.datasets import cpunish, longley
 from statsmodels.discrete import discrete_model as discrete
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.genmod.generalized_linear_model import GLM
+from statsmodels.genmod.qif import QIF
 from statsmodels.genmod.tests.results import results_poisson_large_exog as large_exog
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools.numdiff import (
@@ -1912,6 +1913,77 @@ def test_gradient_fit_converged(method):
         res1 = mod.fit(method=method, maxiter=1, max_start_irls=0)
     assert not res1.converged
     assert np.max(np.abs(res1.params - res_irls.params)) > 0.1
+
+
+def _poisson_log_model():
+    rng = np.random.default_rng(1721)
+    exog = add_constant(rng.standard_normal((80, 2)))
+    endog = rng.poisson(np.exp(exog @ [0.5, 0.3, -0.2]))
+    return GLM(endog, exog, family=sm.families.Poisson())
+
+
+def test_irls_not_converged_warns():
+    # IRLS that stopped at maxiter set converged to False without a warning
+    mod = _poisson_log_model()
+    match = "IRLS did not converge in maxiter=2 "
+    with pytest.warns(ConvergenceWarning, match=match) as record:
+        res = mod.fit(maxiter=2)
+    assert not res.converged
+    assert record[0].filename == __file__
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        res_off = mod.fit(maxiter=2, warn_convergence=False)
+        # maxiter=0 only evaluates the results at start_params
+        res0 = mod.fit(maxiter=0, start_params=res.params)
+        assert mod.fit().converged
+    assert not res_off.converged
+    assert not res0.converged
+    assert_allclose(res_off.params, res.params, rtol=1e-12)
+    assert_allclose(res0.params, res.params, rtol=1e-12)
+
+
+def test_irls_diverging_fit_warns():
+    # log-binomial regression whose estimates keep growing for 100 iterations
+    endog = np.array([0, 1, 0, 0, 1, 1, 1, 1, 0, 1.0])
+    exog = add_constant(np.arange(10.0))
+    family = sm.families.Binomial(link=sm.families.links.Log())
+    with pytest.warns(DomainWarning):
+        mod = GLM(endog, exog, family=family)
+    match = "IRLS did not converge in maxiter=100 "
+    with pytest.warns(ConvergenceWarning, match=match):
+        res = mod.fit()
+    assert not res.converged
+
+
+@pytest.mark.parametrize("method", ["bfgs", "newton"])
+def test_start_irls_does_not_warn(method):
+    # the IRLS iterations for the starting values of the optimizer do not
+    # converge, which is not a failure of the fit
+    mod = _poisson_log_model()
+    with pytest.warns(ConvergenceWarning, match="IRLS did not converge"):
+        mod.fit(maxiter=3)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        assert mod.fit(method=method, disp=False).converged
+        assert mod.fit(method=method, disp=False, warn_convergence=True).converged
+
+
+@pytest.mark.filterwarnings("ignore::statsmodels.tools.sm_exceptions.DomainWarning")
+@pytest.mark.parametrize("model_class", [sm.GEE, QIF])
+def test_start_params_glm_does_not_warn(model_class):
+    # GEE and QIF start at a GLM fit, which need not converge
+    endog = np.array([0, 0, 0, 0, 1, 2, 0, 2, 8, 7.0])
+    exog = add_constant(np.arange(10.0))
+    groups = np.repeat(np.arange(5), 2)
+    family = sm.families.Poisson(link=sm.families.links.Identity())
+    with pytest.warns(ConvergenceWarning, match="IRLS did not converge"):
+        GLM(endog, exog, family=family).fit()
+    mod = model_class(endog, exog, groups=groups, family=family)
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        mod.fit()
+    assert not [w for w in record if "IRLS" in str(w.message)]
 
 
 class CheckWtdDuplicationMixin:
@@ -5618,7 +5690,8 @@ def test_irls_params_of_halved_last_step():
     # The only step is halved. The results have the parameters of that step
     # and not those of the refit of WLS, which are those of the full step.
     mod = _poisson_overflow_model()
-    res = mod.fit(start_params=np.zeros(2), maxiter=1)
+    with pytest.warns(ConvergenceWarning, match="IRLS did not converge"):
+        res = mod.fit(start_params=np.zeros(2), maxiter=1)
     assert not res.converged
     assert_allclose(res.params, res.fit_history["params"][-1])
     assert np.all(np.isfinite(res.mu))
@@ -5650,7 +5723,8 @@ def test_irls_start_params_finite_but_large():
     # a mean of up to 1e78 is finite and so are its weights, so that the start
     # is valid. The fit needs more than two iterations from there.
     mod = _poisson_overflow_model()
-    res = mod.fit(start_params=[0.0, 1.8], maxiter=2)
+    with pytest.warns(ConvergenceWarning, match="IRLS did not converge"):
+        res = mod.fit(start_params=[0.0, 1.8], maxiter=2)
     assert not res.converged
     assert np.all(np.isfinite(res.params))
     assert np.all(np.isfinite(res.mu))

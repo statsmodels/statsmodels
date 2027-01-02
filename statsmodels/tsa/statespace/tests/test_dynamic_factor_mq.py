@@ -4914,3 +4914,27 @@ def test_em_dfms(r_results):
     assert_allclose(res.mle_retvals.llf, desired["llf"], rtol=1e-10)
     factors = desired["factors"].reshape(120, 2, order="F")
     assert_allclose(res.factors.smoothed.iloc[1:], factors, atol=1e-10)
+
+
+def test_start_params_glm_does_not_warn():
+    # the loadings of the quarterly series start at a GLM fit, for which the
+    # convergence test of IRLS failed by rounding with these data
+    rng = np.random.default_rng(14)
+    index = pd.period_range("2000-01", periods=120, freq="M")
+    factor = 0.3 * np.cumsum(rng.standard_normal(120))
+    monthly = pd.DataFrame(
+        1e4 * (factor[:, None] + rng.standard_normal((120, 3))),
+        index=index,
+        columns=["a", "b", "c"],
+    )
+    quarterly = pd.DataFrame(
+        1e4 * (factor[2::3, None] + rng.standard_normal((40, 1))),
+        index=index[2::3].asfreq("Q"),
+        columns=["q"],
+    )
+    mod = dynamic_factor_mq.DynamicFactorMQ(
+        monthly, endog_quarterly=quarterly, standardize=False
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ConvergenceWarning)
+        assert np.all(np.isfinite(mod.start_params))
