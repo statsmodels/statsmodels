@@ -1,0 +1,3 @@
+- ``cov_type="cluster-jk"`` and ``"cluster-crv3"`` no longer raise a
+  ``ValueError`` for a full rank design with regressors on a large scale, such
+  as a trend in calendar years or amounts in dollars. :pr:`12939`
