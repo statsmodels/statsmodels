@@ -742,6 +742,9 @@ class ThetaModelResults:
         assert fig is not None
         predictions = self.forecast(steps, theta)
         pred_index = predictions.index
+        # matplotlib cannot plot periods
+        if isinstance(pred_index, pd.PeriodIndex):
+            pred_index = pred_index.to_timestamp()
 
         ax = fig.add_subplot(111)
         nobs = self.model.endog_orig.shape[0]
@@ -749,6 +752,8 @@ class ThetaModelResults:
         if in_sample:
             if isinstance(self.model.endog_orig, pd.Series):
                 index = self.model.endog_orig.index
+                if isinstance(index, pd.PeriodIndex):
+                    index = index.to_timestamp()
             ax.plot(index, self.model.endog_orig)
         ax.plot(pred_index, predictions)
         if alpha is not None:
