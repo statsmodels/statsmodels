@@ -2321,6 +2321,9 @@ class GLM(base.LikelihoodModel):
 
                The refit results use the names of pandas data, as those of
                ``fit`` do. Before, they were not wrapped.
+
+               The refit uses the ``exposure`` of the model. Before, the log of
+               the exposure was taken twice.
         opt_method : str, optional
             The method used for numerical optimization.
         **kwargs

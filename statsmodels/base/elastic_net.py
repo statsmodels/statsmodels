@@ -611,7 +611,8 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
     # post-estimation results.
     ii = np.flatnonzero(params)
     cov = np.zeros((k_exog, k_exog))
-    init_args = {k: getattr(model, k, None) for k in model._init_keys}
+    # GLM stores the log of the exposure, _get_init_kwds undoes it
+    init_args = model._get_init_kwds()
     if len(ii) > 0:
         model1 = _new_model(
             model, model.endog, model.exog[:, ii], **init_args)
