@@ -181,6 +181,17 @@ from statsmodels.tools.sm_exceptions import (
 
 _warn_cov_sing = "The random effects covariance matrix is singular."
 
+# The keywords of MixedLM.fit, besides "maxiter" and "disp", that an optimizer
+# takes.  "minimize", which is not listed, is given all of them.
+_METHOD_KWARGS = {
+    "basinhopping": (),
+    "bfgs": ("gtol",),
+    "cg": ("gtol",),
+    "lbfgs": (),
+    "nm": ("ftol",),
+    "powell": ("ftol",),
+}
+
 
 def _dot(x, y):
     """Return the dot product of the arrays, works for sparse and dense."""
@@ -3114,11 +3125,17 @@ class MixedLM(base.LikelihoodModel):
 
             # Try optimizing one or more times
             for j in range(len(method)):
+                kwds = fit_kwargs
+                name = method[j].lower()
+                if j > 0 and name in _METHOD_KWARGS:
+                    # A keyword for an earlier method must not raise here
+                    taken = (*_METHOD_KWARGS[name], "disp", "maxiter", "retall")
+                    kwds = {k: v for k, v in fit_kwargs.items() if k in taken}
                 rslt = super().fit(
                     start_params=packed,
                     skip_hessian=True,
                     method=method[j],
-                    **fit_kwargs,
+                    **kwds,
                 )
                 if rslt.mle_retvals["converged"]:
                     break

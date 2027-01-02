@@ -2911,6 +2911,30 @@ def _fit_options_model():
     return MixedLM(y, exog, groups, exog_re=exog_re)
 
 
+@pytest.mark.parametrize(
+    "method, kwds",
+    [
+        (None, {"gtol": 1e-30}),
+        (["bfgs", "nm"], {"gtol": 1e-30}),
+        (["nm", "lbfgs"], {"ftol": 1e-30, "maxiter": 5}),
+    ],
+)
+def test_fit_retry_drops_unused_keywords(method, kwds):
+    # a keyword of the first optimizer raised TypeError when another one was
+    # tried after it did not converge
+    rng = np.random.default_rng(5)
+    groups = np.repeat(np.arange(20), 6)
+    exog = np.column_stack([np.ones(120), rng.standard_normal(120)])
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(20)[groups]
+    endog += rng.standard_normal(120)
+    model = MixedLM(endog, exog, groups)
+    with pytest.warns(ConvergenceWarning, match="Retrying MixedLM optimization"):
+        res = model.fit(method=method, **kwds)
+    expected = model.fit()
+    # the last optimizer need not converge to the tolerance that was asked for
+    assert_allclose(res.fe_params, expected.fe_params, rtol=1e-2)
+
+
 def test_fit_method_and_start_params_forms():
     from statsmodels.tools.sm_exceptions import ValueWarning
 
