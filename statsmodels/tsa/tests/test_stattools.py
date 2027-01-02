@@ -2294,6 +2294,21 @@ def test_acf_large_finite_values(fft, missing):
     assert_allclose(result, [1.0, 0.25, -0.3, -0.45])
 
 
+def test_acf_large_finite_values_threshold():
+    # GH 12678: an alternating series of 1000 values with a peak of 5e151 has
+    # an FFT coefficient of 5e154, whose square overflows although the peak is
+    # far below sqrt(max float), 1.3e154. The series is rescaled when its peak
+    # exceeds sqrt(max float) / (2 * n), 6.7e150.
+    n = 1000
+    rng = np.random.default_rng(12678)
+    x = (-1.0) ** np.arange(n) + 0.1 * rng.standard_normal(n)
+    x /= np.max(np.abs(x))
+    expected = acf(x, nlags=5, fft=True)
+    with np.errstate(over="raise", invalid="raise"):
+        result = acf(5e151 * x, nlags=5, fft=True)
+    assert_allclose(result, expected, rtol=1e-12)
+
+
 @pytest.mark.parametrize("fft", [False, True])
 @pytest.mark.parametrize("sx, sy", [(1e160, 1), (1, 1e160), (1e160, 1e160)])
 def test_ccf_large_finite_values(fft, sx, sy):
