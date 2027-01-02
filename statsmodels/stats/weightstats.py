@@ -405,6 +405,9 @@ class DescrStatsW:
         y_{j+1}.  If pW = s_j then the estimated quantile is (y_j +
         y_{j+1})/2.  If pW < s_1 then the estimated quantile is y_1.
 
+        Observations that are nan are left out, while ``mean`` and ``var`` of
+        such data are nan.
+
         .. versionchanged:: 0.16.0
            Integer data at exact cumulative-weight boundaries return
            floating-point midpoints instead of truncating fractional parts.
@@ -1033,7 +1036,7 @@ def _zstat_generic(value1, value2, std_diff, alternative, diff=0):
         Test statistic.
     pvalue : float or ndarray
         P-value of the hypothesis test assuming that the test statistic is
-        t-distributed with ``df`` degrees of freedom.
+        normally distributed.
     """
 
     alternative = string_like(
@@ -1188,7 +1191,7 @@ class CompareMeans:
     class for two sample comparison
 
     The tests and the confidence interval work for multi-endpoint comparison:
-    If d1 and d2 have the same number of rows, then each column of the data
+    If d1 and d2 have the same number of columns, then each column of the data
     in d1 is compared with the corresponding column in d2.
 
     Parameters
@@ -1659,8 +1662,8 @@ class CompareMeans:
 
         usevar : {"pooled", "unequal"}, optional
             If ``pooled``, then the standard deviation of the samples is assumed to be
-            the same. If ``unequal``, then Welch ttest with Satterthwait degrees
-            of freedom is used
+            the same. If ``unequal``, then the variance of each sample is estimated
+            separately
 
         Returns
         -------
@@ -1713,12 +1716,12 @@ class CompareMeans:
 
         Returns
         -------
-        pvalue : float
+        pvalue : float or ndarray
             pvalue of the non-equivalence test
-        t1, pv1 : tuple of floats
-            test statistic and pvalue for lower threshold test
-        t2, pv2 : tuple of floats
-            test statistic and pvalue for upper threshold test
+        results : tuple
+            The two tuples ``(t1, pv1, df1)`` and ``(t2, pv2, df2)``: test
+            statistic, pvalue and degrees of freedom of the tests for the
+            lower and for the upper threshold.
 
         Notes
         -----
@@ -1751,8 +1754,8 @@ class CompareMeans:
             equivalence interval low < m1 - m2 < upp
         usevar : {"pooled", "unequal"}, optional
             If ``pooled``, then the standard deviation of the samples is assumed to be
-            the same. If ``unequal``, then Welch ttest with Satterthwait degrees
-            of freedom is used
+            the same. If ``unequal``, then the variance of each sample is estimated
+            separately
 
         Returns
         -------
@@ -1926,14 +1929,14 @@ def ttost_ind(
     -------
     pvalue : float
         pvalue of the non-equivalence test
-    t1, pv1 : tuple of floats
-        test statistic and pvalue for lower threshold test
-    t2, pv2 : tuple of floats
-        test statistic and pvalue for upper threshold test
+    t1, pv1, df1 : tuple
+        test statistic, pvalue and degrees of freedom for lower threshold test
+    t2, pv2, df2 : tuple
+        test statistic, pvalue and degrees of freedom for upper threshold test
 
     Notes
     -----
-    The test rejects if the 2*alpha confidence interval for the difference
+    The test rejects if the ``1 - 2 * alpha`` confidence interval for the difference
     is contained in the ``(low, upp)`` interval.
 
     This test works also for multi-endpoint comparisons: If d1 and d2

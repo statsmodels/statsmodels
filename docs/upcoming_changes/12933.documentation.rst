@@ -1,0 +1,3 @@
+- The docstrings of ``CompareMeans``, ``ttost_ind``, ``zconfint_diff``,
+  ``ztost_ind`` and ``DescrStatsW.quantile`` describe the returned values and
+  the computation correctly. :pr:`12933`
