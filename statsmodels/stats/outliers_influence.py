@@ -1221,18 +1221,33 @@ class OLSInfluence(_BaseInfluenceMixin):
 
     @cache_readonly
     def cov_ratio(self):
-        """
+        r"""
         covariance ratio between LOOO and original
 
-        This uses determinant of the estimate of the parameter covariance
-        from leave-one-out estimates.
+        The ratio of the determinants of the covariance matrices of the
+        parameter estimates without and with observation i,
+
+        .. math::
+
+            \left(s_{(i)}^2 / s^2\right)^k / (1 - h_{ii})
+
+        where :math:`s^2` is the residual variance, :math:`s_{(i)}^2` that
+        without observation i, :math:`k` the rank of exog and :math:`h_{ii}`
+        the diagonal of the hat matrix (Belsley, Kuh and Welsch, 1980). It is
+        nan if :math:`h_{ii}` is 1.
+
         requires leave one out loop for observations
+
+        .. versionchanged:: 0.16.0
+
+            The determinants were computed, which used the covariance of the
+            ``cov_type`` of the results for all observations only, failed for
+            a rank deficient exog and could underflow.
         """
-        # do not use inplace division / because then we change original
-        cov_ratio = self.det_cov_params_not_obsi / np.linalg.det(
-            self.results.cov_params()
-        )
-        return cov_ratio
+        one_minus_h = 1 - self.hat_matrix_diag
+        defined = one_minus_h > np.sqrt(np.finfo(float).eps)
+        ratio = self.sigma2_not_obsi / self.scale
+        return ratio**self.results.model.rank / np.where(defined, one_minus_h, np.nan)
 
     @cache_readonly
     def resid_var(self):
