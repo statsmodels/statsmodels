@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
 import itertools
@@ -1040,6 +1040,13 @@ class FormulaManager:
                a KeyError.
         variable_names : sequence of str
             The ordered list of variable names.
+
+            .. versionchanged:: 0.16.0
+
+               With patsy, names that are repeated, such as the intercepts of
+               the mean, scale and smooth parts of a ProcessMLE model, no
+               longer raise an AssertionError. A string or dict cannot refer
+               to a repeated name with patsy.
         func : str, optional
             The name of the function that the user called, used in the
             messages about labelled inputs. The default is
@@ -1073,11 +1080,18 @@ class FormulaManager:
         if self._using_patsy:
             from patsy.design_info import DesignInfo
 
-            lc = DesignInfo(variable_names).linear_constraint(constraints)
+            # DesignInfo requires unique names and models can repeat them
+            variable_names = list(variable_names)
+            counts = Counter(variable_names)
+            unique = [
+                name if counts[name] == 1 else f"_repeated_{i}"
+                for i, name in enumerate(variable_names)
+            ]
+            lc = DesignInfo(unique).linear_constraint(constraints)
             return LinearConstraintValues(
                 constraint_matrix=lc.coefs,
                 constraint_values=lc.constants,
-                variable_names=lc.variable_names,
+                variable_names=variable_names,
             )
         else:  # self._engine == "formulaic"
             # Handle list of constraints, which is not supported by formulaic

@@ -637,6 +637,26 @@ def test_get_linear_constraints(engine, data, constraint):
     assert isinstance(constraints, LinearConstraintValues)
 
 
+@pytest.mark.parametrize(
+    "constraint, matrix, values",
+    [
+        (np.array([[1, 0, 0], [0, 0, 1]]), [[1, 0, 0], [0, 0, 1]], [0, 0]),
+        ((np.array([[1, 0, -1]]), np.array([2])), [[1, 0, -1]], [2]),
+        # a name that is not repeated can be used in a string
+        ("x1 = 2", [[0, 1, 0]], [2]),
+    ],
+)
+def test_get_linear_constraints_repeated_names(engine, constraint, matrix, values):
+    # Models with several linear predictors repeat names, and patsy raised an
+    # AssertionError for every kind of constraint
+    names = ["Intercept", "x1", "Intercept"]
+    mgr = FormulaManager(engine=engine)
+    lc = mgr.get_linear_constraints(constraint, names)
+    np.testing.assert_allclose(lc.constraint_matrix, matrix)
+    np.testing.assert_allclose(np.ravel(lc.constraint_values), values)
+    assert list(lc.variable_names) == names
+
+
 def test_bad_constraint(engine, data):
     mgr = FormulaManager(engine=engine)
     with pytest.raises(ValueError):
