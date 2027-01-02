@@ -1,0 +1,4 @@
+- ``missing="drop"`` is deprecated in ``SARIMAX``, ``ARIMA`` and
+  ``RecursiveLS``, which ignore it: a ``nan`` in ``endog`` is a missing
+  observation. It now gives a ``FutureWarning`` and will raise a ``ValueError``
+  after statsmodels 0.18 is released. Leave out the argument. :pr:`12946`
