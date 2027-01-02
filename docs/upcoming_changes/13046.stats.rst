@@ -1,0 +1,4 @@
+- ``StratifiedTable.from_data`` accepts a stratum in which only one value of a
+  variable occurs, such as a stratum without events, and data with repeated
+  index labels. It raises a ValueError if a variable has more than two values,
+  which were matched by position. :pr:`13046`
