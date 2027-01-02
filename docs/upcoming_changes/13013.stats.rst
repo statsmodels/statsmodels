@@ -1,0 +1,3 @@
+- ``AnovaRM.fit`` raises a ValueError if the cells have equal counts but not
+  the same subjects. It returned wrong F statistics and degrees of freedom.
+  :pr:`13013`
