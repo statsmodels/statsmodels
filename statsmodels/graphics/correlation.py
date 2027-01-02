@@ -54,6 +54,8 @@ def plot_corr(dcorr, xnames=None, ynames=None, title=None, normcolor=False,
     Figure
         If `ax` is None, the created figure.  Otherwise the figure to which
         `ax` is connected.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 
     Notes
     -----
@@ -177,6 +179,8 @@ def plot_corr_grid(dcorrs, titles=None, ncols=None, normcolor=False, xnames=None
     Figure
         If `fig` is None, the created figure.  Otherwise the figure that was
         passed in.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 
     Notes
     -----

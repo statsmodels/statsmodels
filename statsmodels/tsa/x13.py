@@ -1137,6 +1137,8 @@ class X13ArimaAnalysisResult:
         Figure
             A figure with four subplots that share the x-axis: ``observed``,
             ``seasadj``, ``trend`` and ``irregular``.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
         """
         from statsmodels.graphics.utils import _import_mpl
 

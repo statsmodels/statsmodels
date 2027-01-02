@@ -100,6 +100,8 @@ def scatter_ellipse(data, level=0.9, varnames=None, ell_kwds=None,
     -------
     Figure
         If `fig` is None, the created figure.  Otherwise `fig` itself.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 
     Notes
     -----

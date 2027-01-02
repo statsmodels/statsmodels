@@ -201,6 +201,8 @@ class LocalProjectionsResults:
         Returns
         -------
         fig : matplotlib.figure.Figure
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
         """
         plt = _import_mpl()
 

@@ -874,6 +874,8 @@ estimates are based on only {eff_series} (effective) series."""
         -------
         Figure
             The handle to the figure.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
         """
         import statsmodels.graphics.utils as gutils
 
@@ -929,6 +931,8 @@ estimates are based on only {eff_series} (effective) series."""
         -------
         Figure
             The handle to the figure.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
         """
         import statsmodels.graphics.utils as gutils
 

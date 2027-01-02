@@ -3405,6 +3405,8 @@ class GEEResults(GLMResults):
         -------
         matplotlib.figure.Figure
             The figure that contains `ax`, or a new figure if `ax` is None.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
         """
 
         from statsmodels.graphics import utils as gutils
@@ -4317,6 +4319,8 @@ class OrdinalGEEResults(_MulticategoryGEEResults):
         -------
         matplotlib.figure.Figure
             The figure that contains `ax`, or a new figure if `ax` is None.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
 
         Examples
         --------
@@ -5215,6 +5219,8 @@ class NominalGEEResults(_MulticategoryGEEResults):
         -------
         matplotlib.figure.Figure
             The figure that contains `ax`, or a new figure if `ax` is None.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
 
         Examples
         --------

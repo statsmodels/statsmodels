@@ -4008,6 +4008,8 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
             The figure, with one bar chart for each factor ("individual" and
             "cumulative") or a single bar chart ("joint"). Only the last chart
             labels the endogenous variables.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
 
         See Also
         --------

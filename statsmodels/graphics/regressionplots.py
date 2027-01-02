@@ -227,6 +227,8 @@ def plot_fit(results, exog_idx, y_true=None, ax=None, vlines=True, **kwargs):
     Figure
         If `ax` is None, the created figure.  Otherwise the figure to which
         `ax` is connected.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 
     Examples
     --------
@@ -330,6 +332,8 @@ def plot_regress_exog(results, exog_idx, fig=None):
     -------
     Figure
         The value of `fig` if provided. Otherwise a new instance.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 
     Examples
     --------
@@ -532,6 +536,8 @@ def plot_partregress(
         :class:`~statsmodels.graphics.regressionplots.PartRegressPlotResult`.
 
         When ``ret_coords`` is False a bare figure is returned instead.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 
     See Also
     --------
@@ -730,6 +736,8 @@ def plot_partregress_grid(results, exog_idx=None, grid=None, fig=None):
     -------
     Figure
         If `fig` is None, the created figure.  Otherwise `fig` itself.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 
     See Also
     --------
@@ -847,6 +855,8 @@ def plot_ccpr(results, exog_idx, ax=None):
     Figure
         If `ax` is None, the created figure.  Otherwise the figure to which
         `ax` is connected.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 
     See Also
     --------
@@ -933,6 +943,8 @@ def plot_ccpr_grid(results, exog_idx=None, grid=None, fig=None):
     -------
     Figure
         If `fig` is None, the created figure.  Otherwise `fig` itself.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 
     See Also
     --------
@@ -1041,6 +1053,8 @@ def abline_plot(
     -------
     Figure
         The figure given by `ax.figure` or a new instance.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 
     Examples
     --------

@@ -1434,7 +1434,14 @@ class VARProcess:
 
     @deprecate_kwarg("seed", "rng")
     def plotsim(self, steps=None, offset=None, rng=None):
-        """Plot a simulation from the VAR(p) process for the desired number of steps"""
+        """Plot a simulation from the VAR(p) process for the desired number of steps
+
+        Returns
+        -------
+        Figure
+            The figure with the plots. In a Jupyter notebook, end the line
+            with ``;`` or assign the result to avoid showing the figure twice.
+        """
         y = self.simulate_var(steps=steps, offset=offset, rng=rng)
         return plotting.plot_mts(y)
 
@@ -1571,6 +1578,8 @@ class VARProcess:
         -------
         Figure
             Figure instance containing the plot.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
         """
         fig = plotting.plot_full_acorr(self.acorr(nlags=nlags), linewidth=linewidth)
         return fig
@@ -1910,7 +1919,14 @@ class VARResults(VARProcess):
         )
 
     def plot(self):
-        """Plot input time series"""
+        """Plot input time series
+
+        Returns
+        -------
+        Figure
+            The figure with the plots. In a Jupyter notebook, end the line
+            with ``;`` or assign the result to avoid showing the figure twice.
+        """
         return plotting.plot_mts(self.endog, names=self.names, index=self.dates)
 
     @property
@@ -1993,6 +2009,8 @@ class VARResults(VARProcess):
         -------
         Figure
             The figure that contains the plot axes.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
         """
         fig = plotting.plot_full_acorr(
             self.sample_acorr(nlags=nlags), linewidth=linewidth
@@ -2229,6 +2247,8 @@ class VARResults(VARProcess):
         -------
         Figure
             The figure that contains the plot.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
         """
         _forecast_result = self.forecast_interval(
             self.endog[-self.k_ar :], steps, alpha=alpha
@@ -2992,6 +3012,8 @@ class VARResults(VARProcess):
         -------
         Figure
             Figure instance containing the plot.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
         """
         if resid:
             acorrs = self.resid_acorr(nlags)
@@ -3254,6 +3276,8 @@ class FEVD:
         -------
         Figure
             The figure that contains the plot.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
         """
         plt = _import_mpl()
 

@@ -2084,7 +2084,9 @@ class DescStatUV(_OptFuncts):
         Returns
         -------
         Figure
-            The contour plot
+            The contour plot.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
         """
         fig, ax = utils.create_mpl_ax()
         ax.set_ylabel("Variance")
@@ -2891,6 +2893,8 @@ class DescStatMV(_OptFuncts):
         -------
         Figure
             The contour plot of the p-value of the test of the mean.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
 
         Notes
         -----

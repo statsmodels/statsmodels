@@ -1017,6 +1017,8 @@ def rainbowplot(data, xdata=None, depth=None, method="MBD", ax=None, cmap=None):
     Figure
         If `ax` is None, the created figure.  Otherwise the figure to which
         `ax` is connected.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 
     See Also
     --------

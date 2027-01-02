@@ -1011,6 +1011,12 @@ class RecursiveLSResults(MLEResults):
             If a figure is created, this argument allows specifying a size.
             The tuple is (width, height).
 
+        Returns
+        -------
+        Figure
+            The figure with the plots. In a Jupyter notebook, end the line
+            with ``;`` or assign the result to avoid showing the figure twice.
+
         Notes
         -----
         All plots contain (1 - `alpha`) %  confidence intervals.
@@ -1171,6 +1177,12 @@ class RecursiveLSResults(MLEResults):
             If a figure is created, this argument allows specifying a size.
             The tuple is (width, height).
 
+        Returns
+        -------
+        Figure
+            The figure with the plots. In a Jupyter notebook, end the line
+            with ``;`` or assign the result to avoid showing the figure twice.
+
         Notes
         -----
         Evidence of parameter instability may be found if the CUSUM statistic
@@ -1289,6 +1301,12 @@ class RecursiveLSResults(MLEResults):
         figsize : tuple, optional
             If a figure is created, this argument allows specifying a size.
             The tuple is (width, height).
+
+        Returns
+        -------
+        Figure
+            The figure with the plots. In a Jupyter notebook, end the line
+            with ``;`` or assign the result to avoid showing the figure twice.
 
         Notes
         -----

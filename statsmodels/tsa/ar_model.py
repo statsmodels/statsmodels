@@ -1803,6 +1803,8 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         -------
         Figure
             Figure handle containing the plot.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
         """
         predictions = self.get_prediction(
             start=start, end=end, dynamic=dynamic, exog=exog, exog_oos=exog_oos
@@ -1826,6 +1828,12 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         figsize : tuple, optional
             If a figure is created, this argument allows specifying a size.
             The tuple is (width, height).
+
+        Returns
+        -------
+        Figure
+            The figure with the plots. In a Jupyter notebook, end the line
+            with ``;`` or assign the result to avoid showing the figure twice.
 
         See Also
         --------

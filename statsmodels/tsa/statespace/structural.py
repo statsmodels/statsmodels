@@ -1888,6 +1888,8 @@ class UnobservedComponentsResults(MLEResults):
         -------
         Figure
             The figure with the plots.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
 
         Notes
         -----

@@ -21,6 +21,8 @@ def plot_scree(eigenvals, total_var, ncomp=None, x_label="factor"):
     -------
     Figure
         Handle to the figure.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
     """
     # deferred import: matplotlib is only needed when this function is
     # actually called, and _import_mpl gives a clear error if it is missing

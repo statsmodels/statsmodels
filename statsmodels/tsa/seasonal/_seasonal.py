@@ -405,6 +405,8 @@ class DecomposeResult:
         -------
         matplotlib.figure.Figure
             The figure instance containing the plot.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
         """
         from pandas.plotting import register_matplotlib_converters
 
