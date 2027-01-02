@@ -3,15 +3,21 @@ Tests of the elastic net and lasso fits of statsmodels.base.elastic_net,
 through fit_regularized of GLM and OLS.
 """
 
+import re
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
 
+from statsmodels.base.distributed_estimation import DistributedModel
 from statsmodels.datasets import randhie
+from statsmodels.discrete.conditional_models import ConditionalLogit
+from statsmodels.duration.hazard_regression import PHReg
 from statsmodels.genmod import families
 from statsmodels.genmod.generalized_linear_model import GLM, GLMResultsWrapper
-from statsmodels.regression.linear_model import OLS
+from statsmodels.iolib.summary import Summary
+from statsmodels.regression.linear_model import GLS, OLS, WLS
 from statsmodels.tools.tools import add_constant
 
 COLUMNS = ["lncoins", "idp", "lpi", "fmde", "physlm", "disea"]
@@ -257,3 +263,129 @@ def test_coord_descent_start_params_row_raises(randhie_data):
         mod.fit_regularized(
             alpha=0.1, start_params=np.zeros((1, exog.shape[1]))
         )
+
+
+def _summary_data():
+    rng = np.random.default_rng(3670)
+    exog = pd.DataFrame(rng.standard_normal((100, 3)), columns=["x1", "x2", "x3"])
+    linpred = exog["x1"] - 0.5 * exog["x2"]
+    endog = pd.Series(linpred + rng.standard_normal(100), name="y")
+    return endog, exog, linpred
+
+
+def _fit_ols(endog, exog, linpred):
+    return OLS(endog, exog).fit_regularized(alpha=0.2, L1_wt=1)
+
+
+def _fit_ols_ridge(endog, exog, linpred):
+    return OLS(endog, exog).fit_regularized(alpha=0.2, L1_wt=0)
+
+
+def _fit_wls(endog, exog, linpred):
+    return WLS(endog, exog).fit_regularized(alpha=0.2)
+
+
+def _fit_gls(endog, exog, linpred):
+    return GLS(endog, exog).fit_regularized(alpha=0.2)
+
+
+def _fit_glm(endog, exog, linpred):
+    binary = (endog > 0).astype(float)
+    model = GLM(binary, exog, family=families.Binomial())
+    return model.fit_regularized(alpha=0.1)
+
+
+def _fit_glm_ridge(endog, exog, linpred):
+    binary = (endog > 0).astype(float)
+    model = GLM(binary, exog, family=families.Binomial())
+    return model.fit_regularized(alpha=0.1, L1_wt=0)
+
+
+def _fit_phreg(endog, exog, linpred):
+    rng = np.random.default_rng(7937)
+    time = pd.Series(rng.exponential(np.exp(-linpred)), name="time")
+    return PHReg(time, exog).fit_regularized(alpha=0.1)
+
+
+def _fit_conditional_logit(endog, exog, linpred):
+    binary = (endog > 0).astype(int)
+    model = ConditionalLogit(binary, exog, groups=np.repeat(np.arange(20), 5))
+    return model.fit_regularized(alpha=0.05)
+
+
+@pytest.mark.parametrize(
+    "fit, has_converged",
+    [
+        (_fit_ols, True),
+        (_fit_ols_ridge, False),
+        (_fit_wls, True),
+        (_fit_gls, True),
+        (_fit_glm, True),
+        (_fit_glm_ridge, False),
+        (_fit_phreg, True),
+        (_fit_conditional_logit, True),
+    ],
+)
+def test_regularized_summary(fit, has_converged):
+    endog, exog, linpred = _summary_data()
+    res = fit(endog, exog, linpred)
+    smry = res.summary()
+
+    assert isinstance(smry, Summary)
+    top, params = smry.tables
+    text = top.as_text()
+    model = type(res.model).__name__
+    assert f"{model} Regularized Results" in text
+    assert re.search(rf"No\. Observations:\s+{res.model.nobs:g}\b", text)
+    assert ("Converged:" in text) is has_converged
+    nonzero = np.count_nonzero(res.params)
+    assert re.search(rf"No\. Nonzero Coef\.:\s+{nonzero}\b", text)
+
+    # only the names and the coefficients
+    assert [cell.data for cell in params[0]] == ["", "coef"]
+    assert [row[0].data for row in params[1:]] == ["x1", "x2", "x3"]
+    values = [float(row[1].data) for row in params[1:]]
+    # atol: the table has 4 decimals
+    assert_allclose(values, res.params, atol=5e-5)
+    assert "Standard errors, tests and" in smry.as_text()
+    assert "std err" not in smry.as_text()
+
+
+def test_regularized_summary_zeros_and_names():
+    endog, exog, _ = _summary_data()
+    res = OLS(endog, exog).fit_regularized(alpha=0.2)
+    assert res.params["x3"] == 0
+    smry = res.summary(yname="response", xname=["a", "b", "c"], title="My fit")
+
+    top, params = smry.tables
+    assert "My fit" in top.as_text()
+    assert re.search(r"Dep\. Variable:\s+response\b", top.as_text())
+    assert re.search(r"No\. Nonzero Coef\.:\s+2\b", top.as_text())
+    assert re.search(r"Converged:\s+True\b", top.as_text())
+    assert [row[0].data for row in params[1:]] == ["a", "b", "c"]
+
+    with pytest.raises(ValueError, match="one name for each parameter"):
+        res.summary(xname=["a", "b"])
+
+
+def test_regularized_summary_distributed():
+    # distributed estimation has a placeholder model without data
+    endog, exog, _ = _summary_data()
+    partitions = zip(
+        np.split(endog.to_numpy(), 2), np.split(exog.to_numpy(), 2), strict=True
+    )
+    res = DistributedModel(2).fit(partitions, fit_kwds={"alpha": 0.1})
+    top, params = res.summary().tables
+
+    assert "No. Observations" not in top.as_text()
+    assert [row[0].data for row in params[1:]] == ["var_0", "var_1", "var_2"]
+
+
+def test_regularized_summary_sqrt_lasso():
+    pytest.importorskip("cvxopt")
+    endog, exog, _ = _summary_data()
+    res = OLS(endog, exog).fit_regularized(method="sqrt_lasso", alpha=5.0)
+    top = res.summary().tables[0].as_text()
+
+    assert "Converged:" not in top
+    assert "No. Nonzero Coef.:" in top

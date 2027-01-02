@@ -820,6 +820,115 @@ class RegularizedResults(Results):
         """The predicted values from the model at the estimated parameters"""
         return self.model.predict(self.params)
 
+    def summary(self, yname=None, xname=None, title=None):
+        """
+        Summary of the regularized estimates
+
+        The summary has the coefficients without standard errors, test
+        statistics or confidence intervals, which are not computed for the
+        estimates of a regularized fit.
+
+        .. versionadded:: 0.16.0
+
+        Parameters
+        ----------
+        yname : str, optional
+            Name of the endogenous variable. The default is the name in the
+            model.
+        xname : list of str, optional
+            Names of the parameters, one for each. The default is the names in
+            the model.
+        title : str, optional
+            Title of the summary. The default has the name of the model.
+
+        Returns
+        -------
+        Summary
+            A table with the dependent variable, the model, the number of
+            observations, whether the fit converged and the number of nonzero
+            coefficients, a table of the coefficients, and a note. The row
+            "Converged" is left out if the fit does not record it, as for
+            ridge regression and the square root lasso.
+
+        Raises
+        ------
+        ValueError
+            If `xname` does not have one name for each parameter.
+
+        Examples
+        --------
+        >>> import statsmodels.api as sm
+        >>> data = sm.datasets.stackloss.load_pandas().data
+        >>> data = (data - data.mean()) / data.std()
+        >>> exog = data[["AIRFLOW", "WATERTEMP", "ACIDCONC"]]
+        >>> model = sm.OLS(data["STACKLOSS"], exog)
+        >>> results = model.fit_regularized(alpha=0.1, L1_wt=1)
+        >>> print(results.summary())
+                                   OLS Regularized Results
+        ==============================================================================
+        Dep. Variable:              STACKLOSS   Converged:                        True
+        Model:                            OLS   No. Nonzero Coef.:                   2
+        No. Observations:                  21
+        =====================
+                         coef
+        ---------------------
+        AIRFLOW        0.5460
+        WATERTEMP      0.3436
+        ACIDCONC            0
+        =====================
+        <BLANKLINE>
+        Standard errors, tests and confidence intervals are not computed for the
+        estimates of fit_regularized, since the usual formulas ignore the bias
+        from the penalty and the selection of variables.
+        """
+        from statsmodels.iolib.summary import Summary, d_or_f, forg
+        from statsmodels.iolib.table import SimpleTable
+        from statsmodels.iolib.tableformatting import fmt_params
+
+        title = string_like(title, "title", optional=True, lower=False)
+        yname = string_like(yname, "yname", optional=True, lower=False)
+        model = self.model
+        params = np.ravel(self.params)
+        if title is None:
+            title = f"{type(model).__name__} Regularized Results"
+        if xname is None:
+            xname = model.exog_names
+            # distributed estimation has a placeholder model without data,
+            # with one name and one observation
+            if len(xname) != len(params):
+                xname = [f"var_{i}" for i in range(len(params))]
+        elif len(xname) != len(params):
+            raise ValueError("xname must have one name for each parameter")
+
+        top_left = [("Dep. Variable:", None), ("Model:", None)]
+        if model.nobs > 1:
+            top_left.append(("No. Observations:", [d_or_f(model.nobs)]))
+        top_right = [("No. Nonzero Coef.:", [str(np.count_nonzero(params))])]
+        # ridge and square root lasso do not record convergence
+        converged = getattr(self, "converged", None)
+        if converged is not None:
+            top_right.insert(0, ("Converged:", [str(converged)]))
+
+        smry = Summary()
+        smry.add_table_2cols(
+            self, title=title, gleft=top_left, gright=top_right, yname=yname
+        )
+        smry.tables.append(
+            SimpleTable(
+                [[forg(value, prec=4)] for value in params],
+                ["coef"],
+                list(xname),
+                txt_fmt=fmt_params,
+            )
+        )
+        note = [
+            "Standard errors, tests and confidence intervals are not computed for the",
+            "estimates of fit_regularized, since the usual formulas ignore the bias",
+            "from the penalty and the selection of variables.",
+        ]
+        smry.add_extra_txt(note)
+        return smry
+
 
 class RegularizedResultsWrapper(wrap.ResultsWrapper):
     _attrs = {

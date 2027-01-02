@@ -1410,6 +1410,8 @@ class GLS(RegressionModel):
         )
 
         rrslt = RegularizedResults(self, rslt.params)
+        if hasattr(rslt, "converged"):
+            rrslt.converged = rslt.converged
         return RegularizedResultsWrapper(rrslt)
 
 
@@ -1665,6 +1667,8 @@ class WLS(RegressionModel):
         )
 
         rrslt = RegularizedResults(self, rslt.params)
+        if hasattr(rslt, "converged"):
+            rrslt.converged = rslt.converged
         return RegularizedResultsWrapper(rrslt)
 
 
