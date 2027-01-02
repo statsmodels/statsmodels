@@ -5402,7 +5402,7 @@ class TestLeybourneMcCabe:
         monkeypatch.setattr(ARIMA, "fit", recording_fit)
         mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath(f"{name}.csv")))
         leybourne(mdl, arlags=arlags, regression=regression, method="mle", rescale=False)
-        assert_allclose(fits[-1].llf, llf, rtol=1e-8)
+        assert_allclose(max(res.llf for res in fits), llf, rtol=1e-8)
 
     @pytest.mark.parametrize(
         "name, arlags, regression",
@@ -5432,6 +5432,8 @@ class TestLeybourneMcCabe:
         def other_root_fit(self, *args, method_kwargs=None, **kwargs):
             # fit adds keys to method_kwargs, so each fit gets a copy
             res = fit(self, *args, method_kwargs=dict(method_kwargs), **kwargs)
+            # replaced below
+            kwargs.pop("start_params", None)
             start_params = np.array(res.params, copy=True)
             loc = self.param_names.index("ma.L1")
             theta = start_params[loc]
@@ -5450,7 +5452,8 @@ class TestLeybourneMcCabe:
         expected = leybourne(mdl, varest="var99", **kwargs)
         monkeypatch.setattr(ARIMA, "fit", other_root_fit)
         res = leybourne(mdl, varest="var99", **kwargs)
-        res_fit, res_other = fits[-1]
+        # the fit that leybourne uses, at the highest loglikelihood
+        res_fit, res_other = max(fits, key=lambda pair: pair[1].llf)
         # The fit from the other root ends there, at the same maximum
         theta, theta_other = res_fit.maparams[0], res_other.maparams[0]
         assert_allclose(theta * theta_other, 1.0, rtol=1e-4)
@@ -5499,7 +5502,7 @@ class TestLeybourneMcCabe:
         with warnings.catch_warnings():
             warnings.simplefilter("error", ConvergenceWarning)
             res = leybourne(mdl, regression="ct", method="mle", rescale=False)
-        assert_allclose(fits[-1].llf, 21.9926614, rtol=1e-8)
+        assert_allclose(max(fit.llf for fit in fits), 21.9926614, rtol=1e-8)
         assert_allclose(res[0:2], [0.025114, 0.932499], rtol=1e-4)
         assert res[2] == 3
 
@@ -5622,23 +5625,32 @@ class TestLeybourneMcCabe:
     def test_un_results_arima(self, monkeypatch):
         # The fit of the ARIMA(4, 1, 1) model from the default start ends at
         # a local maximum of the likelihood, loglikelihood 26.3459807, as did
-        # the fit of the earlier reference 285.5181. The maximum, 28.294956
-        # (MA coefficient 1, statistic 816.58), is reached by BFGS from other
-        # starts. Near the local maximum the likelihood is flat in a
-        # direction along which the statistic changes: Nelder-Mead from the
-        # fit ends at 285.8215 with a loglikelihood higher by 1.3e-7, and the
-        # fit stops at 285.605, so the statistic is compared at rtol=2e-3.
-        # Since the default of leybourne(x) became method="ols", the test ran
-        # two-stage least squares against the reference and always failed
-        # (it was marked xfail).
+        # the fit of the earlier reference 285.5181. leybourne also fits from
+        # a persistent start, which reaches 28.064032, where the MA
+        # coefficient is -0.984. A higher maximum, 28.294956 (MA coefficient
+        # 1, statistic 816.58), is reached from other starts only.
         fits = self._record_arima_fits(monkeypatch)
         mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath("UN.csv")))
         res = leybourne(mdl, method="mle", rescale=False, varest="var99")
-        assert_allclose(fits[-1].llf, 26.3459807, rtol=1e-7)
-        assert_allclose(res[0], 285.8215, rtol=2e-3)
-        # atol: the statistic is beyond the table of critical values, and
-        # the p-value is its smallest value, 1e-6
-        assert_allclose(res[1], 0.0, atol=1e-4)
+        assert_allclose(max(fit.llf for fit in fits), 28.064032, rtol=1e-7)
+        # rtol: the likelihood is flat near the maximum
+        assert_allclose(res[0], 0.667168, rtol=5e-3)
+        assert res[2] == 4
+
+    @pytest.mark.parametrize(
+        "regression, statistic", [("c", 0.978546), ("ct", 0.079653)]
+    )
+    def test_un_results_mle_vs_r(self, regression, statistic):
+        # R 4.6.2, arima(y, c(4, 1, 1), method="ML", transform.pars=FALSE),
+        # with xreg=seq_along(y) for "ct", started from a persistent AR part
+        # and an MA coefficient of -0.95, followed by the statistic of the
+        # filtered series. The fit from the default start gave 16.21 and 1.90.
+        # rtol: near the maximum the likelihood is flat, and the statistics of
+        # R and statsmodels differ by 0.25% where the loglikelihoods differ by
+        # 1e-5
+        mdl = np.asarray(pd.read_csv(Path(self.run_dir).joinpath("UN.csv")))
+        res = leybourne(mdl, regression=regression, method="mle", rescale=True)
+        assert_allclose(res[0], statistic, rtol=5e-3)
         assert res[2] == 4
 
     def test_lm_whitenoise(self):
