@@ -198,6 +198,11 @@ def fftconvolve3(in1, in2=None, in3=None, mode="full"):
 
            ``in3`` without ``in2`` filters ``in1`` with the inverse of
            ``in3``, where it raised an AttributeError.
+
+        .. versionchanged:: 0.16.0
+
+           A complex ``in3`` gives a complex result. The imaginary part was
+           discarded if ``in1`` and ``in2`` were real.
     mode : str, optional
         Convolution mode, one of 'full', 'same', or 'valid'.
 
@@ -252,8 +257,11 @@ def fftconvolve3(in1, in2=None, in3=None, mode="full"):
         s2 = max(s2, s3)  # try this looks reasonable for ARMA
         # s2 = s3
 
-    complex_result = (np.issubdtype(in1.dtype, np.complexfloating) or
-                      np.issubdtype(in2.dtype, np.complexfloating))
+    complex_result = any(
+        np.issubdtype(arr.dtype, np.complexfloating)
+        for arr in (in1, in2, in3)
+        if arr is not None
+    )
     size = s1+s2-1
 
     # Always use 2**n-sized FFT

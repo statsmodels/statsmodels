@@ -1,0 +1,2 @@
+- ``fftconvolve3`` discarded the imaginary part of the result if ``in3`` was
+  complex and ``in1`` and ``in2`` were real. :pr:`13104`
