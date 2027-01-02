@@ -1373,6 +1373,28 @@ class GLMGam(PenalizedMixin, GLM):
 
         return GLMGamResultsWrapper(glm_results)
 
+    def _grid_log_alpha(self, fun, log_alpha_scale):
+        """
+        Find the log(alpha) with the smallest value of fun on a grid
+
+        The grid first moves all smooths together and then one smooth after
+        the other, with the best values of the others.
+        """
+        directions = [np.ones(self.k_smooths)]
+        if self.k_smooths > 1:
+            directions.extend(np.eye(self.k_smooths))
+
+        best, value = log_alpha_scale, np.inf
+        for direction in directions:
+            # the smooths of this direction start from their scale alpha
+            base = np.where(direction, log_alpha_scale, best)
+            for step in np.linspace(-12, 16, 15):
+                log_alpha = base + step * direction
+                value_ = fun(log_alpha)
+                if value_ < value:
+                    best, value = log_alpha, value_
+        return best
+
     def select_penweight(
         self,
         criterion="aic",
@@ -1401,12 +1423,10 @@ class GLMGam(PenalizedMixin, GLM):
             is the unbiased risk criterion, ``deviance + 2 * edf`` up to a
             constant, and 'gcv' is the generalized cross-validation
             criterion of the deviance, see ``GLMGamResults``.
-        start_params : array_like, optional
-            starting values of alpha. The minimization is with respect to
-            ``log(alpha)``. If not given, the search runs twice, first from
-            alpha equal to 1 for every smooth and then from the scale alpha
-            (see Notes), and the alpha of the search with the smaller
-            criterion is returned.
+        start_params : float or array_like, optional
+            starting values of alpha, a float is used for every smooth. The
+            minimization is with respect to ``log(alpha)``. If not given, the
+            search starts from the best alpha of a grid, see Notes.
         start_model_params : array_like, optional
             starting parameter for the ``model._fit_pirls``.
         method : {"basinhopping", "nm", "minimize"}, optional
@@ -1434,14 +1454,14 @@ class GLMGam(PenalizedMixin, GLM):
             ``fit_res.x``, see Notes. Each alpha is at most ``exp(20)`` times
             the scale alpha.
         fit_res : tuple or OptimizeResult
-            results returned by the scipy optimization routine, of the search
-            whose result has the smaller criterion if two searches run, a
-            tuple for "nm" and an OptimizeResult otherwise. The parameters in
-            the optimization problem are `log(alpha)`
+            results returned by the scipy optimization routine, a tuple for
+            "nm" and an OptimizeResult otherwise. The parameters in the
+            optimization problem are `log(alpha)`
         history : dict
             history of calls to pirls and contains alpha, the fit
             criterion and the parameters to which pirls converged to for the
-            given alpha, for all searches in the order of the fits.
+            given alpha, in the order of the fits. The fits of the grid are
+            first if `start_params` is not given.
 
         Notes
         -----
@@ -1462,13 +1482,16 @@ class GLMGam(PenalizedMixin, GLM):
         penalty matrix has the same mean diagonal as ``X'WX``, both on the
         columns of the smooth with a nonzero penalty, with the weights W at the
         starting values of the iterations. A smooth whose penalty matrix is
-        zero has a scale alpha of 1. The criterion
-        can be flat around alpha equal to 1, far from its minimum, when the
-        penalty and the data have very different scales, and a search that
-        starts on a flat part does not leave it. The search from the scale
-        alpha starts closer to the transition from an unpenalized to a fully
-        penalized smooth, but it can also start on a flat part, so both
-        searches run when `start_params` is not given.
+        zero has a scale alpha of 1.
+
+        The criterion can have several minima and flat parts, and a search
+        that starts on a flat part does not leave it. Without `start_params`,
+        the criterion is first evaluated on a grid of 15 values between
+        ``exp(-12)`` and ``exp(16)`` times the scale alpha: with the same
+        factor for every smooth, and then for one smooth after the other with
+        the best values of the others. The search starts from the best alpha
+        of the grid. This needs 15 fits for one smooth and ``15 * (k + 1)``
+        fits for k smooths. With `start_params`, there is no grid.
 
         Each alpha is limited to ``exp(20)`` times the scale alpha. There the
         penalty is much larger than ``X'WX`` and the smooth is fully
@@ -1480,9 +1503,9 @@ class GLMGam(PenalizedMixin, GLM):
            With "basinhopping", the alpha with the smallest criterion of all
            fits is returned. Before, the optimizer's result was returned even
            if an earlier fit had a smaller criterion. Without `start_params`,
-           a second search starts from the scale alpha, and each alpha is
-           limited to ``exp(20)`` times the scale alpha. Before, the only
-           search started from alpha equal to 1, and alpha was not limited.
+           the search starts from the best alpha of a grid, and each alpha is
+           limited to ``exp(20)`` times the scale alpha. Before, the search
+           started from alpha equal to 1, and alpha was not limited.
            The criterion ``gcv`` of the results is the generalized
            cross-validation criterion of the deviance, see
            ``GLMGamResults``. Before, for the Gaussian family it penalized
@@ -1490,6 +1513,15 @@ class GLMGam(PenalizedMixin, GLM):
            selected more smoothing, or the same. For families with a fixed
            scale, such as Poisson and binomial, it selected the most
            smoothing whatever the data.
+
+        .. versionchanged:: 0.16.0
+
+           With a link that is not in ``family.safe_links``, each fit of the
+           search starts from the default starting values, not from the
+           parameters of the previous alpha. Before, the search could stop
+           with a ``MissingDataError``, or return an alpha whose criterion
+           was computed from a fit with a negative mean, for example with the
+           default link of the Gamma family.
 
         Status: experimental, It is possible that defaults change if there
         is a better way to find a global optimum. API (e.g., type of return)
@@ -1517,19 +1549,21 @@ class GLMGam(PenalizedMixin, GLM):
                 log_alpha_scale[i] = np.log(xwx_i.mean() / s_diag[penalized].mean())
         log_alpha_max = log_alpha_scale + 20
 
-        if start_params is None:
-            starts = [np.zeros(self.k_smooths), log_alpha_scale]
-        else:
-            starts = [np.log(1e-20 + start_params)]
-
         history = {}
         history["alpha"] = []
         history["params"] = [start_model_params]
         history["criterion"] = []
+        safe_link = isinstance(self.family.link, tuple(self.family.safe_links))
 
         def fun(p):
             a = np.exp(np.minimum(p, log_alpha_max))
-            res_ = self._fit_pirls(start_params=history["params"][-1], alpha=a)
+            start = history["params"][-1]
+            if history["alpha"] and not safe_link:
+                # The mean at the params of the previous alpha can be invalid,
+                # for example negative with an inverse link, and then the
+                # iterations diverge. Use the default starting values.
+                start = None
+            res_ = self._fit_pirls(start_params=start, alpha=a)
             history["alpha"].append(a)
             history["params"].append(np.asarray(res_.params))
             value = getattr(res_, criterion)
@@ -1556,25 +1590,26 @@ class GLMGam(PenalizedMixin, GLM):
         else:
             raise ValueError("method not recognized")
 
-        searches = []
-        for start in starts:
-            if method == "nm":
-                fit_res = optimize.fmin(fun, start, **kwds)
-                searches.append((fit_res[1], fit_res[0], fit_res))
-            elif method == "basinhopping":
-                fit_res = optimize.basinhopping(fun, start, **kwds)
-                searches.append((fit_res.fun, fit_res.x, fit_res))
-            else:
-                fit_res = optimize.minimize(fun, start, **kwds)
-                searches.append((fit_res.fun, fit_res.x, fit_res))
-        # the first search with the smallest criterion
-        value, opt, fit_res = min(searches, key=lambda search: search[0])
-        if method == "basinhopping":
+        if start_params is None:
+            start = self._grid_log_alpha(fun, log_alpha_scale)
+        else:
+            start = np.log(1e-20 + np.asarray(start_params))
+            start = np.broadcast_to(start, (self.k_smooths,))
+
+        if method == "nm":
+            fit_res = optimize.fmin(fun, start, **kwds)
+            opt = fit_res[0]
+        elif method == "basinhopping":
+            fit_res = optimize.basinhopping(fun, start, **kwds)
+            opt = fit_res.x
             # basinhopping drops local minimizations that do not report
             # success, which can have the smallest criterion
             i_best = np.argmin(history["criterion"])
-            if history["criterion"][i_best] < value:
+            if history["criterion"][i_best] < fit_res.fun:
                 opt = np.log(history["alpha"][i_best])
+        else:
+            fit_res = optimize.minimize(fun, start, **kwds)
+            opt = fit_res.x
 
         del history["params"][0]  # remove the model start_params
 

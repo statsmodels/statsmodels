@@ -1,0 +1,4 @@
+- ``GLMGam.select_penweight`` with a link that is not in
+  ``family.safe_links``, such as the default inverse link of the Gamma family,
+  could raise ``MissingDataError`` or return a penalization weight computed
+  from an invalid fit. :pr:`12745`

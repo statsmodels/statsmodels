@@ -692,10 +692,10 @@ def _gam_autos(family):
     )
 
 
-def test_select_penweight_scale_start():
+def test_select_penweight_grid_start():
     # The AIC of the Poisson GAM is flat around alpha = 1, and Nelder-Mead
-    # from there stops at once. The second search starts from the scale
-    # alpha and finds the weights that minimize the AIC, the weights from
+    # from there stops at once. The search starts from the best alpha of a grid
+    # and finds the weights that minimize the AIC, the weights from
     # mgcv in TestGAMMPGBSPoisson of test_penalized.py.
     model = _gam_autos(Poisson())
     alpha, fit_res, history = model.select_penweight(method="nm", disp=False)
@@ -704,10 +704,13 @@ def test_select_penweight_scale_start():
         start_params=np.ones(2), method="nm", disp=False
     )
     assert fit_res[1] < fit_res_one[1] - 20
-    # history has the fits of both searches
-    nfev_one = fit_res_one[3]
-    assert len(history["criterion"]) == nfev_one + fit_res[3]
-    # The second search starts at the scale alpha, where alpha times the mean
+    # history has the 15 fits for both smooths together, 15 for each smooth,
+    # and those of the search, which starts from the best alpha of the grid
+    n_grid = 45
+    assert len(history["criterion"]) == n_grid + fit_res[3]
+    i_best = np.argmin(history["criterion"][:n_grid])
+    assert_allclose(history["alpha"][n_grid], history["alpha"][i_best], rtol=1e-12)
+    # The grid is around the scale alpha, where alpha times the mean
     # diagonal of the penalty matrix is the mean diagonal of X'WX. For the
     # Poisson log link W is mu, at the starting mu (y + mean(y)) / 2.
     y = model.endog
@@ -716,20 +719,53 @@ def test_select_penweight_scale_start():
     for smoother in model.smoother.smoothers:
         xwx_diag = np.sum(mu[:, None] * smoother.basis**2, axis=0)
         alpha_scale.append(xwx_diag.mean() / np.diag(smoother.cov_der2).mean())
-    assert_allclose(history["alpha"][nfev_one], alpha_scale, rtol=1e-10)
+    grid = np.log(np.array(history["alpha"][:n_grid]) / alpha_scale)
+    steps = np.arange(-12, 17, 2)
+    assert_allclose(grid[:15], np.column_stack([steps, steps]), atol=1e-10)
+    assert_allclose(grid[15:30, 0], steps, atol=1e-10)
+    assert_allclose(grid[30:, 1], steps, atol=1e-10)
+    # one smooth changes and the other one is at its best value
+    assert np.ptp(grid[15:30, 1]) < 1e-10
+    assert np.ptp(grid[30:, 0]) < 1e-10
 
 
-def test_select_penweight_first_search_kept():
-    # In the Gaussian GAM the search from alpha = 1 ends with a smaller AIC
-    # than the search from the scale alpha, so its alpha is returned.
-    model = _gam_autos(Gaussian())
-    alpha, fit_res, history = model.select_penweight(method="nm", disp=False)
-    alpha_one, fit_res_one, _ = model.select_penweight(
-        start_params=np.ones(2), method="nm", disp=False
+def test_select_penweight_two_minima():
+    # The BIC of this Poisson GAM has two minima, and the searches from alpha
+    # equal to 1 and from the scale alpha both end at the higher one, with an
+    # alpha of 128431. Reference: minimum over log(alpha) of the BIC of
+    # mgcv::gam fits (mgcv 1.9.4) with the same knots.
+    path = Path(__file__).parent / "results" / "autos.csv"
+    data = pd.read_csv(path).dropna(
+        subset=["city_mpg", "fuel", "drive", "weight", "hp"]
     )
-    assert_allclose(alpha, alpha_one, rtol=1e-12)
-    assert_allclose(fit_res[1], fit_res_one[1], rtol=1e-12)
-    assert min(history["criterion"][fit_res_one[3] :]) > fit_res[1]
+    kwds = {"df": [10], "degree": [3], "include_intercept": True}
+    knots = BSplines(data["hp"].to_numpy(dtype=float), **kwds).smoothers[0].knots
+    data = data.dropna(subset=["price"])
+    endog = np.round(data["price"].to_numpy() / 1000)
+    smoother = BSplines(
+        data["hp"].to_numpy(dtype=float),
+        constraints="center",
+        knot_kwds=[{"all_knots": knots}],
+        **kwds,
+    )
+    exog = np.ones((len(endog), 1))
+    model = GLMGam(endog, exog, smoother=smoother, alpha=1, family=Poisson())
+    alpha, fit_res, _ = model.select_penweight("bic", method="nm", disp=False)
+    assert_allclose(alpha, [4056970], rtol=1e-3)
+    assert_allclose(fit_res[1], 1108.61, atol=0.005)
+
+
+@pytest.mark.parametrize("start", [1e6, 1_000_000, [1e6]])
+def test_select_penweight_scalar_start(start):
+    # a scalar is the starting value of every smooth, and there is no grid
+    model = _gam_autos(Gaussian())
+    kwds = {"method": "nm", "disp": False}
+    alpha, fit_res, history = model.select_penweight(start_params=start, **kwds)
+    expected = model.select_penweight(start_params=np.array([1e6, 1e6]), **kwds)
+    assert_allclose(history["alpha"][0], [1e6, 1e6], rtol=1e-12)
+    assert len(history["alpha"]) == fit_res[3]
+    assert_allclose(alpha, expected[0], rtol=1e-12)
+    assert alpha[0] != alpha[1]
 
 
 def test_select_penweight_alpha_limit():
@@ -747,6 +783,41 @@ def test_select_penweight_alpha_limit():
     assert_allclose(history["alpha"][0], [alpha_max], rtol=1e-12)
     assert np.max(history["alpha"]) <= alpha_max * (1 + 1e-12)
     assert_allclose(alpha, [alpha_max], rtol=1e-12)
+
+
+# the default link of the Gamma family warns that it is not safe
+@pytest.mark.filterwarnings("ignore::statsmodels.tools.sm_exceptions.DomainWarning")
+@pytest.mark.parametrize("criterion", ["bic", "gcv"])
+def test_select_penweight_unsafe_link(criterion):
+    # The mean of the Gamma family with its default inverse link can be
+    # negative at the params of the previous alpha. The search stopped with a
+    # MissingDataError, or selected an alpha whose criterion came from a fit
+    # with a negative mean, such as a gcv of -41.
+    path = Path(__file__).parent / "results" / "autos.csv"
+    data = pd.read_csv(path)[["price", "hp"]].dropna()
+    endog = np.round(data["price"] / 1000)
+
+    def make_model(alpha):
+        smoother = BSplines(
+            data[["hp"]],
+            df=[10],
+            degree=[3],
+            constraints="center",
+            include_intercept=True,
+        )
+        exog = np.ones((len(endog), 1))
+        return GLMGam(endog, exog, smoother=smoother, alpha=alpha, family=Gamma())
+
+    model = make_model([1.0])
+    alpha, _, history = model.select_penweight(criterion, rng=np.random.default_rng(3))
+
+    # every criterion of the search is the one of a fit at that alpha
+    assert np.min(history["criterion"]) > 0
+    value = getattr(make_model(alpha).fit(), criterion)
+    assert_allclose(value, np.min(history["criterion"]), rtol=1e-12)
+    # and the selected alpha is a minimum
+    for factor in [0.5, 2.0]:
+        assert value < getattr(make_model(factor * alpha).fit(), criterion)
 
 
 def test_select_penweight_scale_alpha_zero_penalty():
@@ -773,12 +844,8 @@ def test_select_penweight_scale_alpha_zero_penalty():
     xwx = np.sum(freq_weights * quadratic.basis[:, 1] ** 2)
     alpha_scale = xwx / quadratic.cov_der2[1, 1]
     alphas = np.asarray(history["alpha"])
-    assert_allclose(alphas[0], [1.0, 1.0], rtol=1e-15)
-    # The second search starts at the scale alpha. Its position in the history
-    # is the number of evaluations of the first search, which changes with
-    # the rounding of the criterion, so it is found by its value.
-    start = np.isclose(alphas, [1.0, alpha_scale], rtol=1e-12, atol=0).all(axis=1)
-    assert start.any()
+    # the seventh value of the grid is the scale alpha of both smooths
+    assert_allclose(alphas[6], [1.0, alpha_scale], rtol=1e-12)
 
 
 def test_select_penweight_kfold_cost_cv_iterator():
