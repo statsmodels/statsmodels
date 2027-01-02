@@ -1,0 +1,3 @@
+- ``GLM.fit_regularized`` raises a ``ValueError`` for a negative ``alpha``, an
+  array ``alpha`` with neither one value nor one for each parameter, and
+  ``L1_wt`` outside [0, 1]. These returned estimates. :pr:`13066`

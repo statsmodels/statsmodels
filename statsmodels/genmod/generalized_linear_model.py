@@ -2303,6 +2303,10 @@ class GLM(base.LikelihoodModel):
                parameter names, and a Series or an array with one value is
                the weight of every parameter. Before, these raised an
                exception.
+
+               A negative value, or an array with neither one value nor one
+               for each parameter, raises a ``ValueError``. Negative values
+               gave estimates and extra values were ignored.
         start_params : array_like, optional
             Starting values for `params`.
 
@@ -2458,6 +2462,11 @@ class GLM(base.LikelihoodModel):
         L1_wt : float, optional
             Must be in [0, 1].  The L1 penalty has weight L1_wt and the
             L2 penalty has weight 1 - L1_wt (default 1).
+
+            .. versionchanged:: 0.16.0
+
+               A value outside [0, 1] raises a ``ValueError``. It gave
+               estimates.
         cnvrg_tol : float, optional
             Convergence threshold for maximum parameter change after
             one sweep through all coefficients (default 1e-10).
@@ -2522,6 +2531,17 @@ class GLM(base.LikelihoodModel):
         method = string_like(
             method, "method", options=("elastic_net", "l1_slsqp"), lower=False
         )
+        k_exog = self.exog.shape[1]
+        # a Series is matched to the parameter names
+        if not isinstance(alpha, pd.Series) and np.size(alpha) not in (1, k_exog):
+            raise ValueError(
+                f"alpha must be a scalar or have one value for each of the {k_exog} "
+                f"parameters, got {np.size(alpha)} values"
+            )
+        if np.any(np.asarray(alpha, dtype=float) < 0):
+            raise ValueError("alpha must be non-negative")
+        if not 0 <= kwargs.get("L1_wt", 1) <= 1:
+            raise ValueError("L1_wt must be between 0 and 1")
         if start_params is None:
             start_params = self._regularized_start_params()
 

@@ -3707,6 +3707,30 @@ def test_regularized_start_zero_inside_domain(kwds):
     assert_allclose(res.params, expected.params, rtol=1e-14)
 
 
+@pytest.mark.parametrize("method", ["elastic_net", "l1_slsqp"])
+@pytest.mark.parametrize(
+    "kwds, match",
+    [
+        ({"alpha": -0.05}, "alpha must be non-negative"),
+        ({"alpha": [0.1, -0.1, 0.1]}, "alpha must be non-negative"),
+        ({"alpha": np.ones(5)}, "one value for each of the 3 parameters, got 5"),
+        ({"alpha": np.ones(2)}, "one value for each of the 3 parameters, got 2"),
+        ({"alpha": 0.05, "L1_wt": 2.0}, "L1_wt must be between 0 and 1"),
+        ({"alpha": 0.05, "L1_wt": -1.0}, "L1_wt must be between 0 and 1"),
+        ({"alpha": 0.05, "L1_wt": np.nan}, "L1_wt must be between 0 and 1"),
+    ],
+    ids=["alpha", "alpha-array", "long", "short", "L1_wt-2", "L1_wt-neg", "nan"],
+)
+def test_regularized_invalid_penalty(method, kwds, match):
+    # these returned estimates, extra values of alpha were ignored
+    rng = np.random.default_rng(20270106)
+    exog = add_constant(rng.standard_normal((50, 2)))
+    endog = rng.poisson(np.exp(exog @ [0.5, 0.2, -0.3]))
+    model = GLM(endog, exog, family=sm.families.Poisson())
+    with pytest.raises(ValueError, match=match):
+        model.fit_regularized(method=method, **kwds)
+
+
 class TestRegularized:
 
     def test_regularized(self):
