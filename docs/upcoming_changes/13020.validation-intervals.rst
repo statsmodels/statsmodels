@@ -1,0 +1,5 @@
+- ``MultiComparison`` and ``pairwise_tukeyhsd`` raise a ValueError for data
+  with more than one column, whose second column was used as the groups, and
+  for NaN in numeric ``groups``, which was a group of its own. ``tukeyhsd``
+  raises for ``nobs_all``, ``var_all`` or ``df`` of the wrong length.
+  :pr:`13020`
