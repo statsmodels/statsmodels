@@ -2454,6 +2454,108 @@ def test_infeasible_bounds(ses):
         ).fit()
 
 
+@pytest.fixture(scope="module")
+def noisy_level():
+    # Noise around a constant level with a season, so that the estimates of
+    # the smoothing parameters are near zero without bounds
+    rng = np.random.default_rng(20270102)
+    season = np.tile([5.0, -3.0, 1.0, -3.0], 24)
+    return 50 + season + 2 * rng.standard_normal(96)
+
+
+@pytest.mark.parametrize(
+    "method, use_brute",
+    [
+        ("L-BFGS-B", True),
+        ("L-BFGS-B", False),
+        ("SLSQP", True),
+        ("TNC", False),
+        ("least_squares", False),
+    ],
+)
+# TNC stops without convergence
+@pytest.mark.filterwarnings("ignore:Optimization failed to converge")
+def test_smoothing_trend_lower_bound(noisy_level, method, use_brute):
+    # beta <= alpha, so the lower bound of beta is one of alpha too. It was
+    # not met, and TNC and least_squares raised for the start values
+    mod = ExponentialSmoothing(
+        noisy_level,
+        trend="add",
+        seasonal="add",
+        seasonal_periods=4,
+        bounds={"smoothing_trend": (0.3, 0.6)},
+        initialization_method="estimated",
+    )
+    res = mod.fit(method=method, use_brute=use_brute)
+    alpha = res.params["smoothing_level"]
+    beta = res.params["smoothing_trend"]
+    assert 0.3 - 1e-8 <= beta <= min(alpha, 0.6) + 1e-8
+
+
+@pytest.mark.parametrize("method", ["TNC", "least_squares"])
+@pytest.mark.filterwarnings("ignore:Optimization failed to converge")
+def test_start_values_outside_level_bounds(noisy_level, method):
+    # The start value of alpha, 0.5 / m, is below the lower bound, which raised
+    mod = ExponentialSmoothing(
+        noisy_level,
+        trend="add",
+        seasonal="add",
+        seasonal_periods=4,
+        bounds={"smoothing_level": (0.3, 0.6)},
+        initialization_method="estimated",
+    )
+    res = mod.fit(method=method, use_brute=False)
+    assert 0.3 - 1e-8 <= res.params["smoothing_level"] <= 0.6 + 1e-8
+
+
+@pytest.mark.parametrize(
+    "level_bounds, level",
+    [(None, None), ((0.0, 0.9), None), (None, 0.4), ((0.2, 1.0), None)],
+)
+def test_smoothing_seasonal_lower_bound(noisy_level, level_bounds, level):
+    # gamma <= 1 - alpha. These raised although alpha can meet the bound
+    bounds = {"smoothing_seasonal": (0.1, 0.5)}
+    if level_bounds is not None:
+        bounds["smoothing_level"] = level_bounds
+    mod = ExponentialSmoothing(
+        noisy_level,
+        trend="add",
+        seasonal="add",
+        seasonal_periods=4,
+        bounds=bounds,
+        initialization_method="estimated",
+    )
+    res = mod.fit(smoothing_level=level)
+    alpha = res.params["smoothing_level"]
+    gamma = res.params["smoothing_seasonal"]
+    assert 0.1 - 1e-8 <= gamma <= min(1 - alpha, 0.5) + 1e-8
+
+
+@pytest.mark.parametrize(
+    "bounds, level, match",
+    [
+        ({"smoothing_seasonal": (0.1, 0.5)}, 0.95, "smoothing_seasonal"),
+        ({"smoothing_trend": (0.3, 0.5)}, 0.2, "smoothing_trend"),
+        (
+            {"smoothing_trend": (0.6, 0.7), "smoothing_seasonal": (0.5, 0.6)},
+            None,
+            "smoothing_seasonal",
+        ),
+    ],
+)
+def test_bounds_that_alpha_cannot_meet(noisy_level, bounds, level, match):
+    mod = ExponentialSmoothing(
+        noisy_level,
+        trend="add",
+        seasonal="add",
+        seasonal_periods=4,
+        bounds=bounds,
+        initialization_method="estimated",
+    )
+    with pytest.raises(ValueError, match=f"The bounds for {match}"):
+        mod.fit(smoothing_level=level)
+
+
 @pytest.mark.parametrize("method", ["estimated", "heuristic", "legacy-heuristic"])
 @pytest.mark.parametrize("trend", [None, "add"])
 @pytest.mark.parametrize("seasonal", [None, "add"])
