@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Distributed Estimation
@@ -118,4 +120,73 @@ naive_OLS_unreg_mod = DistributedModel(
 )
 naive_OLS_unreg_params = naive_OLS_unreg_mod.fit(
     zip(_endog_gen(y, m), _exog_gen(X, m), strict=False)
+)
+
+
+# ## Generalized estimating equations on partitioned data
+#
+# `DistributedGEE`, new in statsmodels 0.16.0, fits a GEE to data that are
+# split into
+# partitions of whole clusters and holds one partition in memory at a
+# time. Below are
+# four partitions of clustered counts. The cluster labels differ between
+# partitions.
+
+
+import pandas as pd
+
+import statsmodels.api as sm
+from statsmodels.genmod.api import GEE, DistributedGEE
+
+rng = np.random.default_rng(2027)
+
+
+def make_partition(k, n_clusters=100, size=5):
+    nobs = n_clusters * size
+    exog = pd.DataFrame(rng.standard_normal((nobs, 2)), columns=["x1", "x2"])
+    exog = sm.add_constant(exog)
+    effect = np.repeat(rng.normal(scale=0.4, size=n_clusters), size)
+    mean = np.exp(0.2 + 0.3 * exog["x1"] - 0.2 * exog["x2"] + effect)
+    endog = pd.Series(rng.poisson(mean), name="y")
+    groups = np.repeat(np.arange(n_clusters) + k * n_clusters, size)
+    return endog, exog, groups
+
+
+partitions = [make_partition(k) for k in range(4)]
+
+
+dist_mod = DistributedGEE(
+    partitions,
+    family=sm.families.Poisson(),
+    cov_struct=sm.cov_struct.Exchangeable(),
+)
+dist_res = dist_mod.fit()
+print(dist_res.summary())
+
+
+# The result agrees with a `GEE` fit of all the data at once. `partitions`
+# can also be
+# a function that returns a new iterator over the partitions, for example
+# one that
+# reads them from disk.
+
+
+endog = pd.concat([p[0] for p in partitions], ignore_index=True)
+exog = pd.concat([p[1] for p in partitions], ignore_index=True)
+groups = np.concatenate([p[2] for p in partitions])
+full_res = GEE(
+    endog,
+    exog,
+    groups,
+    family=sm.families.Poisson(),
+    cov_struct=sm.cov_struct.Exchangeable(),
+).fit()
+
+pd.DataFrame(
+    {
+        "DistributedGEE": dist_res.params,
+        "GEE": full_res.params,
+        "DistributedGEE bse": dist_res.bse,
+        "GEE bse": full_res.bse,
+    }
 )

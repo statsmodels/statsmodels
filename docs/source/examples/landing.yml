@@ -44,6 +44,9 @@
   - img: ../_static/images/theil_gls.png
     target: notebooks/generated/theil_gls.html
     text: Mixed Estimation with Stochastic Restrictions
+  - img: ../_static/images/gmm.png
+    target: notebooks/generated/gmm.html
+    text: Generalized Method of Moments
 - header: Plotting
   id: plotting
   links:

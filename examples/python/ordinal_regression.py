@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Ordinal Regression
@@ -364,3 +366,60 @@ res_log_hac = mod_log.fit(
 
 
 res_logit_hac.bse.values - res_log_hac.bse
+
+
+# ## Marginal effects of an ordinal model
+#
+# Since statsmodels 0.16.0, `get_margeff` of `OrderedModel` results
+# returns the average
+# effect of each explanatory variable on the probability of each level of
+# the
+# response. The effects of a variable sum to zero over the levels. With
+# `dummy=True`,
+# the effect of a binary variable is the change from 0 to 1.
+
+
+res_logit_full = OrderedModel(
+    data_student["apply"], data_student[["pared", "public", "gpa"]], distr="logit"
+).fit(method="bfgs", disp=False)
+margeff = res_logit_full.get_margeff(dummy=True)
+print(margeff.summary())
+
+
+# ## Repeated ordinal responses
+#
+# `OrdinalGEE` is for ordinal responses that are correlated within
+# clusters. Since
+# 0.16.0, its `predict` returns the probabilities of all levels, one row
+# for each
+# observation, and its results have `get_margeff`. The data below are 200
+# subjects
+# with 4 ratings each.
+
+
+from statsmodels.genmod.api import OrdinalGEE
+from statsmodels.genmod.cov_struct import GlobalOddsRatio
+
+rng = np.random.default_rng(2027)
+groups = np.repeat(np.arange(200), 4)
+visits = pd.DataFrame(
+    {"treated": np.repeat(rng.integers(0, 2, 200), 4), "dose": rng.uniform(size=800)}
+)
+latent = (
+    0.8 * visits["treated"]
+    + 1.2 * visits["dose"]
+    + np.repeat(rng.normal(size=200), 4)
+    + rng.logistic(size=800)
+)
+rating = pd.Series(np.digitize(latent, [0.5, 2]), name="rating")
+
+gee_mod = OrdinalGEE(rating, visits, groups, cov_struct=GlobalOddsRatio("ordinal"))
+gee_res = gee_mod.fit()
+print(gee_res.summary())
+
+
+new_visits = pd.DataFrame({"treated": [0, 1], "dose": [0.5, 0.5]})
+pd.DataFrame(gee_res.predict(new_visits), columns=gee_mod.endog_values)
+
+
+print(gee_res.get_margeff(dummy=True).summary())

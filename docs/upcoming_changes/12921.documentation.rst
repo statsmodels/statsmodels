@@ -1,0 +1,3 @@
+- A new example notebook shows the GMM classes, and the notebooks on
+  distributed estimation and ordinal regression show ``DistributedGEE`` and the
+  predicted probabilities and marginal effects of ordinal models. :pr:`12921`
