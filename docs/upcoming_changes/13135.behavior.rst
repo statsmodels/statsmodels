@@ -1,0 +1,3 @@
+- ``prsquared`` of ``QuantReg`` uses the constant that minimizes the check
+  loss. It was too large, mainly in small samples with ``q`` near 0 or 1.
+  :pr:`13135`
