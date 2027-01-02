@@ -238,6 +238,41 @@ def test_same_as_model_without_column(df, case, as_pandas):
         assert_allclose(actual, expected, rtol=1e-6)
 
 
+@pytest.mark.parametrize(
+    "case",
+    [
+        "glm-gamma",
+        "glm-newton",
+        "gee",
+        "logit",
+        "probit",
+        "mnlogit",
+        "poisson",
+        "nb",
+        "nbp",
+        "gpoisson",
+    ],
+)
+def test_margeff(df, case):
+    # The dropped column has no marginal effect, as it has no parameter
+    get_data, cls, init_kwds, fit_kwds = MODELS[case]
+    endog, exog = get_data(df)
+    kwds = {k: v(len(endog)) if isfunction(v) else v for k, v in init_kwds.items()}
+    # not available with an offset
+    kwds.pop("offset", None)
+    res = cls(endog, exog, **kwds).fit_collinear(**fit_kwds)
+    ref = cls(endog, exog.drop(columns="x3"), **kwds).fit(**fit_kwds)
+    for at in ["overall", "mean"]:
+        actual, expected = res.get_margeff(at=at), ref.get_margeff(at=at)
+        assert len(actual.margeff) == 3
+        assert_allclose(actual.margeff, expected.margeff, rtol=1e-6)
+        assert_allclose(actual.margeff_se, expected.margeff_se, rtol=1e-6)
+        frame = actual.summary_frame()
+        names = frame.index.get_level_values(-1)
+        assert_equal(list(names.unique()), ["x1", "x2", "x4"])
+        assert_equal(list(frame.index), list(expected.summary_frame().index))
+
+
 @pytest.mark.parametrize("cls", [sm.GLM, sm.Poisson, TruncatedLFPoisson])
 def test_names_of_offset_and_exposure(df, cls):
     endog, exog = _truncated_data(df)
