@@ -690,6 +690,33 @@ class QuantRegResults(RegressionResults):
         ered = np.abs(ered)
         return 1 - np.sum(e) / np.sum(ered)
 
+    def compare_f_test(self, restricted):
+        """
+        Not available for quantile regression
+
+        The F test compares sums of squared residuals, which quantile
+        regression does not minimize. Use ``wald_test`` or ``f_test``.
+
+        .. versionchanged:: 0.16.0
+
+           Raises NotImplementedError. It returned the F test of least squares
+           applied to the quantile regression residuals.
+
+        Parameters
+        ----------
+        restricted : RegressionResults
+            Not used.
+
+        Raises
+        ------
+        NotImplementedError
+            Always.
+        """
+        raise NotImplementedError(
+            "compare_f_test uses sums of squared residuals, which quantile "
+            "regression does not minimize. Use wald_test or f_test."
+        )
+
     @cache_writable()
     def scale(self):
         return 1.0
@@ -1378,6 +1405,33 @@ class QuantRegSmoothedResults(GenericLikelihoodModelResults):
     def bic(self):
         """NaN, the objective is not a likelihood"""
         return np.nan
+
+    def _no_likelihood_covariance(self):
+        raise NotImplementedError(
+            "The smoothed check function is not a log-likelihood, so its score "
+            "and hessian do not give the covariance of the estimate. Use bse "
+            "or cov_params()."
+        )
+
+    @property
+    def covjac(self):
+        """Not available, the objective is not a likelihood"""
+        self._no_likelihood_covariance()
+
+    @property
+    def covjhj(self):
+        """Not available, the objective is not a likelihood"""
+        self._no_likelihood_covariance()
+
+    @property
+    def bsejac(self):
+        """Not available, the objective is not a likelihood"""
+        self._no_likelihood_covariance()
+
+    @property
+    def bsejhj(self):
+        """Not available, the objective is not a likelihood"""
+        self._no_likelihood_covariance()
 
     def summary(self, yname=None, xname=None, title=None, alpha=0.05):
         """
