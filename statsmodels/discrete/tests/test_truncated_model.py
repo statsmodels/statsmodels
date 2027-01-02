@@ -1505,6 +1505,29 @@ def test_hurdle_fit_robust_cov_not_implemented():
         model.fit(cov_type="HC0", disp=False)
 
 
+@pytest.mark.parametrize(
+    "model_class, k_calls",
+    [(TruncatedLFPoisson, [2]), (HurdleCountModel, [2, 2])],
+)
+def test_fit_callback(model_class, k_calls):
+    # the callback was silently replaced by a function that does nothing
+    endog, exog = _simulate_negbin_counts()
+    exog = exog[:, :2]
+    if model_class is TruncatedLFPoisson:
+        endog, exog = endog[endog > 0], exog[endog > 0]
+    model = model_class(endog, exog)
+    calls = []
+    res = model.fit(callback=calls.append, disp=False)
+    sizes = [len(params) for params in calls]
+    # the hurdle model fits the zero model and then the count model
+    assert sorted(set(sizes)) == sorted(set(k_calls))
+    assert len(calls) >= len(k_calls)
+    if model_class is TruncatedLFPoisson:
+        assert_allclose(calls[-1], res.params, rtol=1e-6)
+    else:
+        assert_allclose(calls[-1], res.params[2:], rtol=1e-6)
+
+
 def test_hurdle_zero_model_is_cloglog():
     # The zero model of a Poisson hurdle is a binary model for y > 0 with
     # P(y > 0) = 1 - exp(-exp(x b)), the complementary log-log link. The
