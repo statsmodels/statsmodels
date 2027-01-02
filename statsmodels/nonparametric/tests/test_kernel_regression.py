@@ -962,8 +962,7 @@ def test_censored_reg_endog_exog_forms(form):
 
 def test_kernelreg_data_predict_rows_are_points():
     # GH 608: a 2-D data_predict has one row per point and one column per
-    # variable, also with as many points as variables.  One with one row per
-    # variable was transposed for other numbers of points, and raises now.
+    # variable, also with as many points as variables.
     rng = np.random.default_rng(608)
     exog = rng.standard_normal((50, 2))
     endog = np.sin(exog[:, 0]) + exog[:, 1] + 0.2 * rng.standard_normal(50)
@@ -979,7 +978,16 @@ def test_kernelreg_data_predict_rows_are_points():
     )
     for fitted in (model, censored):
         with pytest.raises(ValueError, match="data_predict must have one row per"):
-            fitted.fit(rng.standard_normal((2, 3)))
+            fitted.fit(rng.standard_normal((3, 5)))
+        # one column per point is read as before, with a FutureWarning
+        points = rng.standard_normal((3, 2))
+        expected_mean, expected_mfx = fitted.fit(points)
+        match = r"data_predict of shape \(2, 3\) is read as 3 points"
+        with pytest.warns(FutureWarning, match=match) as record:
+            mean, mfx = fitted.fit(points.T)
+        assert record[0].filename == __file__
+        npt.assert_allclose(mean, expected_mean, rtol=1e-12)
+        npt.assert_allclose(mfx, expected_mfx, rtol=1e-12)
 
 
 @pytest.mark.parametrize("reg_type", ["lc", "ll", "censored"])
