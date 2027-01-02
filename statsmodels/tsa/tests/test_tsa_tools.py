@@ -990,6 +990,30 @@ def test_add_lag_insert_past_last_column():
     assert_allclose(res, expected, rtol=1e-15)
 
 
+@pytest.mark.parametrize("col", [-4, -6])
+def test_add_lag_col_out_of_range_raises(col):
+    # these gave the lags of another column or repeated columns
+    x = np.random.default_rng(1).standard_normal((20, 3))
+    with pytest.raises(IndexError, match="out of bounds"):
+        tools.add_lag(x, col, lags=1)
+
+
+def test_add_lag_insert_before_first_column_raises():
+    # this repeated columns of x
+    x = np.random.default_rng(1).standard_normal((20, 3))
+    with pytest.raises(ValueError, match="insert must be at least -4"):
+        tools.add_lag(x, 0, lags=1, insert=-5)
+
+
+@pytest.mark.parametrize("name", ["maxlag0", "maxlagex", "dropex"])
+def test_lagmat2ds_negative_raises(name):
+    kwargs = {"maxlag0": 2, "maxlagex": 2, "dropex": 0}
+    kwargs[name] = -2
+    x = np.random.default_rng(1).standard_normal((20, 2))
+    with pytest.raises(ValueError, match=f"{name} must be non-negative"):
+        tools.lagmat2ds(x, **kwargs)
+
+
 def test_add_lag_drop_column_after_lags():
     # With the lags inserted before col, col is dropped from the columns
     # that follow them

@@ -207,6 +207,11 @@ def add_lag(x, col=None, lags=1, drop=False, insert=True):
            TypeError or was looked up as a label. A bool is a label, so it
            raises a TypeError, or a KeyError for a DataFrame without such a
            column. True raised a ValueError after adding an axis.
+
+        .. versionchanged:: 0.16.0
+
+           A negative index that is before the first column raises an
+           IndexError. It selected another column.
     lags : int, optional
         The number of lags desired.
     drop : bool, optional
@@ -214,6 +219,11 @@ def add_lag(x, col=None, lags=1, drop=False, insert=True):
     insert : bool or int, optional
         If True, inserts the lagged values after `col`. If False, appends
         the data. If int inserts the lags at int.
+
+        .. versionchanged:: 0.16.0
+
+           A negative index that is before the first position raises a
+           ValueError. It counted from the end a second time.
 
     Returns
     -------
@@ -256,6 +266,10 @@ def add_lag(x, col=None, lags=1, drop=False, insert=True):
     # handle negative index
     if col < 0:
         col = x.shape[1] + col
+        if col < 0:
+            raise IndexError(
+                f"col is out of bounds for x with {x.shape[1]} column(s)"
+            )
     if x.ndim == 1:
         x = x[:, None]
     contemp = x[:, col]
@@ -267,6 +281,11 @@ def add_lag(x, col=None, lags=1, drop=False, insert=True):
     else:
         if insert < 0:  # handle negative index
             insert = x.shape[1] + insert + 1
+            if insert < 0:
+                raise ValueError(
+                    f"insert must be at least -{x.shape[1] + 1} for x with "
+                    f"{x.shape[1]} column(s)"
+                )
         if insert > x.shape[1]:
             insert = x.shape[1]
 
@@ -645,6 +664,11 @@ def lagmat2ds(x, maxlag0, maxlagex=None, dropex=0, trim="forward", use_pandas=Fa
     Notes
     -----
     Inefficient implementation for unequal lags, implemented for convenience.
+
+    .. versionchanged:: 0.16.0
+
+       A negative `maxlag0`, `maxlagex` or `dropex` raises a ValueError. The
+       columns were then counted from the end.
     """
     maxlag0 = int_like(maxlag0, "maxlag0", bool_deprecated="numpy")
     maxlagex = int_like(maxlagex, "maxlagex", optional=True, bool_deprecated="numpy")
@@ -656,6 +680,14 @@ def lagmat2ds(x, maxlag0, maxlagex=None, dropex=0, trim="forward", use_pandas=Fa
     )
     if maxlagex is None:
         maxlagex = maxlag0
+    # negative values were used to slice the columns from the end
+    for name, value in (
+        ("maxlag0", maxlag0),
+        ("maxlagex", maxlagex),
+        ("dropex", dropex),
+    ):
+        if value < 0:
+            raise ValueError(f"{name} must be non-negative, got {value}")
     maxlag = max(maxlag0, maxlagex)
     is_pandas = _is_using_pandas(x, None)
 
