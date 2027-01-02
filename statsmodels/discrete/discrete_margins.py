@@ -628,9 +628,18 @@ def margeff_cov_params(
         try:
             jacobian_mat = approx_fprime_cs(params, func, args=(exog, method))
         except TypeError:  # norm.cdf does not take complex values
-            from statsmodels.tools.numdiff import approx_fprime
+            from statsmodels.tools.numdiff import EPS, approx_fprime
 
-            jacobian_mat = approx_fprime(params, func, args=(exog, method))
+            # The default step, EPS**0.5 * max(abs(params), 0.1), is too large
+            # for a small parameter of a regressor with large values. The
+            # standard error of such a parameter is very small. A parameter
+            # that is fixed has a standard error of 0 or nan.
+            bse = np.sqrt(np.abs(np.diag(cov_params)))
+            floor = np.where(bse > 0, np.minimum(1000 * bse, 0.1), 0.1)
+            epsilon = EPS**0.5 * np.maximum(np.abs(params), floor)
+            jacobian_mat = approx_fprime(
+                params, func, epsilon=epsilon, args=(exog, method)
+            )
         if at != "overall":
             jacobian_mat = jacobian_mat.squeeze()  # exog was 2d row vector
         if dummy_ind is not None:

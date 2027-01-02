@@ -13,6 +13,7 @@ import numpy as np
 from scipy import stats
 from scipy.special import comb
 
+from statsmodels._deprecated_names import NO_PUBLIC_VALIDATION, deprecated_getattr
 from statsmodels.stats import runs as _runs
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
@@ -230,6 +231,22 @@ _DEPRECATED = {
 del TotalRunsProb, RunsProb, median_test_ksample
 
 
+# Names that statsmodels 0.15 had, deprecated until 0.18
+_removed_name = deprecated_getattr(
+    __name__,
+    {
+        "array_like": (
+            "statsmodels.tools._validation.validation:array_like",
+            NO_PUBLIC_VALIDATION,
+        ),
+        "string_like": (
+            "statsmodels.tools._validation.validation:string_like",
+            NO_PUBLIC_VALIDATION,
+        ),
+    },
+)
+
+
 def __getattr__(name):
     if name in _MOVED:
         obj = getattr(_runs, name)
@@ -253,6 +270,6 @@ def __getattr__(name):
                 f"{replacement} instead."
             )
     else:
-        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+        return _removed_name(name)
     warnings.warn(msg, FutureWarning, stacklevel=_stacklevel_outside_statsmodels())
     return obj

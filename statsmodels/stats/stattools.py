@@ -99,7 +99,7 @@ def omni_normtest(resids, axis=0):
        statistic and p-value used to be returned.
     """
     resids = array_like(resids, "resids", dtype=np.floating, mindim=0)
-    axis = int_like(axis, "axis", optional=False)
+    axis = int_like(axis, "axis", optional=False, bool_deprecated=True)
     if axis >= resids.ndim or axis < -resids.ndim:
         # an out-of-range axis used to leak a bare IndexError from the
         # shape lookup instead of naming the problem

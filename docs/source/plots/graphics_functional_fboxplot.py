@@ -25,7 +25,7 @@ fig = plt.figure()
 ax = fig.add_subplot(111)
 res = sm.graphics.fboxplot(
     data.raw_data.iloc[:, 1:],
-    wfactor=2.58,
+    factor=0.79,
     labels=data.raw_data.iloc[:, 0].astype(int),
     ax=ax,
 )

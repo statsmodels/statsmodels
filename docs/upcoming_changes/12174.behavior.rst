@@ -2,7 +2,9 @@
   table, and ``crit3`` also for a sample size outside of it; ``crit`` raised
   and ``crit3`` returned extrapolated values. :pr:`12174`
 - ``min_nobs`` of ``TableDist`` defaults to ``max_nobs``, so that ``max_nobs``
-  alone moves the switch to the asymptotic critical values, and ``min_nobs >
-  max_nobs`` raises ValueError. :pr:`12174`
+  alone moves the switch to the asymptotic critical values. Without
+  ``asymptotic``, a sample size between ``max_nobs`` and ``max(size)`` uses the
+  table with a FutureWarning, and ``min_nobs > max_nobs`` gives a
+  FutureWarning; both will raise ValueError in statsmodels 0.18. :pr:`12174`
 - ``TableDist.prob`` returns an array for a one-element array ``x`` also
   outside of the tabulated range, where it returned a float. :pr:`12174`

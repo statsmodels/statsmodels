@@ -2,4 +2,6 @@
   between-study variance of 0 when the iteration started above the solution of
   the estimating equation or stopped just below it, for example with a small
   ``atol``. It now returns the solution. A negative ``tau2_start`` raises a
-  ``ValueError``. :issue:`12144`, :pr:`12145`
+  ``ValueError``; one that is smaller in absolute value than every variance
+  starts at 0 with a ``FutureWarning`` and will raise a ``ValueError`` in
+  statsmodels 0.18. :issue:`12144`, :pr:`12145`

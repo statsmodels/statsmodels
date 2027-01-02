@@ -213,7 +213,7 @@ count1, nobs1, count2, nobs2 = df_12y.values.T
 dta = df_12y.values.T
 
 
-eff, var_eff = effectsize_2proportions(*dta, statistic="rd")
+eff, var_eff = effectsize_2proportions(*dta, statistic="diff")
 
 
 eff, var_eff
@@ -240,7 +240,7 @@ dta_c.T[1, 0] = 22
 dta_c.T
 
 
-eff, var_eff = effectsize_2proportions(*dta_c, statistic="rd")
+eff, var_eff = effectsize_2proportions(*dta_c, statistic="diff")
 res5 = combine_effects(
     eff, var_eff, method_re="iterated", use_t=False
 )  # , row_names=rownames)
@@ -269,7 +269,7 @@ fig.set_figwidth(6)
 # analysis with fixed and with HKSJ/WLS scale
 
 
-eff, var_eff = effectsize_2proportions(*dta_c, statistic="or")
+eff, var_eff = effectsize_2proportions(*dta_c, statistic="odds-ratio")
 res = combine_effects(eff, var_eff, method_re="chi2", use_t=False)
 res_frame = res.summary_frame()
 print(res_frame.iloc[-4:])

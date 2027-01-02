@@ -913,6 +913,53 @@ def test_int_like_deprecated(name, value, expected, strict_too):
             int_like(value, "nlags", strict=True)
 
 
+BOOLS = [
+    ("bool", True, 1),
+    ("False", False, 0),
+    ("np.bool_", np.True_, 1),
+    ("0-d bool array", np.array(True), 1),
+    ("bool Series", pd.Series([True]), 1),
+    ("bool array", np.array([False]), 0),
+]
+
+
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize("name, value, expected", BOOLS, ids=_ids(BOOLS))
+def test_int_like_bool_deprecated(name, value, expected, strict):
+    match = (
+        rf"Passing nlags of type {type(value).__name__} is deprecated and will "
+        rf"raise a TypeError in statsmodels 0\.18\. Pass nlags={expected} as"
+    )
+    with pytest.warns(FutureWarning, match=match):
+        converted = int_like(value, "nlags", strict=strict, bool_deprecated=True)
+    assert type(converted) is int
+    assert converted == expected
+    # is_int_like does not accept the deprecated values
+    assert is_int_like(value, strict=strict) is False
+
+
+@pytest.mark.parametrize("name, value, expected", BOOLS, ids=_ids(BOOLS))
+def test_int_like_numpy_bool_deprecated(name, value, expected):
+    # "numpy" is for the arguments where statsmodels 0.15 rejected a Python bool
+    if isinstance(value, bool):
+        with pytest.raises(TypeError, match="nlags must be integer_like"):
+            int_like(value, "nlags", bool_deprecated="numpy")
+        return
+    with pytest.warns(FutureWarning, match="Passing nlags of type"):
+        converted = int_like(value, "nlags", bool_deprecated="numpy")
+    assert type(converted) is int
+    assert converted == expected
+
+
+def test_int_like_bool_deprecated_other_values():
+    # only bools are affected
+    assert int_like(3, "value", bool_deprecated=True) == 3
+    with pytest.raises(TypeError, match="value must be integer_like"):
+        int_like(3.5, "value", bool_deprecated=True)
+    with pytest.raises(TypeError, match="value must be integer_like"):
+        int_like(np.array([True, False]), "value", bool_deprecated=True)
+
+
 def test_int_like_none():
     assert int_like(None, "value", optional=True) is None
     assert int_like(None, "value", optional=True, strict=True) is None

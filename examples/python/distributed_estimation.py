@@ -117,5 +117,5 @@ naive_OLS_unreg_mod = DistributedModel(
     results_class=DistributedResults,
 )
 naive_OLS_unreg_params = naive_OLS_unreg_mod.fit(
-    zip(_endog_gen(y, m), _exog_gen(X, m), strict=False), fit_kwds={"alpha": 0.2}
+    zip(_endog_gen(y, m), _exog_gen(X, m), strict=False)
 )

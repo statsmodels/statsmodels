@@ -1,0 +1,5 @@
+- ``Poisson.fit`` has better default starting parameters for large regressors,
+  such as calendar years or incomes in dollars. Fits could fail, or stop far
+  below the maximum of the likelihood while reporting convergence. Other count
+  models that start at the Poisson estimates also change for such data.
+  :pr:`12803`

@@ -78,9 +78,11 @@ ax.legend(loc="best")
 # Using formulas can make both estimation and prediction a lot easier
 
 
+import pandas as pd
+
 from statsmodels.formula.api import ols
 
-data = {"x1": x1, "y": y}
+data = pd.DataFrame({"x1": x1, "y": y})
 
 res = ols("y ~ x1 + np.sin(x1) + I((x1-5)**2)", data=data).fit()
 
@@ -96,4 +98,4 @@ res.params
 # right-hand side variables automatically
 
 
-res.predict(exog=dict(x1=x1n))
+res.predict(exog=pd.DataFrame({"x1": x1n}))

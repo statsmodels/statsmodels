@@ -3,4 +3,6 @@
   ``title`` that is not a str, and for items of ``gleft`` or
   ``gright`` that are not (label, value) pairs or whose label is
   not a str. These failed with unrelated errors, some only when
-  the table was printed. :pr:`11480`
+  the table was printed. False and other false numbers as ``title``, which
+  gave a table without a title, give a ``FutureWarning`` and will raise in
+  statsmodels 0.18. :pr:`11480`

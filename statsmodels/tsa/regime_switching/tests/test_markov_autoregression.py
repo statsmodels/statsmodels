@@ -16,7 +16,10 @@ from scipy.special import logsumexp
 
 from statsmodels.tools import add_constant
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tsa.regime_switching import markov_autoregression
+from statsmodels.tsa.regime_switching import (
+    markov_autoregression,
+    markov_regression,
+)
 from statsmodels.tsa.regime_switching.tests.test_markov_regression import mumpspc
 
 current_path = Path(__file__).resolve().parent
@@ -1850,7 +1853,7 @@ def test_predict_conditional_zero_probability():
     assert_allclose(unconditional, (joint * means).sum(axis=(0, 1)), rtol=1e-12)
 
 
-@pytest.mark.parametrize("order", [0, -1])
+@pytest.mark.parametrize("order", [-1])
 @pytest.mark.parametrize("switching_ar", [True, False, []])
 def test_order_below_one(order, switching_ar):
     # An autoregression needs at least one lag
@@ -1859,6 +1862,34 @@ def test_order_below_one(order, switching_ar):
         markov_autoregression.MarkovAutoregression(
             endog, k_regimes=2, order=order, switching_ar=switching_ar
         )
+
+
+@pytest.mark.parametrize("dates", [False, True])
+@pytest.mark.parametrize("switching_ar", [True, []])
+def test_order_zero_deprecated(dates, switching_ar):
+    # Without autoregressive lags the model is MarkovRegression. fit fails
+    endog, _ = two_regime_ar_data()
+    if dates:
+        index = pd.date_range("2000-01-01", periods=len(endog), freq="MS")
+        endog = pd.Series(endog, index=index)
+    with pytest.warns(FutureWarning, match="order=0 is deprecated"):
+        mod = markov_autoregression.MarkovAutoregression(
+            endog, k_regimes=2, order=0, switching_ar=switching_ar
+        )
+    ref = markov_regression.MarkovRegression(endog, k_regimes=2)
+    params = ref.start_params
+    assert_allclose(mod.loglike(params), ref.loglike(params), rtol=1e-12)
+    assert_allclose(mod.filter(params).llf, ref.filter(params).llf, rtol=1e-12)
+    res, res_ref = mod.smooth(params), ref.smooth(params)
+    assert_allclose(
+        res.smoothed_marginal_probabilities,
+        res_ref.smoothed_marginal_probabilities,
+        atol=1e-12,
+    )
+    assert_allclose(res.predict(), res_ref.predict(), rtol=1e-12)
+    assert_allclose(res.resid, res_ref.resid, atol=1e-12)
+    with pytest.raises(ValueError, match="Companion matrix"):
+        mod.fit()
 
 
 def msar_reference_loglikeobs(endog, mu, phi, sigma2, transition, order):

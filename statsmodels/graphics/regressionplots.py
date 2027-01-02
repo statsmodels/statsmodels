@@ -22,6 +22,7 @@ import pandas as pd
 from scipy import stats
 from scipy.stats import chi2
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.genmod.generalized_estimating_equations import GEE
 from statsmodels.genmod.generalized_linear_model import GLM
@@ -205,6 +206,12 @@ def plot_fit(results, exog_idx, y_true=None, ax=None, vlines=True, **kwargs):
         Name or index of regressor in exog matrix.
     y_true : array_like, optional
         If this is not None, then the array is added to the plot.
+
+        .. deprecated:: 0.16.0
+
+           A 2-d `y_true` with several columns, each drawn as a line, gives a
+           ``FutureWarning``. It will raise a ``ValueError`` in statsmodels
+           0.18.
     ax : AxesSubplot, optional
         If given, this subplot is used to plot in instead of a new figure being
         created.
@@ -259,7 +266,20 @@ def plot_fit(results, exog_idx, y_true=None, ax=None, vlines=True, **kwargs):
 
     # maybe add option for wendog, wexog
     y = results.model.endog
-    y_true = array_like(y_true, "y_true", ndim=1, shape=(len(y),), optional=True)
+    shape = np.shape(y_true)
+    if len(shape) == 2 and shape[0] == len(y) and shape[1] > 1:
+        warnings.warn(
+            "A 2-d y_true with several columns is deprecated and will raise a "
+            "ValueError in statsmodels 0.18. Each column is drawn as a line of "
+            "true values. Plot the other columns on the returned axes.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        y_true = array_like(y_true, "y_true", ndim=2)
+    else:
+        y_true = array_like(
+            y_true, "y_true", ndim=1, shape=(len(y),), optional=True
+        )
     x1 = results.model.exog[:, exog_idx]
     x1_argsort = np.argsort(x1)
     y = y[x1_argsort]
@@ -1004,6 +1024,11 @@ def abline_plot(
         Data for horizontal lines on the y-axis.
     vert : float or array_like, optional
         Data for vertical lines on the x-axis.
+
+        .. deprecated:: 0.16.0
+
+           An empty string as `horiz` or `vert` gives a ``FutureWarning`` and
+           draws no line. It will raise a ``ValueError`` in statsmodels 0.18.
     model_results : statsmodels results instance, optional
         Any object that has a two-value `params` attribute. Assumed that it
         is (intercept, slope).
@@ -1035,6 +1060,22 @@ def abline_plot(
 
     .. plot:: plots/graphics_regression_abline.py
     """
+    # 0.15.0 tested the truth of horiz and vert, so "" drew no line
+    empty = [
+        name
+        for name, value in (("horiz", horiz), ("vert", vert))
+        if isinstance(value, str) and not value
+    ]
+    if empty:
+        warnings.warn(
+            f"An empty string as {' and '.join(empty)} is deprecated and will "
+            "raise a ValueError in statsmodels 0.18. No line is drawn. Pass "
+            "None instead.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        horiz = None if "horiz" in empty else horiz
+        vert = None if "vert" in empty else vert
     horiz = array_like(horiz, "horiz", ndim=1, optional=True)
     vert = array_like(vert, "vert", ndim=1, optional=True)
     if ax is not None:  # get axis limits first thing, do not change these
@@ -1641,3 +1682,19 @@ def added_variable_resids(
     focus_exog_resid = lm_results.resid
 
     return endog_resid, focus_exog_resid
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "wls_prediction_std": (
+            "statsmodels.sandbox.regression.predstd:wls_prediction_std",
+            (
+                "Use `from statsmodels.sandbox.regression.predstd import "
+                "wls_prediction_std` instead. wls_prediction_std is deprecated "
+                "itself; use the get_prediction method of the results."
+            ),
+        ),
+    },
+)

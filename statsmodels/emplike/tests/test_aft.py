@@ -256,6 +256,15 @@ class Test_AFTModel(GenRes):
         assert_almost_equal(res, self.res2.test_joint, decimal=4)
 
     @pytest.mark.thread_unsafe("Reuses the same emplikeAFT result object")
+    @pytest.mark.parametrize("param_nums", [[True, True], np.array([True, True])])
+    def test_beta_full_mask_deprecated(self, param_nums):
+        with pytest.warns(FutureWarning, match="bool mask as param_nums") as rec:
+            res = self.res1.test_beta([3.5, -0.035], param_nums)
+        assert rec[0].filename == __file__
+        assert_allclose(res, self.res1.test_beta([3.5, -0.035], [0, 1]), rtol=1e-12)
+        assert_almost_equal(res, self.res2.test_joint, decimal=4)
+
+    @pytest.mark.thread_unsafe("Reuses the same emplikeAFT result object")
     @pytest.mark.parametrize(
         ("kwargs", "error", "match"),
         [

@@ -16,6 +16,7 @@ import statsmodels.api as sm
 from statsmodels.robust import scale
 import statsmodels.robust.norms as rnorms
 from statsmodels.robust.scale import mad, scale_tau
+from statsmodels.tools._testing import is_python_float
 
 from .results.results_robust_r import results_r
 
@@ -275,9 +276,17 @@ class TestIqrAxes:
         assert_equal(np.shape(result), np.shape(expected))
         assert_allclose(result, expected, rtol=1e-14)
 
+    @pytest.mark.parametrize("axis", [False, True, np.True_])
+    def test_bool_axis_deprecated(self, axis):
+        values = np.arange(24.0).reshape(2, 3, 4)
+        with pytest.warns(FutureWarning, match="axis of type bool") as rec:
+            result = scale.iqr(values, c=1, axis=axis)
+        assert rec[0].filename == __file__
+        assert_equal(result, scale.iqr(values, c=1, axis=int(axis)))
+
     @pytest.mark.parametrize(
         "axis",
-        [1.0, np.float64(2.0), "0", True, np.True_, (0, 1.0), (0, "a"), [[0, 1]]],
+        [1.0, np.float64(2.0), "0", (0, 1.0), (0, "a"), [[0, 1]]],
     )
     @pytest.mark.parametrize("values", [np.arange(24.0).reshape(2, 3, 4), np.empty(0)])
     def test_invalid_axis_type(self, values, axis):
@@ -295,7 +304,7 @@ class TestIqrAxes:
     def test_scalar_shape_contract(self, axis):
         # [0, 1, 2, 3, 4, 5] has Q1 = 1.25 and Q3 = 3.75.
         result = scale.iqr(np.arange(6.0), c=1, axis=axis)
-        assert type(result) is float
+        assert is_python_float(result)
         assert_allclose(result, 2.5, rtol=1e-14)
 
     @pytest.mark.parametrize("axis, shape", [(None, ()), (0, (3,)), (-1, (0,))])

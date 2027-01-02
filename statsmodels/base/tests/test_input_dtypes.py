@@ -409,8 +409,8 @@ def test_fboxplot_float64_frame(close_figures):
 
     rng = np.random.default_rng(21)
     data = pd.DataFrame(rng.standard_normal((20, 12)))
-    control = fboxplot(data.to_numpy())
-    result = fboxplot(data.astype("Float64"))
+    control = fboxplot(data.to_numpy(), factor=1.5)
+    result = fboxplot(data.astype("Float64"), factor=1.5)
     assert_allclose(result[1], control[1], **TOL)
     assert_allclose(result[2], control[2])
     assert_allclose(result[3], control[3])

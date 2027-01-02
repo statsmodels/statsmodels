@@ -1786,6 +1786,9 @@ class FilterResults(FrozenRepresentation):
        A concentrated scale is computed if the last observation identifies the
        last diffuse state. It was NaN.
     """
+    # the value for results pickled by statsmodels 0.15, which lack it
+    _nobs_diffuse_finite = 0
+
     _filter_attributes = [
         "filter_method", "inversion_method", "stability_method",
         "conserve_memory", "filter_timing", "tolerance", "loglikelihood_burn",

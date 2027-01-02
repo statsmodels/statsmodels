@@ -1,4 +1,5 @@
 """(West) German interest and inflation rate 1972-1998"""
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.datasets import utils as du
 
 __docformat__ = "restructuredtext"
@@ -84,3 +85,24 @@ def _get_data():
 
 def __str__():
     return "e6"
+
+
+# Constants of statsmodels 0.15, deprecated
+_variable_names = ["Dp", "R"]
+# 1 for a first observation in the second quarter, 0 for the first
+_first_season = 1
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "first_season": (
+            "statsmodels.datasets.interest_inflation.data:_first_season",
+            "Use 1, the second quarter in which the data start, instead.",
+        ),
+        "variable_names": (
+            "statsmodels.datasets.interest_inflation.data:_variable_names",
+            'Use ["Dp", "R"] instead.',
+        ),
+    },
+)

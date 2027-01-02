@@ -11,4 +11,4 @@ dates = pd.to_datetime(
 
 dta.index = dates.to_period("Q")
 dta.name = "temp"
-fig = sm.graphics.tsa.quarter_plot(dta)
+fig = sm.graphics.tsa.quarter_plot(dta, ylabel="temp")
