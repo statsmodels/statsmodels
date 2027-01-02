@@ -1,0 +1,5 @@
+- The detailed revision tables of ``news``, ``revision_details_by_impact`` and
+  ``revision_details_by_update``, were computed from the values of other
+  periods if ``revisions_details_start`` was a period without a revision after
+  the first revision. The grouped impact of all prior revisions absorbed the
+  difference. :pr:`12751`

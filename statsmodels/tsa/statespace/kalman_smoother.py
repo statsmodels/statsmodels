@@ -1648,7 +1648,9 @@ class SmootherResults(FilterResults):
                 revised_j, revised_p = zip(*[
                     s for s in revisions_ix
                     if s[0] >= revisions_details_start], strict=True)
-                ix_j = revised_j - revised_j[0]
+                # The weights and revisions start at revisions_details_start,
+                # which need not be a period with a revision
+                ix_j = np.array(revised_j) - revisions_details_start
                 # Shape is: t, k, j * p
                 # Note: have to transpose first so that the two advanced
                 # indexes are next to each other, so that "the dimensions from
