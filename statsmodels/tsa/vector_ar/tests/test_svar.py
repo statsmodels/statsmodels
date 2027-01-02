@@ -20,6 +20,7 @@ from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     HessianInversionWarning,
     MissingDataError,
+    SingularMatrixWarning,
 )
 from statsmodels.tools.testing import warns_or_none
 from statsmodels.tsa.vector_ar.hypothesis_test_results import ErrorBand
@@ -204,6 +205,37 @@ def test_oneparam():
 
     # regression number
     assert_allclose(results.A[0, 1], -0.075818, atol=1e-5)
+
+
+# sigma_u is singular, so the likelihood has no maximum
+@pytest.mark.filterwarnings("ignore:Maximum Likelihood optimization")
+@pytest.mark.parametrize("third", ["copy", "sum"])
+def test_svar_collinear_variables_warns(third):
+    # As VAR.fit, whose reduced form the SVAR has
+    y = np.random.default_rng(5120).standard_normal((80, 2))
+    extra = y[:, 0] if third == "copy" else y.sum(1)
+    y = np.column_stack((y, extra))
+    mask = np.array([["E", 0, 0], ["E", "E", 0], ["E", "E", "E"]])
+    model = SVAR(y, svar_type="A", A=mask)
+    # override, since sigma_u is singular
+    with pytest.warns(SingularMatrixWarning, match="rank-deficient") as record:
+        res = model.fit(maxlags=1, override=True, maxiter=5)
+    assert record[0].filename == __file__
+    with pytest.warns(SingularMatrixWarning):
+        var_res = VAR(y).fit(1)
+    assert_allclose(res.params, var_res.params, rtol=1e-8, atol=1e-10)
+
+
+def test_svar_results_do_not_depend_on_units():
+    rng = np.random.default_rng(3)
+    level = np.exp(np.cumsum(0.005 + 0.01 * rng.standard_normal(200)))
+    y = np.column_stack([level, 0.03 + 0.001 * rng.standard_normal(200)])
+    y = y * np.array([1e13, 1.0])
+    mask = np.array([[1, 0], ["E", 1]], dtype=object)
+    res = SVAR(y, svar_type="A", A=mask).fit(maxlags=2, solver="bfgs")
+    var_res = VAR(y).fit(2)
+    assert_allclose(res.params, var_res.params, rtol=1e-8)
+    assert_allclose(res.sigma_u, var_res.sigma_u, rtol=1e-8)
 
 
 def test_invalid_svar_type_raises():

@@ -834,6 +834,45 @@ def test_var_fit_full_rank_does_not_warn():
     assert len(singular) == 0
 
 
+@pytest.mark.parametrize("trend", ["c", "ct"])
+def test_var_results_do_not_depend_on_units(trend):
+    # A level of the order of 1e13, such as GDP in dollars, next to a rate.
+    # Without scaling the columns, the rank rule dropped a direction of the
+    # full rank design
+    rng = np.random.default_rng(3)
+    level = np.exp(np.cumsum(0.005 + 0.01 * rng.standard_normal(200)))
+    y = np.column_stack([level, 0.03 + 0.001 * rng.standard_normal(200)])
+    scale = np.array([1e13, 1.0])
+    base = VAR(y).fit(2, trend=trend)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", SingularMatrixWarning)
+        res = VAR(y * scale).fit(2, trend=trend)
+    k_trend = len(trend)
+    ratio = np.vstack(
+        [np.tile(scale, (k_trend, 1))] + [np.outer(1 / scale, scale)] * 2
+    )
+    assert_allclose(res.params, base.params * ratio, rtol=1e-8)
+    assert_allclose(res.stderr, base.stderr * ratio, rtol=1e-8)
+    assert_allclose(res.sigma_u, base.sigma_u * np.outer(scale, scale), rtol=1e-8)
+    for caused, causing in ((0, 1), (1, 0)):
+        assert_allclose(
+            res.test_causality(caused, causing).test_statistic,
+            base.test_causality(caused, causing).test_statistic,
+            rtol=1e-8,
+        )
+
+
+def test_var_stderr_redundant_exog():
+    # exog repeats the constant: the lags have the standard errors of the
+    # model without it, up to the degrees of freedom
+    y = np.random.default_rng(6).standard_normal((100, 2))
+    with pytest.warns(SingularMatrixWarning, match="rank-deficient"):
+        res = VAR(y, exog=np.ones((100, 1))).fit(1)
+    base = VAR(y).fit(1)
+    factor = np.sqrt(base.df_resid / res.df_resid)
+    assert_allclose(res.stderr[2:], base.stderr[1:] * factor, rtol=1e-8)
+
+
 @pytest.mark.parametrize("nobs", [1000, 3000, 6000])
 @pytest.mark.parametrize(
     "trend,expect_singular",
