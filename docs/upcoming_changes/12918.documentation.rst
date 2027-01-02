@@ -1,0 +1,2 @@
+- The docstrings of the plot functions say how to avoid showing a figure twice
+  in a notebook. :issue:`1265`, :pr:`12918`
