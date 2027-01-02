@@ -2338,10 +2338,14 @@ class TestWtdTweediePower2(CheckWtdDuplicationMixin):
         cls.exog_big = np.repeat(cls.exog.values, cls.weight, axis=0)
         link = sm.families.links.Power()
         family_link = sm.families.Tweedie(link=link, var_power=2)
-        cls.res1 = GLM(
-            cls.endog, cls.exog, freq_weights=cls.weight, family=family_link
-        ).fit()
-        cls.res2 = GLM(cls.endog_big, cls.exog_big, family=family_link).fit()
+        with pytest.warns(DomainWarning, match="domain of the Tweedie"):
+            mod1 = GLM(
+                cls.endog, cls.exog, freq_weights=cls.weight, family=family_link
+            )
+        with pytest.warns(DomainWarning, match="domain of the Tweedie"):
+            mod2 = GLM(cls.endog_big, cls.exog_big, family=family_link)
+        cls.res1 = mod1.fit()
+        cls.res2 = mod2.fit()
 
 
 class TestWtdTweediePower15(CheckWtdDuplicationMixin):
@@ -2483,11 +2487,12 @@ class TestTweediePower15(CheckTweedie):
         family_link = sm.families.Tweedie(
             link=sm.families.links.Power(1), var_power=1.5
         )
-        cls.res1 = sm.GLM(
-            endog=cls.data.endog,
-            exog=cls.data.exog[["INCOME", "SOUTH"]],
-            family=family_link,
-        ).fit()
+        with pytest.warns(DomainWarning, match="domain of the Tweedie"):
+            cls.res1 = sm.GLM(
+                endog=cls.data.endog,
+                exog=cls.data.exog[["INCOME", "SOUTH"]],
+                family=family_link,
+            ).fit()
         cls.res2 = CpunishTweediePower15()
 
 
@@ -2502,11 +2507,12 @@ class TestTweediePower2(CheckTweedie):
         family_link = sm.families.Tweedie(
             link=sm.families.links.Power(1), var_power=2.0
         )
-        cls.res1 = sm.GLM(
-            endog=cls.data.endog,
-            exog=cls.data.exog[["INCOME", "SOUTH"]],
-            family=family_link,
-        ).fit()
+        with pytest.warns(DomainWarning, match="domain of the Tweedie"):
+            cls.res1 = sm.GLM(
+                endog=cls.data.endog,
+                exog=cls.data.exog[["INCOME", "SOUTH"]],
+                family=family_link,
+            ).fit()
         cls.res2 = CpunishTweediePower2()
 
 

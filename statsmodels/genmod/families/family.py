@@ -1920,6 +1920,12 @@ class Tweedie(Family):
        ``loglike_obs`` and ``loglike`` convert integer and boolean `endog` and
        `var_weights` to double. With ``eql=True`` the log of int8 and uint8 `endog` was
        half precision.
+
+    .. versionchanged:: 0.16.0
+
+       A model with the identity link, ``Identity()`` or ``Power(power=1)``,
+       gives a ``DomainWarning``, since its means can be negative, unless
+       `var_power` is 0.
     """
 
     links = [L.Log, L.Power]
@@ -1938,6 +1944,10 @@ class Tweedie(Family):
         super().__init__(
             link=link, variance=V.Power(power=var_power * 1.0), check_link=check_link
         )
+        # Identity is the Power link with power 1, its means can be negative.
+        # With var_power 0, the normal distribution, that is not a problem
+        if getattr(link, "power", None) == 1 and var_power != 0:
+            self.safe_links = [L.Log]
 
     def _resid_dev(self, endog, mu):
         r"""
