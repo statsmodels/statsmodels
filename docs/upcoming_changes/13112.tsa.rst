@@ -1,0 +1,2 @@
+- ``lagmat`` with ``use_pandas=True`` dropped the lag of a column if another
+  column had the name of that lag, such as ``y`` and ``y.L.1``. :pr:`13112`
