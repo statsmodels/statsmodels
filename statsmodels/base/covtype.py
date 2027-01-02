@@ -320,6 +320,45 @@ def _drop_missing_rows_cov_kwds(model, kwds, cov_type=None):
     return kwds
 
 
+def _check_panel_order(groups, time):
+    """
+    Check that the rows for cov_type "hac-panel" are stacked by panel unit
+
+    Parameters
+    ----------
+    groups : array_like or None
+        The unit of each observation.
+    time : array_like or None
+        The time period of each observation, used if `groups` is None.
+
+    Raises
+    ------
+    ValueError
+        If there are missing values, if the rows of a unit are not in one
+        block, or if the data are stacked by period.
+    """
+    from statsmodels.stats.sandwich_covariance import _check_no_missing
+
+    if groups is not None:
+        groups = np.asarray(groups)
+        _check_no_missing(groups, "groups")
+        n_blocks = 1 + np.count_nonzero(groups[1:] != groups[:-1])
+        if groups.ndim == 1 and n_blocks > len(pd.unique(groups)):
+            raise ValueError(
+                "the rows of a unit in groups are not in one block. Sort the data "
+                "by unit and time, and give every unit its own label."
+            )
+    elif time is not None:
+        time = np.asarray(time)
+        _check_no_missing(time, "time")
+        if np.any(time[1:] == time[:-1]) and not np.any(time[1:] < time[:-1]):
+            raise ValueError(
+                "time has the same value in two consecutive observations and "
+                "never decreases, so the data are stacked by period, not by "
+                "panel unit. Sort the data by unit and time."
+            )
+
+
 def _hac_groupsum_groups(kwds, nobs):
     """
     Return the optional panel units of cov_type "hac-groupsum"
@@ -351,6 +390,9 @@ def _hac_groupsum_groups(kwds, nobs):
             f"groups must have one value for each of the {nobs} observations, "
             f"got {groups.shape[0]} values."
         )
+    from statsmodels.stats.sandwich_covariance import _check_no_missing
+
+    _check_no_missing(groups, "groups")
     return groups
 
 
@@ -664,6 +706,11 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
       specified by group indicators or by increasing time periods. One of
       ``groups`` or ``time`` is required. # TODO: we need more options here
 
+      .. versionchanged:: 0.16.0
+
+         Missing values in ``groups`` or ``time``, and rows that are not
+         stacked by unit, raise a ValueError.
+
       ``groups`` : array_like
         Labels of the panel units
       ``time`` : array_like
@@ -889,6 +936,7 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
 
         res.cov_kwds["time"] = time = kwds.get("time", None)
         res.cov_kwds["groups"] = groups = kwds.get("groups", None)
+        _check_panel_order(groups, time)
         res.cov_kwds["maxlags"] = maxlags = kwds["maxlags"]
         use_correction = kwds.get("use_correction", "hac")
         res.cov_kwds["use_correction"] = use_correction

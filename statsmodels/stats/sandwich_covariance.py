@@ -1098,6 +1098,17 @@ def cov_crosssection_0(results, group):
     return cov
 
 
+def _check_no_missing(values, name):
+    """
+    Raise if labels of clusters, units or time periods have missing values
+    """
+    if np.any(pd.isna(values)):
+        raise ValueError(
+            f"{name} contains missing values, which would be counted as one label. "
+            "Remove these observations from the data."
+        )
+
+
 def _match_rows(results, groups, names, func):
     """
     Pair group or time labels with the observations of the model of results
@@ -1138,6 +1149,10 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
         .. versionchanged:: 0.16.0
            Negative integer labels are accepted with
            ``crv_type="cluster"``. They raised a ValueError.
+
+        .. versionchanged:: 0.16.0
+           Missing values raise a ValueError. The observations with a missing
+           label were one cluster.
     use_correction : bool, optional
         If True (default), apply the small sample correction.
 
@@ -1171,6 +1186,7 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
         lower=False,
     )
     (group,) = _match_rows(results, [group], ["group"], "cov_cluster")
+    _check_no_missing(group, "groups")
 
     xu, hessian_inv, nobs, df_resid = _get_sandwich_arrays(results, cov_type="clu")
 

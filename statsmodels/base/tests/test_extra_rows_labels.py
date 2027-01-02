@@ -455,9 +455,9 @@ def _glm_cluster_bse(data, groups):
     return res.bse
 
 
-def _hac_panel_bse(data, groups):
+def _hac_panel_bse(data, time):
     res = sm.OLS(data["endog"], data["exog"]).fit(
-        cov_type="hac-panel", cov_kwds={"groups": groups, "maxlags": 1}
+        cov_type="hac-panel", cov_kwds={"time": time, "maxlags": 1}
     )
     return res.bse
 
@@ -611,7 +611,10 @@ ROW_CASES = {
         ),
         _cluster_bse,
     ),
-    "OLS-cov_kwds-hac-panel": (lambda d: d["groups"], _hac_panel_bse),
+    "OLS-cov_kwds-hac-panel": (
+        lambda d: pd.Series(np.tile(np.arange(4), NOBS // 4), index=LABELS),
+        _hac_panel_bse,
+    ),
     "OLS-cov_kwds-time": (
         lambda d: pd.Series(np.tile(np.arange(4), NOBS // 4), index=LABELS),
         _hac_groupsum_bse,

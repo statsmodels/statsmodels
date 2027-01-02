@@ -4262,6 +4262,11 @@ class RegressionResults(base.LikelihoodModelResults):
           specified by group indicators or by increasing time periods. One of
           ``groups`` or ``time`` is required.
 
+          .. versionchanged:: 0.16.0
+
+             Missing values in ``groups`` or ``time``, and rows that are not
+             stacked by unit, raise a ValueError.
+
           ``groups`` : array_like of int
             indicator for groups
           ``time`` : array_like of int
@@ -4305,6 +4310,7 @@ class RegressionResults(base.LikelihoodModelResults):
         """
         from statsmodels.base.covtype import (
             _ROBUST_COV_KWDS,
+            _check_panel_order,
             _drop_missing_rows_cov_kwds,
             _hac_groupsum_groups,
             _hac_groupsum_n_groups,
@@ -4456,6 +4462,7 @@ class RegressionResults(base.LikelihoodModelResults):
 
             res.cov_kwds["time"] = time = kwargs.get("time", None)
             res.cov_kwds["groups"] = groups = kwargs.get("groups", None)
+            _check_panel_order(groups, time)
             res.cov_kwds["maxlags"] = maxlags = kwargs["maxlags"]
             use_correction = kwargs.get("use_correction", "hac")
             res.cov_kwds["use_correction"] = use_correction
