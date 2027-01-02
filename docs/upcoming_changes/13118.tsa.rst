@@ -1,0 +1,2 @@
+- ``x13_arima_analysis`` and ``x13_arima_select_order`` gave X-13 a wrong start
+  date for a ``PeriodIndex`` of fiscal quarters, such as ``Q-MAR``. :pr:`13118`

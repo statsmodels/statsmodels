@@ -413,6 +413,17 @@ def test_x12path_case_and_path(kind, tmp_path, monkeypatch):
     )
 
 
+@pytest.mark.parametrize("freq", ["Q-DEC", "Q-MAR", "Q-SEP"])
+def test_period_index_fiscal_quarters(freq):
+    # X-13 takes calendar quarters, the first one is the last of 2000
+    index = pd.period_range(start="2000-10-15", periods=24, freq=freq)
+    endog = pd.Series(np.arange(1.0, 25.0), index=index)
+
+    spec = x13_arima_analysis(endog, speconly=True)
+
+    assert "start=2000.4\n" in spec
+
+
 def test_object_index_of_dates_quarterly():
     # An object index of datetime.date gives the results of the PeriodIndex of
     # the same quarters, with the index of endog
