@@ -1345,3 +1345,145 @@ def test_fdr_gbs_pvalue_one_no_warning(pvals, expected_adjusted, expected_reject
         reject, adjusted, _, _ = multipletests(pvals, method="fdr_gbs")
     assert_equal(reject, expected_reject)
     assert_allclose(adjusted, expected_adjusted, rtol=1e-15, atol=0)
+
+
+def _hommel_reference(pvals_sorted):
+    expected = pvals_sorted.copy()
+    for m in range(len(pvals_sorted), 1, -1):
+        c = np.min(m * pvals_sorted[-m:] / np.arange(1, m + 1.0))
+        expected[-m:] = np.maximum(expected[-m:], c)
+        expected[:-m] = np.maximum(
+            expected[:-m], np.minimum(m * pvals_sorted[:-m], c)
+        )
+    return expected
+
+
+@pytest.mark.parametrize(
+    "case", ["ties", "linear", "near_linear", "random", "tiny"]
+)
+def test_hommel_partition_minima(case):
+    from statsmodels.stats import multitest
+
+    p = np.random.default_rng(917).random(512)
+    if case == "ties":
+        p = np.round(p, 2)
+    elif case == "linear":
+        p = np.arange(1, 513) / 512
+    elif case == "near_linear":
+        p = np.arange(1, 513) / 512
+        p[0] *= 0.999999
+    elif case == "tiny":
+        p[:4] = [0, 1e-310, 1e-300, 1e-150]
+    p.sort()
+    expected = _hommel_reference(p)
+    fast = multitest._hommel_adjusted(p)
+    assert fast is not None
+    assert_equal(fast, expected)
+    rejected, adjusted, _, _ = multipletests(p, method="ho", is_sorted=True)
+    assert_equal(adjusted, expected)
+    assert_equal(rejected, expected <= 0.05)
+
+
+@pytest.mark.parametrize("returnsorted", [False, True])
+def test_hommel_fast_path_threshold_sorting_and_alpha(returnsorted, monkeypatch):
+    from statsmodels.stats import multitest
+
+    rng = np.random.default_rng(2027)
+    calls = []
+    orig = multitest._hommel_adjusted
+
+    def spy(pvals):
+        res = orig(pvals)
+        calls.append((len(pvals), res is not None))
+        return res
+
+    monkeypatch.setattr(multitest, "_hommel_adjusted", spy)
+
+    # Below threshold (n=255): fast path is not invoked.
+    p_small = np.sort(rng.random(255))
+    rej_s, adj_s, _, _ = multipletests(
+        p_small, method="hommel", is_sorted=True, returnsorted=returnsorted
+    )
+    assert calls == []
+    assert_equal(adj_s, _hommel_reference(p_small))
+    assert_equal(rej_s, adj_s <= 0.05)
+
+    # At threshold (n=256) with shuffled input: fast path succeeds and matches.
+    p_unsorted = rng.random(256)
+    sort_idx = np.argsort(p_unsorted)
+    exp_sorted = _hommel_reference(p_unsorted[sort_idx])
+    if returnsorted:
+        expected = exp_sorted
+    else:
+        expected = np.empty_like(exp_sorted)
+        expected[sort_idx] = exp_sorted
+
+    mid_alpha = float(exp_sorted[128])
+    for alpha in (
+        np.nextafter(mid_alpha, 0.0),
+        mid_alpha,
+        np.nextafter(mid_alpha, 1.0),
+    ):
+        if not 0.0 < alpha < 1.0:
+            continue
+        calls.clear()
+        rej, adj, _, _ = multipletests(
+            p_unsorted,
+            alpha=alpha,
+            method="hommel",
+            is_sorted=False,
+            returnsorted=returnsorted,
+        )
+        assert calls == [(256, True)]
+        assert_equal(adj, expected)
+        assert_equal(rej, expected <= alpha)
+
+
+def test_hommel_fallback_guards(monkeypatch):
+    from statsmodels.stats import multitest
+
+    rng = np.random.default_rng(73)
+    base = np.sort(rng.random(300))
+
+    # 1. Explicit None return from _hommel_adjusted falls back cleanly.
+    monkeypatch.setattr(multitest, "_hommel_adjusted", lambda pvals: None)
+    rej, adj, _, _ = multipletests(base, method="hommel", is_sorted=True)
+    expected = _hommel_reference(base)
+    assert_equal(adj, expected)
+    assert_equal(rej, expected <= 0.05)
+    monkeypatch.undo()
+
+    # 2. Guarded edge inputs bypass fast path and match quadratic reference.
+    p_nan = base.copy()
+    p_nan[150] = np.nan
+    p_neg0 = base.copy()
+    p_neg0[0] = -0.0
+    p_unsorted_claimed = base.copy()
+    p_unsorted_claimed[10], p_unsorted_claimed[20] = (
+        p_unsorted_claimed[20],
+        p_unsorted_claimed[10],
+    )
+
+    calls = []
+    orig = multitest._hommel_adjusted
+
+    def spy(pvals):
+        calls.append(len(pvals))
+        return orig(pvals)
+
+    monkeypatch.setattr(multitest, "_hommel_adjusted", spy)
+    for arr in (p_nan, p_neg0, p_unsorted_claimed):
+        calls.clear()
+        rej, adj, _, _ = multipletests(arr, method="hommel", is_sorted=True)
+        assert calls == []
+        exp = _hommel_reference(arr)
+        assert_equal(adj, exp)
+        assert_equal(rej, exp <= 0.05)
+
+    # Underflow sensitivity guard falls back when np.errstate(under="raise").
+    calls.clear()
+    with np.errstate(under="raise"):
+        rej, adj, _, _ = multipletests(base, method="hommel", is_sorted=True)
+    assert calls == []
+    assert_equal(adj, expected)
+    assert_equal(rej, expected <= 0.05)
