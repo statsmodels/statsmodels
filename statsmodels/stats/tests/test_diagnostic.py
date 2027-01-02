@@ -4514,6 +4514,28 @@ def test_breaks_hansen_critical_values(macro_growth):
     assert_allclose(crit["crit"], expected, rtol=0.011)
 
 
+@pytest.mark.parametrize("model", ["wls", "glsar"])
+def test_breaks_hansen_whitened(model):
+    # Hansen's statistic of the regression with errors of equal variance
+    rng = np.random.default_rng(20270102)
+    nobs = 60
+    x = add_constant(rng.standard_normal((nobs, 2)))
+    weights = np.linspace(0.1, 4, nobs)
+    y = x.sum(1) + rng.standard_normal(nobs) / np.sqrt(weights)
+    if model == "wls":
+        res = WLS(y, x, weights=weights).fit()
+        yw, xw = y * np.sqrt(weights), x * np.sqrt(weights)[:, None]
+    else:
+        res = GLSAR(y, x, rho=0.5).fit()
+        yw, xw = y[1:] - 0.5 * y[:-1], x[1:] - 0.5 * x[:-1]
+
+    resid = yw - xw @ np.linalg.lstsq(xw, yw, rcond=None)[0]
+    moments = np.column_stack([xw * resid[:, None], resid**2 - np.mean(resid**2)])
+    score = moments.cumsum(0)
+    expected = np.trace(np.linalg.solve(moments.T @ moments, score.T @ score))
+    assert_allclose(smsdia.breaks_hansen(res)[0], expected / len(yw), rtol=1e-10)
+
+
 @pytest.mark.parametrize("drop", [None, 5, 0.2])
 @pytest.mark.parametrize("split", [-25, np.int8(-25)])
 def test_goldfeldquandt_negative_split_warns(split, drop):
