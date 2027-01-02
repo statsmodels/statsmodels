@@ -246,6 +246,16 @@ def test_variance_inflation_factor_list_raises(exog_idx):
         variance_inflation_factor(exog, exog_idx)
 
 
+def test_variance_inflation_factor_units():
+    # columns with small values were not standardized
+    rng = np.random.default_rng(1234)
+    x = rng.standard_normal((50, 3)) + 5
+    x[:, 2] += x[:, 0]
+    expected = [variance_inflation_factor(x, i) for i in range(3)]
+    res = [variance_inflation_factor(x * 1e-12, i) for i in range(3)]
+    assert_allclose(res, expected, rtol=1e-9)
+
+
 def test_variance_inflation_factor_invalid_exog_idx_raises():
     # a negative exog_idx used Python wraparound and silently returned the
     # VIF of the LAST column under the caller's intended label
