@@ -1,0 +1,3 @@
+- ``confint_noncentrality`` and ``confint_effectsize_oneway`` raise a
+  ``ValueError`` for a 1-d array of degrees of freedom with different values.
+  Its values were used for the lower and the upper limit. :pr:`12990`
