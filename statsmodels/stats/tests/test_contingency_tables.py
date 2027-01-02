@@ -569,13 +569,51 @@ def test_from_data_stratified():
     assert_equal(tab1.table, e)
 
 
-def test_from_data_stratified_invalid_stratum():
-    # a takes a single value in the second stratum
-    df = pd.DataFrame(
-        {"a": [0, 1, 0, 1, 0, 0], "b": [0, 0, 1, 1, 0, 1], "s": [0, 0, 0, 0, 1, 1]}
-    )
+@pytest.mark.parametrize(
+    "a, b",
+    [
+        # a has a third value, in the second stratum only
+        ([0, 1, 0, 1, 1, 2], [0, 0, 1, 1, 0, 1]),
+        # b has a single value
+        ([0, 1, 0, 1, 0, 1], [1, 1, 1, 1, 1, 1]),
+    ],
+)
+def test_from_data_stratified_invalid_values(a, b):
+    df = pd.DataFrame({"a": a, "b": b, "s": [0, 0, 0, 0, 1, 1]})
     with pytest.raises(ValueError, match="Invalid table dimensions"):
         ctab.StratifiedTable.from_data("a", "b", "s", df)
+
+
+@pytest.mark.parametrize("kind", ["frame", "categorical", "repeated index", "array"])
+def test_from_data_stratified_stratum_without_events(kind):
+    # no events occur in the third stratum
+    tables = np.array([[[3, 5], [6, 2]], [[4, 4], [5, 3]], [[5, 0], [7, 0]]])
+    frames = [
+        pd.DataFrame(
+            {
+                "arm": np.repeat(["drug", "drug", "placebo", "placebo"], t.ravel()),
+                "event": np.repeat(["no", "yes", "no", "yes"], t.ravel()),
+                "center": center,
+            }
+        )
+        for center, t in zip("abc", tables, strict=True)
+    ]
+    data = pd.concat(frames, ignore_index=kind != "repeated index")
+    columns = ("arm", "event", "center")
+    if kind == "categorical":
+        data = data.astype("category")
+    elif kind == "array":
+        data = data.to_numpy()
+        columns = (0, 1, 2)
+
+    res = ctab.StratifiedTable.from_data(*columns, data)
+
+    assert_equal(res.table, np.moveaxis(tables, 0, -1))
+    # R 4.6.2: mantelhaen.test(table, correct=FALSE)
+    mh = res.test_null_odds()
+    assert_allclose(mh.statistic, 1.9047619047619047, rtol=1e-10)
+    assert_allclose(mh.pvalue, 0.16754627748861328, rtol=1e-10)
+    assert_allclose(res.oddsratio_pooled, 0.36, rtol=1e-10)
 
 
 def test_from_data_2x2():
