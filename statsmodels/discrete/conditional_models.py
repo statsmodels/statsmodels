@@ -737,6 +737,11 @@ class ConditionalPoisson(_ConditionalModel):
        multinomial coefficients, which do not depend on the parameters. They
        were too low by this constant before. The parameter estimates and
        standard errors do not change.
+
+    .. versionchanged:: 0.16.0
+
+       A linear predictor above about 700, for example with a large offset,
+       overflowed, which gave wrong estimates.
     """
 
     _drop_reason = "having only zero counts"
@@ -782,6 +787,8 @@ class ConditionalPoisson(_ConditionalModel):
             xb = np.dot(self._exog_grp[i], params)
             if ofs is not None:
                 xb += ofs[i]
+            # A constant in a group cancels, this one avoids an overflow
+            xb -= xb.max()
             exb = np.exp(xb)
             y = self._endog_grp[i]
             ll += np.dot(y, xb)
@@ -817,7 +824,7 @@ class ConditionalPoisson(_ConditionalModel):
             xb = np.dot(x, params)
             if ofs is not None:
                 xb += ofs[i]
-            exb = np.exp(xb)
+            exb = np.exp(xb - xb.max())
             s = exb.sum()
             y = self._endog_grp[i]
             score += np.dot(y, x)
@@ -983,6 +990,11 @@ class ConditionalMNLogit(_ConditionalModel):
        ``bic`` were too high. With two categories ``llf`` now equals the value
        of ``ConditionalLogit``. The parameter estimates and standard errors do
        not change.
+
+    .. versionchanged:: 0.16.0
+
+       The score overflowed if the linear predictor of a group summed to more
+       than about 700, which gave wrong estimates.
 
     References
     ----------
@@ -1250,7 +1262,10 @@ class ConditionalMNLogit(_ConditionalModel):
             # selected elements and their product by selected
             # elements from self.exog, we calculate them at
             # once (exp_sum, exog_exp_multy).
-            exp_sum = np.exp(np.sum(x[jj, iter_], axis=1))
+            # only the ratios of exp_sum are used, the largest is 1 so that
+            # they do not overflow
+            sums = np.sum(x[jj, iter_], axis=1)
+            exp_sum = np.exp(sums - sums.max())
             denom = np.sum(exp_sum)
 
             ind_exog = np.arange(iter_.shape[1], dtype=np.int32)

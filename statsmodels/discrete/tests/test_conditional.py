@@ -673,6 +673,26 @@ def test_score_hessian_numerical(model_class, use_offset):
         assert np.all(np.linalg.eigvalsh(-0.5 * (hess + hess.T)) > 0)
 
 
+@pytest.mark.parametrize("shift", [5000.0, -5000.0])
+@pytest.mark.parametrize("model_class", [ConditionalPoisson, ConditionalMNLogit])
+def test_large_linear_predictor(model_class, shift):
+    # the exponential of the linear predictor overflowed
+    rng = np.random.default_rng(6633)
+    groups = np.repeat(np.arange(30), 4)
+    exog = rng.standard_normal((120, 2))
+    if model_class is ConditionalPoisson:
+        endog = rng.poisson(np.exp(exog @ [0.5, -0.3]))
+        params = np.array([0.4, -0.2])
+    else:
+        endog = rng.integers(0, 3, size=120)
+        params = np.array([0.4, -0.2, 0.3, 0.1])
+    model = model_class(endog, exog, groups=groups)
+    # a constant added to a regressor cancels in every group
+    shifted = model_class(endog, exog + shift, groups=groups)
+    assert_allclose(shifted.loglike(params), model.loglike(params), rtol=1e-10)
+    assert_allclose(shifted.score(params), model.score(params), rtol=1e-8)
+
+
 @pytest.mark.parametrize("use_offset", [False, True], ids=["no-offset", "offset"])
 def test_poisson_hessian_closed_form(use_offset):
     endog, exog, groups, offset = _simulate_grouped(True, 3312)
