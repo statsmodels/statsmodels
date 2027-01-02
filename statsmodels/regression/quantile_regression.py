@@ -680,12 +680,25 @@ class QuantRegResults(RegressionResults):
 
     @cache_readonly
     def prsquared(self):
+        """
+        Pseudo R-squared
+
+        One minus the ratio of the sum of the check function of the residuals
+        to that of the residuals from the best constant, the ``q`` quantile of
+        endog (Koenker and Machado, 1999).
+
+        .. versionchanged:: 0.16.0
+
+           The constant is the sample quantile that minimizes the sum of the
+           check function. An interpolated percentile was used, so the value
+           was too large in small samples and for ``q`` near 0 or 1.
+        """
         q = self.q
         endog = self.model.endog
         e = self.resid
         e = np.where(e < 0, (1 - q) * e, q * e)
         e = np.abs(e)
-        ered = endog - stats.scoreatpercentile(endog, q * 100)
+        ered = endog - np.quantile(endog, q, method="inverted_cdf")
         ered = np.where(ered < 0, (1 - q) * ered, q * ered)
         ered = np.abs(ered)
         return 1 - np.sum(e) / np.sum(ered)
