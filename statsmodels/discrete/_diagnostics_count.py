@@ -111,6 +111,8 @@ def plot_probs(freq, probs_predicted, label="predicted", upp_xlim=None, fig=None
     Figure
         The figure contains 3 subplots with probabilities, cumulative
         probabilities and a PP-plot.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
     """
 
     if isinstance(label, (list, tuple)):

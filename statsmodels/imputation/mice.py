@@ -782,6 +782,8 @@ class MICEData:
         -------
         Figure
             A figure containing a plot of the missing data pattern.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
         """
 
         # Create an indicator matrix for missing values.
@@ -893,6 +895,8 @@ class MICEData:
         -------
         Figure
             The matplotlib figure on which the plot is drawn.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
         """
 
         from statsmodels.graphics import utils as gutils
@@ -1009,6 +1013,8 @@ class MICEData:
         -------
         Figure
             The matplotlib figure on which the plot is drawn.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
         """
 
         from statsmodels.graphics import utils as gutils
@@ -1118,6 +1124,8 @@ class MICEData:
         -------
         Figure
             The matplotlib figure on which the histograms were drawn.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
 
         Notes
         -----

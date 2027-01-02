@@ -407,7 +407,9 @@ class TukeyHSDResults:
         Returns
         -------
         matplotlib.figure.Figure
-            handle to figure object containing interval plots
+            handle to figure object containing interval plots.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
 
         Raises
         ------

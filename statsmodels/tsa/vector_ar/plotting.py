@@ -49,6 +49,8 @@ def plot_mts(Y, names=None, index=None):
     -------
     Figure
         The figure containing the grid of time series plots.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
     """
     plt = _import_mpl()
 
@@ -113,6 +115,8 @@ def plot_var_forc(
     -------
     Figure
         The figure containing the grid of forecast plots.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
     """
     plt = _import_mpl()
 
@@ -226,6 +230,8 @@ def plot_full_acorr(acorr, fontsize=8, linewidth=8, xlabel=None, err_bound=None)
     -------
     Figure
         The figure containing the grid of autocorrelation plots.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
     """
     plt = _import_mpl()
 
@@ -382,6 +388,8 @@ def irf_grid_plot(
     -------
     Figure
         The figure containing the grid of impulse response plots.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
     """
     plt = _import_mpl()
 

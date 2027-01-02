@@ -249,6 +249,8 @@ def plot_acf(
     Figure
         If `ax` is None, the created figure.  Otherwise the figure to which
         `ax` is connected.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 
     See Also
     --------
@@ -413,6 +415,8 @@ def plot_pacf(
     Figure
         If `ax` is None, the created figure.  Otherwise the figure to which
         `ax` is connected.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 
     See Also
     --------
@@ -540,6 +544,8 @@ def plot_ccf(
         The figure where the plot is drawn. This is either an existing figure
         if the `ax` argument is provided, or a newly created figure
         if `ax` is None.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 
     See Also
     --------
@@ -680,6 +686,8 @@ def plot_pccf(
         The figure where the plot is drawn. This is either an
         existing figure if the `ax` argument is provided, or a
         newly created figure if `ax` is None.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 
     See Also
     --------
@@ -827,6 +835,8 @@ def plot_accf_grid(
         If `fig` is None, the created figure.  Otherwise, `fig` is returned.
         Plots on the grid show the cross-correlation of the row variable
         with the lags of the column variable.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 
     See Also
     --------
@@ -948,6 +958,8 @@ def seasonal_plot(grouped_x, xticklabels, ylabel=None, ax=None):
     Figure
         If `ax` is None, the created figure.  Otherwise the figure to which
         `ax` is connected.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
     """
     fig, ax = utils.create_mpl_ax(ax)
     groups = [df for _, df in grouped_x]
@@ -1050,6 +1062,8 @@ def month_plot(x, dates=None, ylabel=None, ax=None, *, all_seasons=False):
     Figure
        If `ax` is provided, the Figure instance attached to `ax`. Otherwise
        a new Figure instance.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 
     Notes
     -----
@@ -1147,6 +1161,8 @@ def quarter_plot(x, dates=None, ylabel=None, ax=None, *, all_seasons=False):
     Figure
        If `ax` is provided, the Figure instance attached to `ax`. Otherwise
        a new Figure instance.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 
     Notes
     -----
@@ -1244,7 +1260,9 @@ def plot_predict(
     Returns
     -------
     Figure
-        matplotlib Figure containing the prediction plot
+        matplotlib Figure containing the prediction plot.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
     """
     from statsmodels.graphics.utils import _import_mpl, create_mpl_ax
 
@@ -1324,6 +1342,8 @@ def seasonal_diagnostic_plot(x, period, subplots=None, labels=None, nrows=1, **k
     fig : Figure
         Returns a matplotlib object of type Figure with the
         Seasonal-Diagnostic Plot.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 
     Notes
     -----

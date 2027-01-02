@@ -2477,6 +2477,8 @@ class VECMResults:
         -------
         Figure
             The figure that contains the plot.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
         """
         mid, lower, upper = self.predict(steps, alpha=alpha)
 
@@ -3050,6 +3052,8 @@ class VECMResults:
         -------
         Figure
             The figure that contains the plot.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
         """
         y = self.y_all if with_presample else self.y_all[:, self.k_ar :]
         names = self.names

@@ -382,6 +382,8 @@ class ProbPlot:
         Figure
             If `ax` is None, the created figure.  Otherwise the figure to which
             `ax` is connected.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
         """
         if line in ("s", "q"):
             warnings.warn(
@@ -487,6 +489,8 @@ class ProbPlot:
         Figure
             If `ax` is None, the created figure.  Otherwise the figure to which
             `ax` is connected.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
         """
         if other is not None:
             check_other = isinstance(other, ProbPlot)
@@ -588,6 +592,8 @@ class ProbPlot:
         Figure
             If `ax` is None, the created figure.  Otherwise the figure to which
             `ax` is connected.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
         """
         if exceed:
             fig, ax = _do_plot(
@@ -693,6 +699,8 @@ def qqplot(
     Figure
         If `ax` is None, the created figure.  Otherwise the figure to which
         `ax` is connected.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 
     See Also
     --------
@@ -791,6 +799,8 @@ def qqplot_2samples(
     Figure
         If `ax` is None, the created figure.  Otherwise the figure to which
         `ax` is connected.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 
     See Also
     --------

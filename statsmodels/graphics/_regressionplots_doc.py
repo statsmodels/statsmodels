@@ -25,6 +25,8 @@ _plot_added_variable_doc = """
     -------
     Figure
         A matplotlib figure instance.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 """
 
 _plot_partial_residuals_doc = """
@@ -44,6 +46,8 @@ _plot_partial_residuals_doc = """
     -------
     Figure
         A matplotlib figure instance.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 """
 
 _plot_ceres_residuals_doc = """
@@ -73,6 +77,8 @@ _plot_ceres_residuals_doc = """
     -------
     Figure
         The figure on which the partial residual plot is drawn.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 
     Notes
     -----
@@ -159,6 +165,8 @@ _plot_influence_doc = """
     -------
     Figure
         The matplotlib figure that contains the Axes.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 
     Notes
     -----
@@ -212,6 +220,8 @@ _plot_leverage_resid2_doc = """
     -------
     Figure
         A matplotlib figure instance.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 
     Notes
     -----

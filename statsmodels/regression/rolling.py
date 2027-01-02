@@ -1339,6 +1339,8 @@ class RollingRegressionResults:
         -------
         Figure
             The matplotlib Figure object.
+            In a Jupyter notebook, end the line with ``;`` or assign the result
+            to avoid showing the figure twice.
 
         """
         from statsmodels.graphics.utils import _import_mpl, create_mpl_fig

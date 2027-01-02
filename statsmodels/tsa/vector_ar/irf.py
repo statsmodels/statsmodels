@@ -267,6 +267,12 @@ class BaseIRAnalysis:
             the confidence interval, respectively. If provided, the internal
             calculation of standard errors is bypassed and ``stderr_type`` is
             used only for plot formatting.
+
+        Returns
+        -------
+        Figure
+            The figure with the plots. In a Jupyter notebook, end the line
+            with ``;`` or assign the result to avoid showing the figure twice.
         """
         svar = self.svar
 
@@ -457,6 +463,12 @@ class BaseIRAnalysis:
             bounds of the confidence interval, respectively. If provided, the
             internal calculation of standard errors is bypassed and
             ``stderr_type`` is used only for plot formatting.
+
+        Returns
+        -------
+        Figure
+            The figure with the plots. In a Jupyter notebook, end the line
+            with ``;`` or assign the result to avoid showing the figure twice.
         """
         svar = self.svar
 

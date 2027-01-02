@@ -110,6 +110,8 @@ def dot_plot(points, intervals=None, lines=None, sections=None,
     -------
     fig : Figure
         The figure given by `ax.figure` or a new instance.
+        In a Jupyter notebook, end the line with ``;`` or assign the result
+        to avoid showing the figure twice.
 
     Notes
     -----
