@@ -1117,6 +1117,30 @@ def test_power_solver():
             )
 
 
+@pytest.mark.parametrize(
+    "cls, kwds",
+    [
+        (smp.TTestPower, {"effect_size": 0.5, "nobs": None, "alpha": 0.05}),
+        (smp.TTestPower, {"effect_size": None, "nobs": 30, "alpha": 0.05}),
+        (smp.TTestPower, {"effect_size": 0.5, "nobs": 30, "alpha": None}),
+        (smp.TTestIndPower, {"effect_size": 0.5, "nobs1": None, "alpha": 0.05}),
+        (smp.NormalIndPower, {"effect_size": 0.5, "nobs1": None, "alpha": 0.05}),
+        (smp.FTestPowerF2, {"effect_size": 0.2, "df_num": 2, "alpha": 0.05}),
+        (smp.FTestAnovaPower, {"effect_size": 0.5, "nobs": None, "alpha": 0.05}),
+        (smp.FTestAnovaPower, {"effect_size": None, "nobs": 30, "alpha": 0.05}),
+        (smp.GofChisquarePower, {"effect_size": 0.5, "nobs": None, "alpha": 0.05}),
+    ],
+)
+def test_solve_power_power_one_nan(cls, kwds):
+    # the power is smaller than 1 for every solution, and a value at which it
+    # rounds to 1 was returned, e.g. nobs=500 for the t-test
+    solver = cls()
+    with pytest.warns(ConvergenceWarning, match="has power 1"):
+        res = solver.solve_power(power=1, **kwds)
+    assert np.isnan(res)
+    assert_equal(solver.cache_fit_res[0], 0)
+
+
 @pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
 def test_solve_power_zero_effect_size_alpha(alternative):
     # with effect size 0 the power is alpha for any sample size, so the alpha
