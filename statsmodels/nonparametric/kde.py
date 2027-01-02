@@ -1403,8 +1403,17 @@ def kdensityfft(
     # weights, so the circular convolution does not wrap around. Negative
     # values are rounding errors.
     nfft = 2 * nbin
-    dist = delta * np.r_[np.arange(nbin + 1), -np.arange(nbin - 1, 0, -1)]
-    kern_vals = np.exp(-0.5 * (dist / bw) ** 2) / (np.sqrt(2 * np.pi) * bw)
+    # exp(-0.5 * z**2) is exactly 0 for |z| >= 39, so the kernel is only
+    # evaluated up to that distance. The kernel is symmetric, and the values at
+    # the negative distances are at the end of the array.
+    m = nbin
+    if 39 * abs(bw) < nbin * abs(delta):
+        m = int(39 * abs(bw / delta)) + 1
+    dist = delta * np.arange(m + 1)
+    values = np.exp(-0.5 * (dist / bw) ** 2) / (np.sqrt(2 * np.pi) * bw)
+    kern_vals = np.zeros(nfft)
+    kern_vals[: m + 1] = values
+    kern_vals[nfft - m :] = values[:0:-1]
     conv = np.fft.rfft(binned, nfft) * np.fft.rfft(kern_vals)
     f = np.maximum(np.fft.irfft(conv, nfft)[:nbin], 0)
 
