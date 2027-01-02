@@ -109,23 +109,28 @@ def __getattr__(name):
 
 
 def opt_wrapper(func, upper=None):
+    # The sum is inf or nan where the parameters make a multiplicative trend
+    # explode. Callers ignore the floating point errors with _ignore_explosion
+    # around the whole search: entering np.errstate in every evaluation costs
+    # more than the smoother.
     def f(*args, **kwargs):
         # The smoothers return the array of residuals
         err = func(*args, **kwargs)
-        # The sum is inf or nan where the parameters make a multiplicative
-        # trend explode
-        with np.errstate(over="ignore", invalid="ignore"):
-            value = err.T @ err
-            # A comparison with nan is False
-            if upper is None or value <= upper:
-                return value
-            # Increase with the log of the sum above `upper`, since an optimizer
-            # can stop at a constant
-            largest = np.finfo(float).max
-            value = min(largest, value)
-            return upper * (1 + np.log(value / upper))
+        value = err.T @ err
+        # A comparison with nan is False
+        if upper is None or value <= upper:
+            return value
+        # Increase with the log of the sum above `upper`, since an optimizer
+        # can stop at a constant
+        largest = np.finfo(float).max
+        value = min(largest, value)
+        return upper * (1 + np.log(value / upper))
 
     return f
+
+
+def _ignore_explosion():
+    return np.errstate(over="ignore", invalid="ignore")
 
 
 class _OptConfig:
@@ -914,11 +919,12 @@ class ExponentialSmoothing(TimeSeriesModel):
             opt = opt_wrapper(func)
             best_val = np.inf
             best_params = points[0]
-            for point in points:
-                val = opt(point, hw_args)
-                if val < best_val:
-                    best_params = point
-                    best_val = val
+            with _ignore_explosion():
+                for point in points:
+                    val = opt(point, hw_args)
+                    if val < best_val:
+                        best_params = point
+                        best_val = val
             params[sv_sel] = best_params
         elif start_params is not None:
             if len(start_params) != sel.sum():
@@ -1072,7 +1078,8 @@ class ExponentialSmoothing(TimeSeriesModel):
         sum_squares = opt_wrapper(func)
         upper = None
         if str(method).upper() != "SLSQP":
-            start = sum_squares(initial_p, hw_args)
+            with _ignore_explosion():
+                start = sum_squares(initial_p, hw_args)
             upper = float(hw_args.y @ hw_args.y)
             upper = 1e4 * (max(upper, start) if np.isfinite(start) else upper)
         obj = opt_wrapper(func, upper)
@@ -1106,22 +1113,25 @@ class ExponentialSmoothing(TimeSeriesModel):
             default_kwargs[BASINHOPPING_RNG] = _basinhopping_rng(
                 default_kwargs.pop("seed", None), default_kwargs.pop("rng", None)
             )
-            res = basinhopping(obj, initial_p, **default_kwargs)
+            with _ignore_explosion():
+                res = basinhopping(obj, initial_p, **default_kwargs)
             success = res.lowest_optimization_result.success
         else:
             self._check_blocked_keywords(kwargs, ("args", "bounds", "method"))
-            res = minimize(
-                obj,
-                initial_p,
-                args=(hw_args,),
-                bounds=relevant_bounds,
-                method=method,
-                **kwargs,
-            )
+            with _ignore_explosion():
+                res = minimize(
+                    obj,
+                    initial_p,
+                    args=(hw_args,),
+                    bounds=relevant_bounds,
+                    method=method,
+                    **kwargs,
+                )
             success = res.success
         if method not in ("least_squares", "ls"):
             # The optimizer can report the value of its last trial point
-            res.fun = sum_squares(res.x, hw_args)
+            with _ignore_explosion():
+                res.fun = sum_squares(res.x, hw_args)
         # finally transform to restricted space
         scaled[sel] = res.x
         scaled[:3] = to_restricted(scaled, sel, hw_args.bounds, self._restrict_trend)
