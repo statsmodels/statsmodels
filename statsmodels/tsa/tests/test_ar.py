@@ -1260,6 +1260,36 @@ def test_predict_oos_start_matches_forecast(trend, seasonal, use_exog, dynamic, 
     assert_series_equal(prediction, forecast.iloc[start - 20 :])
 
 
+@pytest.mark.parametrize("dynamic", [False, True, 0, 1])
+@pytest.mark.parametrize("start, end", [(0, 0), (0, 2), (1, 3), (3, 4), (0, 5)])
+@pytest.mark.parametrize("use_pandas", [True, False])
+def test_predict_end_before_hold_back(use_pandas, start, end, dynamic):
+    # Observations before hold_back have no prediction. With an end before
+    # hold_back - 1, values of later observations were returned
+    rng = np.random.default_rng(0)
+    y = rng.standard_normal(30).cumsum()
+    x = rng.standard_normal((30, 2))
+    if use_pandas:
+        y = pd.Series(y, name="y")
+        x = pd.DataFrame(x, columns=["a", "b"])
+    for exog in (None, x):
+        res = AutoReg(y, 5, exog=exog).fit()
+        full = res.predict(0, 29, dynamic=dynamic if start == 0 else False)
+        expected = np.full(end - start + 1, np.nan)
+        if end >= 5:
+            expected[-1] = np.asarray(full)[end]
+        for replacement in (None, exog):
+            pred = res.predict(start, end, dynamic=dynamic, exog=replacement)
+            assert_allclose(pred, expected, rtol=1e-12)
+            if use_pandas:
+                # The positional index is int32 on 32-bit platforms
+                assert_series_equal(
+                    pred,
+                    pd.Series(expected, index=y.index[start : end + 1]),
+                    check_index_type=False,
+                )
+
+
 @pytest.mark.parametrize("start", [8, 10])
 def test_get_prediction_oos_start(start):
     y = np.array([2, 7, 1, 3, -1, 5, 2, 4], dtype=float)
