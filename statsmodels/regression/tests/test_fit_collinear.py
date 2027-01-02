@@ -18,6 +18,7 @@ from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
 
+from statsmodels import option_context
 import statsmodels.api as sm
 from statsmodels.datasets import longley
 from statsmodels.discrete.truncated_model import (
@@ -295,7 +296,8 @@ def test_missing_rows_mnlogit(df, as_pandas):
     if as_pandas:
         index = exog.index.delete([3, 40, 70])
         assert_equal(list(mod.data.orig_endog.index), list(index))
-        assert_equal(list(res.predict().index), list(index))
+        with option_context("future.pandas_predict", True):
+            assert_equal(list(res.predict().index), list(index))
 
 
 def test_functions_of_results(df):
@@ -311,7 +313,7 @@ def test_functions_of_results(df):
         lambda r: anova_lm(small, r).iloc[1],
         lambda r: r.compare_lm_test(small),
         lambda r: r.get_robustcov_results("HC3").bse,
-        lambda r: r.t_test("x1 = x4").pvalue,
+        lambda r: r.t_test("x1 = x4", future_shape=True).pvalue,
         lambda r: r.f_test("(x1 = 1), (x4 = x2)").pvalue,
         lambda r: r.wald_test_terms(scalar=True).table,
     ]:
