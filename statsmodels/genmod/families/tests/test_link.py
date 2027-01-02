@@ -360,6 +360,7 @@ _CLOSED_FORMS[links.CDFLink] = _CLOSED_FORMS[links.Probit]
 _CLIPPED_METHODS = [
     (links.Logit(), "__call__", "prob"),
     (links.Logit(), "deriv", "prob"),
+    (links.Logit(), "deriv2", "prob"),
     (links.Log(), "__call__", "pos"),
     (links.Log(), "deriv", "pos"),
     (links.Log(), "deriv2", "pos"),
@@ -584,12 +585,8 @@ _ALL_LINKS = [
 _ALL_LINK_METHODS = [
     "__call__", "deriv", "deriv2", "inverse", "inverse_deriv", "inverse_deriv2"
 ]
-# Logit.deriv2 still raises for a list, it is not changed here
 _LINK_ARRAY_LIKE_CASES = [
-    (link, method)
-    for link in _ALL_LINKS
-    for method in _ALL_LINK_METHODS
-    if not (type(link) is links.Logit and method == "deriv2")
+    (link, method) for link in _ALL_LINKS for method in _ALL_LINK_METHODS
 ]
 
 

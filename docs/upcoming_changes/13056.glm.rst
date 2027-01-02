@@ -1,0 +1,4 @@
+- A binomial ``GLM`` with the logit link and a fitted probability that rounds
+  to 0 or 1 had a nan or wrong observed Hessian: the ``bse`` of ``newton``,
+  ``bfgs``, ``lbfgs`` and ``ncg`` fits were nan and ``get_influence`` raised.
+  ``Logit.deriv2`` clips its argument like ``Logit.deriv``. :pr:`13056`
