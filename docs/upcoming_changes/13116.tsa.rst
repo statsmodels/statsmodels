@@ -1,0 +1,2 @@
+- ``VarmaPoly.getisstationary`` raised a ``ValueError`` for a model with two or
+  more variables and no autoregressive lags. :pr:`13116`
