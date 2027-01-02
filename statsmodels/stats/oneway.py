@@ -150,6 +150,10 @@ def effectsize_oneway(means, vars_, nobs, use_var="unequal", ddof_between=0):
         The denominator is ``nobs_total - ddof_between``
         This can be used to match differences across reference literature.
 
+        .. versionchanged:: 0.16.0
+
+           ``ddof_between`` is also used with ``use_var="bf"``, it was ignored.
+
     Returns
     -------
     f2 : float
@@ -315,7 +319,7 @@ def effectsize_oneway(means, vars_, nobs, use_var="unequal", ddof_between=0):
         tmp = ((1.0 - nobs / nobs_t) * vars_).sum()
         statistic = 1.0 * (nobs * (means - meanw_t) ** 2).sum()
         statistic /= tmp
-        f2 = statistic * (1.0 - nobs / nobs_t).sum() / nobs_t
+        f2 = statistic * (1.0 - nobs / nobs_t).sum() / (nobs_t - ddof_between)
         # correction factor for df_num in BFM
         df_num2 = n_groups - 1
         df_num = tmp**2 / (

@@ -1341,6 +1341,18 @@ def test_confint_noncentrality_f_stat_shape_raises(f_stat):
         confint_effectsize_oneway(f_stat, df)
 
 
+@pytest.mark.parametrize("ddof_between", [1, 2])
+@pytest.mark.parametrize("use_var", ["unequal", "equal", "bf"])
+def test_effectsize_oneway_ddof_between(use_var, ddof_between):
+    # the denominator of f squared is nobs_total - ddof_between
+    means, vars_, nobs = [0.2, 1.0, 1.7], [1.0, 2.0, 0.5], [10, 15, 12]
+    f2 = smo.effectsize_oneway(means, vars_, nobs, use_var=use_var)
+    res = smo.effectsize_oneway(
+        means, vars_, nobs, use_var=use_var, ddof_between=ddof_between
+    )
+    assert_allclose(res, f2 * 37 / (37 - ddof_between), rtol=1e-13)
+
+
 def test_effectsize_oneway_invalid_inputs_raise():
     means = np.array([1.0, 2.0, 3.0])
     # negative group variances are invalid; previously they silently
