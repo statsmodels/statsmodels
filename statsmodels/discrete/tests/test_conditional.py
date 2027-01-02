@@ -1995,6 +1995,52 @@ def test_intercept_not_allowed(model_class):
             model_class.from_formula("y ~ x", groups="g", data=data)
 
 
+@pytest.mark.parametrize(
+    "codes, missing",
+    [([1, 2, 3], r"\[0\]"), ([0, 2, 3], r"\[1\]"), ([1, 3], r"\[0, 2\]")],
+    ids=["from-1", "gap", "two"],
+)
+def test_conditional_mnlogit_unobserved_code(codes, missing):
+    # the coefficients of an unobserved category are not identified
+    rng = np.random.default_rng(2231)
+    groups = np.repeat(np.arange(30), 4)
+    endog = rng.choice(codes, size=120)
+    exog = rng.standard_normal((120, 2))
+    msg = f"no such observation of {missing}"
+    with pytest.raises(ValueError, match=msg):
+        ConditionalMNLogit(endog, exog, groups=groups)
+
+
+def test_conditional_mnlogit_code_only_in_dropped_groups():
+    # category 2 is only in a group without variation, which is not used
+    rng = np.random.default_rng(2232)
+    groups = np.repeat(np.arange(4), 3)
+    endog = np.array([0, 1, 0, 1, 1, 0, 2, 2, 2, 0, 0, 1])
+    exog = rng.standard_normal((12, 2))
+    with pytest.raises(ValueError, match=r"no such observation of \[2\]"):
+        with pytest.warns(ModelWarning, match="Dropped 1 groups"):
+            ConditionalMNLogit(endog, exog, groups=groups)
+
+
+@pytest.mark.parametrize("shift", [0.5, -1e-9])
+def test_conditional_mnlogit_non_integer_code(shift):
+    # the codes were truncated, 1.5 was read as category 1
+    rng = np.random.default_rng(2233)
+    groups = np.repeat(np.arange(30), 4)
+    endog = rng.integers(0, 3, size=120).astype(float)
+    exog = rng.standard_normal((120, 2))
+    endog[endog == 1] += shift
+    with pytest.raises(ValueError, match="endog must be coded as 0, 1"):
+        ConditionalMNLogit(endog, exog, groups=groups)
+
+
+def test_conditional_poisson_negative_endog():
+    exog = np.array([0.3, -0.2, 1.0, 0.5, 0.1, -0.7])[:, None]
+    groups = np.repeat([0, 1], 3)
+    with pytest.raises(ValueError, match="endog must be counts"):
+        ConditionalPoisson(np.array([-1, 0, 2, 0, 1, 0]), exog, groups=groups)
+
+
 def test_logit_endog_coding():
     exog = np.array([0.3, -0.2, 1.0, 0.5, 0.1, -0.7])[:, None]
     groups = np.repeat([0, 1], 3)
