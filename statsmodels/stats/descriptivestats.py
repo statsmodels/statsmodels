@@ -195,6 +195,12 @@ def sign_test(samp, mu0=0):
         N(+) and N(-) are then equal, so that M is 0 and the p-value is 1.
         See Notes for the definition of the sign test.
 
+        .. versionchanged:: 0.16.0
+
+           An array `mu0` with shape (nobs, 1) has one value for each
+           observation. It was broadcast against a 1d `samp`, which compared
+           every observation with every value.
+
     Returns
     -------
     M : float
@@ -271,6 +277,9 @@ def sign_test(samp, mu0=0):
             "samp must be 1d or a 2d array with a single column, but has shape "
             f"{samp.shape}. The sign test does not pool several samples."
         )
+    if samp.ndim == 1 and np.ndim(mu0) == 2 and np.shape(mu0)[1] == 1:
+        # one value for each observation, a column is not broadcast
+        mu0 = np.ravel(mu0)
     pos = np.sum(samp > mu0)
     neg = np.sum(samp < mu0)
     if pos + neg == 0:
