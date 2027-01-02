@@ -410,8 +410,8 @@ def adfuller(
         * If "AIC" (default) or "BIC", then the number of lags is chosen
           to minimize the corresponding information criterion.
         * "t-stat" based choice of maxlag.  Starts with maxlag and drops a
-          lag until the t-statistic on the last lag length is significant
-          using a 5%-sized test.
+          lag until the absolute t-statistic of the last lag is at least
+          1.645, the critical value of a two-sided 10% test.
         * If None, then the number of included lags is set to maxlag.
     store : bool, optional
         If True, then a result instance is returned additionally to
@@ -1765,6 +1765,7 @@ def pacf(
         Number of lags to return autocorrelation for. If not provided,
         uses min(10 * np.log10(nobs), nobs // 2 - 1). The returned value
         includes lag 0 (ie., 1) so size of the pacf vector is (nlags + 1,).
+        At most nobs // 2.
     method : str, optional
         Specifies which method for the calculations to use.
 
@@ -2363,7 +2364,7 @@ def pccf(
     nlags : int, optional
         Number of lags to return partial cross-correlations for.
         If not provided, uses
-        min(10 * np.log10(nobs), nobs // 2 - 1).
+        min(10 * np.log10(nobs), nobs // 2 - 1). At most nobs // 2.
     method : str, optional
         Specifies which method for the calculations to use.
 
@@ -3252,8 +3253,8 @@ def coint(
         * If "AIC" (default) or "BIC", then the number of lags is chosen
           to minimize the corresponding information criterion.
         * "t-stat" based choice of maxlag.  Starts with maxlag and drops a
-          lag until the t-statistic on the last lag length is significant
-          using a 5%-sized test.
+          lag until the absolute t-statistic of the last lag is at least
+          1.645, the critical value of a two-sided 10% test.
     return_results : bool, optional
         Not used. A ``CointResult`` is returned for every value. It is a
         named tuple, so it also unpacks as the tuple
@@ -4592,12 +4593,13 @@ def range_unit_root_test(x, store=False, *, result_object: bool | None = None):
     Notes
     -----
     The critical values are interpolated in the number of observations from
-    Table 1 of Aparicio et al. (2006). The p-value is the smallest tabulated
-    probability level whose critical value is larger than the statistic. If
-    the computed statistic is below the 1% critical value or at or above the
-    95% critical value, then an ``InterpolationWarning`` is issued. In the
-    first case the actual p-value is smaller than the reported 0.01 and in
-    the second it is larger than the reported 0.95.
+    Table 1 of Aparicio et al. (2006), so `x` must have between 25 and 5000
+    observations; a ValueError is raised otherwise. The p-value is the
+    smallest tabulated probability level whose critical value is larger than
+    the statistic. If the computed statistic is below the 1% critical value
+    or at or above the 95% critical value, then an ``InterpolationWarning``
+    is issued. In the first case the actual p-value is smaller than the
+    reported 0.01 and in the second it is larger than the reported 0.95.
 
     .. versionchanged:: 0.16.0
 
@@ -5249,8 +5251,8 @@ class ZivotAndrewsUnitRoot:
             * if "AIC" (default) or "BIC", then the number of lags is chosen
               to minimize the corresponding information criterion,
             * "t-stat" based choice of maxlag.  Starts with maxlag and drops a
-              lag until the t-statistic on the last lag length is significant
-              using a 5%-sized test.
+              lag until the absolute t-statistic of the last lag is at least
+              1.645, the critical value of a two-sided 10% test.
 
         Returns
         -------
