@@ -1193,7 +1193,7 @@ class TestBlockJackknife:
 
 
 class TestBreakvarHeteroskedasticityTest:
-    from scipy.stats import chi2, f
+    from scipy.stats import f, norm
 
     def test_1d_input(self):
 
@@ -1273,10 +1273,12 @@ class TestBreakvarHeteroskedasticityTest:
         if alternative == "decreasing":
             stat = 1.0 / stat
             dfn, dfd = dfd, dfn
-        if use_f:
-            scaled, dist, args = stat * dfd / dfn, self.f, (dfn, dfd)
-        else:
-            scaled, dist, args = stat * dfd, self.chi2, (dfn,)
+        scaled, dist, args = stat * dfd / dfn, self.f, (dfn, dfd)
+        if not use_f:
+            squares = np.array([2.0, 3.0, 7.0, 8.0, 9.0]) ** 2
+            kurtosis = np.mean(squares**2) / np.mean(squares) ** 2
+            scaled = np.log(scaled) / np.sqrt((kurtosis - 1) * (1 / 2 + 1 / 3))
+            dist, args = self.norm, ()
         if alternative == "two-sided":
             expected = 2 * min(dist.cdf(scaled, *args), dist.sf(scaled, *args))
         else:
@@ -1288,6 +1290,7 @@ class TestBreakvarHeteroskedasticityTest:
         assert_allclose(result.statistic, stat)
         assert_allclose(result.pvalue, expected)
 
+    @pytest.mark.parametrize("use_f", [True, False])
     @pytest.mark.parametrize(
         "resid",
         [
@@ -1296,19 +1299,17 @@ class TestBreakvarHeteroskedasticityTest:
         ],
         ids=["balanced", "unbalanced"],
     )
-    def test_one_sided_alternatives_are_complementary(self, resid):
-        # The exact (F) versions of the two one-sided tests are opposite tails
-        # of the same statistic, so their p-values sum to one -- including
-        # when missing values make the degrees of freedom unbalanced, because
-        # 1 / F(dfn, dfd) is F(dfd, dfn).  The unscaled ratio of sums does not
-        # have this property.  It does not hold for use_f=False: the two chi2
-        # approximations are different limits (dfd -> oo and dfn -> oo).
+    def test_one_sided_alternatives_are_complementary(self, resid, use_f):
+        # The two one-sided tests are opposite tails of the same statistic, so
+        # their p-values sum to one -- including when missing values make the
+        # degrees of freedom unbalanced, because 1 / F(dfn, dfd) is
+        # F(dfd, dfn).  The unscaled ratio of sums does not have this property.
         resid = np.asarray(resid)
         up = breakvar_heteroskedasticity_test(
-            resid, alternative="increasing"
+            resid, alternative="increasing", use_f=use_f
         ).pvalue
         down = breakvar_heteroskedasticity_test(
-            resid, alternative="decreasing"
+            resid, alternative="decreasing", use_f=use_f
         ).pvalue
         assert_allclose(up + down, 1.0)
 
@@ -1370,21 +1371,35 @@ class TestBreakvarHeteroskedasticityTest:
         with pytest.raises(ValueError, match="alternative must be one of"):
             breakvar_heteroskedasticity_test(input_residuals, alternative="bogus")
 
-    def test_use_chi2(self):
-
-        input_residuals = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
+    def test_use_f_false(self):
+        # The squares in the two subsets are 0, 1, 16 and 25
         expected_statistic = (4.0**2 + 5.0**2) / (0.0**2 + 1.0**2)
-        expected_pvalue = 2 * min(
-            self.chi2.cdf(2 * expected_statistic, 2),
-            self.chi2.sf(2 * expected_statistic, 2),
+        kurtosis = ((1 + 16**2 + 25**2) / 4) / ((1 + 16 + 25) / 4) ** 2
+        z = np.log(expected_statistic) / np.sqrt(kurtosis - 1)
+        result = breakvar_heteroskedasticity_test(
+            [0.0, 1.0, 2.0, 3.0, 4.0, 5.0], use_f=False
         )
-        _result = breakvar_heteroskedasticity_test(
-            input_residuals,
-            use_f=False,
-        )
-        actual_statistic, actual_pvalue = _result.statistic, _result.pvalue
-        assert actual_statistic == expected_statistic
-        assert actual_pvalue == expected_pvalue
+        assert result.statistic == expected_statistic
+        assert_allclose(result.pvalue, 2 * self.norm.sf(z), rtol=1e-12)
+
+    @pytest.mark.parametrize("alternative", ["two-sided", "increasing", "decreasing"])
+    @pytest.mark.parametrize("dist", ["normal", "t", "chi2"])
+    def test_use_f_false_size(self, dist, alternative):
+        # Rejects a true null hypothesis in about 5% of the samples. With
+        # 4000 samples the standard error is 0.35%. The F test rejects about
+        # 20% of the samples from the last two distributions.
+        rng = np.random.default_rng(20270101)
+        size = (300, 4000)
+        if dist == "normal":
+            resid = rng.standard_normal(size)
+        elif dist == "t":
+            resid = rng.standard_t(5, size)
+        else:
+            resid = rng.chisquare(4, size) - 4
+        pvalue = breakvar_heteroskedasticity_test(
+            resid, alternative=alternative, use_f=False
+        ).pvalue
+        assert 0.035 < np.mean(pvalue < 0.05) < 0.065
 
     @pytest.mark.parametrize(
         "subset_length",

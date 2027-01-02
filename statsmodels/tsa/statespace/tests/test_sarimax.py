@@ -4655,18 +4655,14 @@ def test_residual_diagnostics_r(case, r_forecasts):
     actual = res.test_serial_correlation("ljungbox", lags=[8])
     assert_allclose(actual[0, 0, 0], desired["ljungbox"][0], rtol=1e-10)
     alternatives = ["increasing", "decreasing", "two-sided"]
-    for use_f, key in [(True, "H_pvalue_f"), (False, "H_pvalue_chi2")]:
+    for use_f, key in [(True, "H_pvalue_f"), (False, "H_pvalue_log")]:
         for alternative, pvalue in zip(alternatives, desired[key], strict=True):
             stat, actual = res.test_heteroskedasticity(
                 "breakvar", alternative=alternative, use_f=use_f
             )[0]
             if alternative == "decreasing":
-                # The test uses the inverse ratio, F(m, m) if H is. That of
-                # the chi-square approximation is not the same as its lower
-                # tail in R, so that p-value is not compared.
+                # The test uses the inverse ratio, F(m, m) if H is
                 assert_allclose(stat, 1 / desired["H"][0], rtol=1e-10)
-                if not use_f:
-                    continue
             else:
                 assert_allclose(stat, desired["H"][0], rtol=1e-10)
             assert_allclose(actual, pvalue, rtol=1e-9)

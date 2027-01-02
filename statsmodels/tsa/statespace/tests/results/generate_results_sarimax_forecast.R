@@ -51,13 +51,16 @@ arima_case <- function(case, y, order, seasonal = c(0, 0, 0), period = NA,
          boxpierce_pvalue = Box.test(r, 8, "Box-Pierce")$p.value,
          ljungbox = Box.test(r, 8, "Ljung-Box")$statistic)
     # Break in variance: ratio of the sums of squares of the last and the
-    # first third, F(m, m) or chi2(m) after multiplication by m
+    # first third, F(m, m), or the log of it, asymptotically normal with a
+    # variance that depends on the kurtosis
     m <- round(length(r) / 3)
     H <- sum(tail(r, m)^2) / sum(head(r, m)^2)
     f <- c(pf(H, m, m, lower.tail = FALSE), pf(H, m, m))
-    chi2 <- c(pchisq(m * H, m, lower.tail = FALSE), pchisq(m * H, m))
+    both <- c(tail(r, m), head(r, m))
+    se <- sqrt(2 * (mean(both^4) / mean(both^2)^2 - 1) / m)
+    z <- c(pnorm(log(H) / se, lower.tail = FALSE), pnorm(log(H) / se))
     save(case, H = H, H_pvalue_f = c(f, 2 * min(f)),
-         H_pvalue_chi2 = c(chi2, 2 * min(chi2)))
+         H_pvalue_log = c(z, 2 * min(z)))
   }
   fit
 }

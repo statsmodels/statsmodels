@@ -1,0 +1,8 @@
+- ``use_f=False`` in ``breakvar_heteroskedasticity_test`` and in the
+  ``test_heteroskedasticity`` method of the state space and exponential
+  smoothing results now gives the p-value of a test based on the log of the
+  ratio of the variances and the kurtosis of the residuals. Previously it used
+  a chi-squared distribution that is not valid for this statistic, and the test
+  rejected a true null hypothesis about 17% of the time at the 5% level. The
+  new test does not assume normally distributed residuals, unlike the default F
+  test, which does not change. :pr:`12753`

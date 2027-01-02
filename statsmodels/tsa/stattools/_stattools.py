@@ -2814,10 +2814,16 @@ def breakvar_heteroskedasticity_test(
         This specifies the alternative for the p-value calculation. Default
         is two-sided.
     use_f : bool, optional
-        Whether or not to compare against the asymptotic distribution
-        (chi-squared) or the approximate small-sample distribution (F).
-        Default is True (i.e., default is to compare against an F
-        distribution).
+        If True (default), compare the statistic against the F distribution,
+        which assumes normally distributed residuals. If False, use a test
+        based on the log of the ratio of the variances, which is valid in
+        large samples without that assumption (see Notes).
+
+        .. versionchanged:: 0.16.0
+
+           ``use_f=False`` no longer compares :math:`h H(h)` against a
+           chi-squared distribution, which rejected a true null hypothesis
+           too often in samples of any size.
 
     Returns
     -------
@@ -2855,10 +2861,21 @@ def breakvar_heteroskedasticity_test(
         H(h) = \sum_{t=T-h+1}^T  \tilde v_t^2
         \Bigg / \sum_{t=1}^{h} \tilde v_t^2
 
-    This statistic can be tested against an :math:`F(h,h)` distribution.
-    Alternatively, :math:`h H(h)` is asymptotically distributed according
-    to :math:`\chi_h^2`; this second test can be applied by passing
-    `use_f=False` as an argument.
+    This statistic is tested against an :math:`F(h,h)` distribution, which is
+    exact for independent and normally distributed residuals. With fat tails,
+    the test rejects a true null hypothesis too often, also in large samples.
+
+    With ``use_f=False``, the p-value is instead that of
+
+    .. math::
+
+        z = \frac{\log H(h)}{\sqrt{2 (\hat\kappa - 1) / h}}
+
+    in the standard normal distribution, where :math:`\hat\kappa` is the
+    kurtosis of the residuals in the two subsets, the mean of
+    :math:`\tilde v_t^4` divided by the square of the mean of
+    :math:`\tilde v_t^2` [2]_. This needs independent residuals with a finite
+    fourth moment, but not a normal distribution.
 
     See section 5.4 of [1]_ for the above formula and discussion, as well
     as additional details.
@@ -2873,6 +2890,9 @@ def breakvar_heteroskedasticity_test(
     ----------
     .. [1] Harvey, Andrew C. 1990. *Forecasting, Structural Time Series*
             *Models and the Kalman Filter.* Cambridge University Press.
+    .. [2] Layard, M. W. J. 1973. "Robust Large-Sample Tests for Homogeneity
+            of Variances." *Journal of the American Statistical Association*
+            68 (341): 195-198.
     """
     alternative = string_like(
         alternative,
@@ -2939,8 +2959,8 @@ def breakvar_heteroskedasticity_test(
     # they differ only when missing observations leave the two subsets with
     # different numbers of usable residuals.
     #
-    # The chi2 form is the dfd -> oo limit: the denominator sum converges to
-    # dfd * sigma**2, so dfd * H(h) -> chi2(dfn).
+    # The alternative uses the delta method: the log of a mean of n squares
+    # has the asymptotic variance (kurtosis - 1) / n.
     if use_f:
 
         def tail_pvalues(stat, dfn, dfd):
@@ -2949,11 +2969,17 @@ def breakvar_heteroskedasticity_test(
             return stats.f.cdf(scaled, dfn, dfd), stats.f.sf(scaled, dfn, dfd)
 
     else:
+        pooled = np.concatenate([numer_resid, denom_resid])
+        nobs_pooled = numer_dof + denom_dof
+        kurtosis = (
+            nobs_pooled * np.nansum(pooled**2, axis=0) / np.nansum(pooled, axis=0) ** 2
+        )
 
         def tail_pvalues(stat, dfn, dfd):
             """Lower- and upper-tail p-values for the statistic."""
-            scaled = stat * dfd
-            return stats.chi2.cdf(scaled, dfn), stats.chi2.sf(scaled, dfn)
+            std_err = np.sqrt((kurtosis - 1) * (1 / dfn + 1 / dfd))
+            z = np.log(stat * dfd / dfn) / std_err
+            return stats.norm.cdf(z), stats.norm.sf(z)
 
     # Calculate the one- or two-sided p-values.  Inverting the statistic for
     # the "decreasing" alternative swaps the roles of the two subsets, so the
