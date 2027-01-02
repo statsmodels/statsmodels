@@ -629,12 +629,12 @@ def test_covreduce():
 
         assert_allclose(g, gn, 1e-5, 1e-5)
 
-        if dim < 3:
-            rslt = cr.fit()
-        else:
+        if dim == 3:
             # dim 3 is larger than the 2 dimensional truth, no convergence
+            # from the first columns of the identity
             with pytest.warns(ConvergenceWarning, match="CovReduce optimization did"):
-                rslt = cr.fit()
+                cr.fit(start_params=np.eye(p)[:, :dim])
+        rslt = cr.fit()
         proj = rslt.params
         assert_equal(proj.shape[0], p)
         assert_equal(proj.shape[1], dim)
@@ -723,3 +723,39 @@ def test_slice_n_numpy_int_scalar(model_class, method, kwargs, int_type):
     assert_allclose(res.params, expected.params, rtol=1e-12)
     if method == "fit":
         assert_allclose(res.eigs, expected.eigs, rtol=1e-12)
+
+
+@pytest.mark.parametrize("order", [[0, 1, 2, 3], [2, 3, 0, 1]])
+@pytest.mark.parametrize(
+    "dim, llf", [(1, 32.5770978401), (2, 60.5043728896), (3, 67.2040596781)]
+)
+def test_covreduce_default_start_r(dim, llf, order):
+    # R ldr 1.3.3 with simulated annealing, followed by BFGS, for the iris data.
+    # The likelihood of ldr has the additional term -746.984715944.
+    # For dim=2 the start at the first two columns of the identity matrix ends
+    # in a local maximum with llf=39.13
+    path = Path(__file__).parents[2] / "genmod" / "tests" / "results" / "iris.csv"
+    data = np.loadtxt(path, delimiter=",", skiprows=1)
+    res = CORE(data[:, 4], data[:, :4][:, order], dim).fit()
+    assert_allclose(res.llf, llf, rtol=1e-9)
+
+
+def test_covreduce_default_start_save():
+    # For these data all starts at columns of the identity matrix end in a
+    # local maximum, the directions of SAVE do not
+    rng = np.random.default_rng(252)
+    mix = rng.standard_normal((4, 4)) + 2 * np.eye(4)
+    basis = np.linalg.qr(rng.standard_normal((4, 2)))[0]
+    exog = []
+    for _ in range(3):
+        root = np.eye(4) + basis @ np.diag(rng.exponential(2, 2)) @ basis.T
+        exog.append(rng.standard_normal((60, 4)) @ (mix @ root).T)
+    model = CORE(np.repeat(np.arange(3), 60), np.vstack(exog), 2)
+
+    res = model.fit()
+    identity = model.fit(start_params=np.eye(4)[:, :2])
+    assert res.llf > identity.llf + 1
+    for _ in range(10):
+        start = np.linalg.qr(rng.standard_normal((4, 2)))[0]
+        # atol: the optimization stops at a gradient norm of gtol=1e-4
+        assert res.llf >= model.fit(start_params=start).llf - 1e-6

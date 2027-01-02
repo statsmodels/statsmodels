@@ -795,6 +795,23 @@ class CovarianceReduction(_DimReductionRegression):
 
         return g.ravel()
 
+    def _default_start_params(self):
+        # The likelihood can have several local maxima, so there are several
+        # starting values. The first is the one of the first dim columns
+        p, d = self.covm.shape[0], self.dim
+        identity = np.eye(p)
+        starts = [identity[:, [(j + i) % p for i in range(d)]] for j in range(p)]
+        # The directions of SAVE, in which the group covariances differ most
+        evals, evecs = np.linalg.eigh(self.covm)
+        whiten = evecs / np.sqrt(evals) @ evecs.T
+        kernel = 0
+        for cov, n in zip(self.covs, self.ns, strict=True):
+            resid = identity - whiten @ cov @ whiten
+            kernel = kernel + n * resid @ resid
+        _, directions = np.linalg.eigh(kernel)
+        starts.append(np.linalg.qr(whiten @ directions[:, -d:])[0])
+        return starts
+
     def fit(self, start_params=None, maxiter=200, gtol=1e-4):
         """
         Fit the covariance reduction model
@@ -803,13 +820,21 @@ class CovarianceReduction(_DimReductionRegression):
         ----------
         start_params : array_like, optional
             Starting value for the projection matrix. May be
-            rectangular, or flattened. If None, an identity-based
-            starting value is used.
+            rectangular, or flattened. If None, the optimization is run
+            from several starting values, sets of columns of the identity
+            matrix and the directions of SAVE, and the result with the
+            largest likelihood is returned.
 
             .. versionchanged:: 0.16.0
 
                A flattened array or a list is accepted. They raised an
                error.
+
+            .. versionchanged:: 0.16.0
+
+               The default used a single starting value, the first `dim`
+               columns of the identity matrix, from which the optimization
+               could end in a local maximum.
         maxiter : int, optional
             The maximum number of gradient steps to take.
         gtol : float, optional
@@ -829,19 +854,29 @@ class CovarianceReduction(_DimReductionRegression):
         p = self.covm.shape[0]
         d = self.dim
 
-        # Starting value for params
+        # Starting values for params
         if start_params is None:
-            params = np.zeros((p, d))
-            params[0:d, 0:d] = np.eye(d)
+            starts = self._default_start_params()
         else:
             params = array_like(start_params, "start_params", maxdim=2)
-            params = params.reshape((p, d))
+            starts = [params.reshape((p, d))]
 
         # _grass_opt is designed for minimization, we are doing maximization
         # here so everything needs to be flipped.
-        params, llf, cnvrg = _grass_opt(
-            params, lambda x: -self.loglike(x), lambda x: -self.score(x), maxiter, gtol
-        )
+        best = None
+        for start in starts:
+            fit = _grass_opt(
+                start,
+                lambda x: -self.loglike(x),
+                lambda x: -self.score(x),
+                maxiter,
+                gtol,
+            )
+            # Another start replaces the first only if it is clearly better,
+            # several bases of one subspace have the same likelihood
+            if best is None or fit[1] < best[1] - 1e-6:
+                best = fit
+        params, llf, cnvrg = best
         llf *= -1
         if not cnvrg:
             g = self.score(params.ravel())
