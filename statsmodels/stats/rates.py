@@ -1554,6 +1554,8 @@ def test_poisson_2indep(
         if method is None:
             # default method
             method = "score"
+        if value is not None and np.any(np.less(value, 0)):
+            raise ValueError("value must be non-negative for compare='ratio'")
 
         if value is None:
             # default value
@@ -2597,6 +2599,8 @@ def confint_poisson_2indep(
     )
     _check_counts_exposures_2indep(y1, n1, y2, n2)
     rate1, rate2 = y1 / n1, y2 / n2
+    if not np.all((alpha >= 0) & (alpha <= 1)):  # also False for nan
+        raise ValueError(f"alpha must be in the range [0, 1], got {alpha}")
     alpha = alpha[()] / 2  # two-sided only
 
     compare = string_like(compare, "compare", options=("diff", "ratio"), lower=False)
