@@ -1103,6 +1103,43 @@ def test_score_test_freq_weights_vs_repeated(family, observed):
     assert st.k_constraint == st_rep.k_constraint == 1
 
 
+@pytest.mark.parametrize("demean", [True, False])
+@pytest.mark.parametrize(
+    "family",
+    [sm.families.Poisson(), sm.families.Gamma(sm.families.links.Log())],
+    ids=["poisson", "gamma"],
+)
+def test_score_test_hc0_freq_weights_vs_repeated(family, demean):
+    # the robust covariance of the score used the squares of freq_weights, a
+    # row with a weight of zero does not count
+    # observed=False: the observed Hessian of a zero weight is nan, GH#12814
+    rng = np.random.default_rng(20270104)
+    nobs = 60
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    mu = np.exp(exog @ [0.5, 0.2, -0.3])
+    if isinstance(family, sm.families.Poisson):
+        endog = rng.poisson(mu).astype(float)
+    else:
+        endog = rng.gamma(3.0, mu / 3.0)
+    exog_extra = rng.standard_normal((nobs, 2))
+    freq_weights = rng.integers(0, 4, size=nobs)
+    res = GLM(endog, exog, family=family, freq_weights=freq_weights).fit()
+    kwds = {"cov_type": "HC0", "demean": demean, "observed": False}
+    with pytest.warns(UserWarning, match="not been verified with freq_weights"):
+        st = res.score_test(exog_extra=exog_extra, **kwds)
+    res_rep = GLM(
+        np.repeat(endog, freq_weights),
+        np.repeat(exog, freq_weights, axis=0),
+        family=family,
+    ).fit()
+    st_rep = res_rep.score_test(
+        exog_extra=np.repeat(exog_extra, freq_weights, axis=0), **kwds
+    )
+    assert_allclose(st.statistic, st_rep.statistic, rtol=1e-8)
+    assert_allclose(st.pvalue, st_rep.pvalue, rtol=1e-8)
+    assert st.k_constraint == st_rep.k_constraint == 2
+
+
 def test_score_test_var_weights_gaussian():
     # var_weights of Gaussian are the weights of weighted least squares
     rng = np.random.default_rng(2934)

@@ -390,6 +390,15 @@ def score_test(
     hypothesis the mean of the scores converges to zero, and the centered
     and the uncentered outer product have the same limit.
 
+    With ``freq_weights`` of a GLM, both are those of the data with each
+    observation repeated according to its frequency weight.
+
+    .. versionchanged:: 0.16.0
+
+        With ``freq_weights``, the "HC0" statistic is that of the repeated
+        observations. Before, the outer product used the square of the
+        frequency weight of each row.
+
     Redundant columns in `exog_extra`
 
     The number of constraints is the rank of `exog_extra` after projecting
@@ -606,7 +615,23 @@ def score_test(
             )
             demean = True
         hinv = -np.linalg.inv(hessian)
-        if demean:
+        if getattr(model, "_has_freq_weights", False):
+            # a row of score_obs is the sum over its freq_weights copies, the
+            # covariance is that of the scores of the copies
+            freq = model.freq_weights
+            nobs = freq.sum()
+            sobs = np.divide(
+                score_obs,
+                freq[:, None],
+                out=np.zeros_like(score_obs),
+                where=freq[:, None] > 0,
+            )
+            if demean:
+                sobs -= freq @ sobs / nobs
+            cov_score = (freq[:, None] * sobs).T @ sobs
+            if demean:
+                cov_score *= nobs / (nobs - 1)
+        elif demean:
             cov_score = nobs * np.cov(score_obs.T)
         else:
             cov_score = score_obs.T @ score_obs
