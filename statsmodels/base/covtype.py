@@ -530,14 +530,20 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         pvalues, f_pvalue, conf_int, and t_test and f_test, are
         based on the number of groups minus one instead of the
         total number of observations minus the number of explanatory
-        variables. `df_resid` of the results instance is also
-        adjusted. When `use_t` is also True, then pvalues are
-        computed using the Student's t distribution using the
-        corrected values. These may differ substantially from
+        variables. This number is `df_resid_inference` of the
+        results instance, `df_resid` is not changed. When
+        `use_t` is also True, then pvalues are computed using the
+        Student's t distribution using the corrected values.
+        These may differ substantially from
         p-values based on the normal if the number of groups is
         small.
-        If False, then `df_resid` of the results instance is not
-        adjusted.
+        If False, `df_resid_inference` is not set and `df_resid`
+        is used.
+
+        .. versionchanged:: 0.16.0
+
+           np.False_ and 0 are the same as False. They were
+           ignored.
 
     - 'cluster-crv3': clustered covariance estimator (CRV3)
 
@@ -556,14 +562,15 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         pvalues, f_pvalue, conf_int, and t_test and f_test, are
         based on the number of groups minus one instead of the
         total number of observations minus the number of explanatory
-        variables. `df_resid` of the results instance is also
-        adjusted. When `use_t` is also True, then pvalues are
-        computed using the Student's t distribution using the
-        corrected values. These may differ substantially from
+        variables. This number is `df_resid_inference` of the
+        results instance, `df_resid` is not changed. When
+        `use_t` is also True, then pvalues are computed using the
+        Student's t distribution using the corrected values.
+        These may differ substantially from
         p-values based on the normal if the number of groups is
         small.
-        If False, then `df_resid` of the results instance is not
-        adjusted.
+        If False, `df_resid_inference` is not set and `df_resid`
+        is used.
 
       Currently only supported for linear regression models (OLS, WLS)
       that expose `wexog`/`wendog`; not available for GLM or discrete
@@ -586,14 +593,15 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         pvalues, f_pvalue, conf_int, and t_test and f_test, are
         based on the number of groups minus one instead of the
         total number of observations minus the number of explanatory
-        variables. `df_resid` of the results instance is also
-        adjusted. When `use_t` is also True, then pvalues are
-        computed using the Student's t distribution using the
-        corrected values. These may differ substantially from
+        variables. This number is `df_resid_inference` of the
+        results instance, `df_resid` is not changed. When
+        `use_t` is also True, then pvalues are computed using the
+        Student's t distribution using the corrected values.
+        These may differ substantially from
         p-values based on the normal if the number of groups is
         small.
-        If False, then `df_resid` of the results instance is not
-        adjusted.
+        If False, `df_resid_inference` is not set and `df_resid`
+        is used.
 
       Currently only supported for linear regression models (OLS, WLS)
       that expose `wexog`/`wendog`; not available for GLM or discrete
