@@ -459,6 +459,27 @@ def test_seasonality_test_uses_bartlett_variance():
     assert_allclose(res.forecast(4), expected)
 
 
+@pytest.mark.parametrize("use_mle", [True, False])
+@pytest.mark.parametrize("difference", [True, False])
+def test_seasonal_data_with_missing_values_raise(seasonal_y, use_mle, difference):
+    # The test for seasonality was never passed with a nan, so the MLE fit
+    # ignored the seasonality. Without the test these data already raise
+    y = seasonal_y.copy()
+    y[5] = np.nan
+    mod = ThetaModel(y, period=PERIOD, difference=difference)
+    with pytest.raises(ValueError, match="missing values"):
+        mod.fit(use_mle=use_mle)
+
+
+def test_missing_values_without_seasonality():
+    rng = np.random.default_rng(20270102)
+    y = 10 + 0.1 * np.arange(NOBS) + rng.standard_normal(NOBS).cumsum()
+    y[5] = np.nan
+    res = ThetaModel(y, period=PERIOD, difference=True).fit(use_mle=True)
+    expected = ThetaModel(y, deseasonalize=False).fit(use_mle=True)
+    assert_allclose(res.forecast(4), expected.forecast(4), rtol=1e-12)
+
+
 # list and tuple are left out: ThetaModel.fit raises AttributeError for them
 @pytest.mark.parametrize("form", ["ndarray", "int", "series", "column", "dataframe"])
 def test_input_forms_and_index(seasonal_y, form):

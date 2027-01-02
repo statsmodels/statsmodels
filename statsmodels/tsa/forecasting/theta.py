@@ -146,6 +146,12 @@ class ThetaModel:
     is used instead. The default deseasonalizing method can be changed
     using the options.
 
+    .. versionchanged:: 0.16.0
+
+       The seasonality test skips missing values, so that seasonal data with
+       missing values raise. The test did not reject for them, and a model
+       fit by MLE ignored the seasonality without a warning.
+
     References
     ----------
     .. [1] Assimakopoulos, V., & Nikolopoulos, K. (2000). The theta model: a
@@ -218,7 +224,9 @@ class ThetaModel:
         # a period longer than the data, for which only the existing lags are
         # tested; seasonal_decompose raises if the test is passed
         nlags = min(self._period, y.shape[0] - 1)
-        rho = acf(y, nlags=nlags, fft=True)
+        # Missing values are skipped. A series that passes the test raises in
+        # seasonal_decompose, as it does without the test
+        rho = acf(y, nlags=nlags, fft=True, missing="conservative")
         nobs = y.shape[0]
         # Bartlett's formula, var(rho[m]) = (1 + 2 * sum(rho[1:m] ** 2)) / nobs
         stat = nobs * rho[-1] ** 2 / (1 + 2 * np.sum(rho[1:-1] ** 2))
