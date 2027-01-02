@@ -1,0 +1,5 @@
+- ``Logit`` and ``Probit`` issue a ``PerfectSeparationWarning`` for perfectly
+  separated data with every optimizer of ``fit``. ``"bfgs"``, ``"lbfgs"`` and
+  other methods reported convergence without a warning, as did ``"newton"`` for
+  larger samples. The warning is issued once for each fit, and results do not
+  change. :issue:`659`, :pr:`12964`

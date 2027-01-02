@@ -417,24 +417,28 @@ class DiscreteModel(base.LikelihoodModel):
         """
         raise NotImplementedError
 
+    def _is_perfect_pred(self, params):
+        return np.allclose(self.predict(params) - self.endog, 0)
+
     def _check_perfect_pred(self, params, *args):
-        endog = self.endog
-        fittedvalues = self.predict(params)
-        if np.allclose(fittedvalues - endog, 0):
-            if self.raise_on_perfect_prediction:
-                # backwards compatibility for attr raise_on_perfect_prediction
-                msg = "Perfect separation detected, results not available"
-                raise PerfectSeparationError(msg)
-            else:
-                msg = (
-                    "Perfect separation or prediction detected, "
-                    "parameter may not be identified"
-                )
-                warnings.warn(
-                    msg,
-                    PerfectSeparationWarning,
-                    stacklevel=_stacklevel_outside_statsmodels(),
-                )
+        if self._is_perfect_pred(params):
+            self._warn_perfect_pred()
+
+    def _warn_perfect_pred(self):
+        if self.raise_on_perfect_prediction:
+            # backwards compatibility for attr raise_on_perfect_prediction
+            msg = "Perfect separation detected, results not available"
+            raise PerfectSeparationError(msg)
+        else:
+            msg = (
+                "Perfect separation or prediction detected, "
+                "parameter may not be identified"
+            )
+            warnings.warn(
+                msg,
+                PerfectSeparationWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
     @Appender(base.LikelihoodModel.fit.__doc__)
     def fit(
@@ -872,6 +876,24 @@ class DiscreteModel(base.LikelihoodModel):
         return margeff
 
 
+# added to the docstring of the fit method of the binary models
+_perfect_separation_doc = """
+A ``PerfectSeparationWarning`` is issued once if the fit finds perfect
+prediction, or if the linear predictor of the returned parameters, without the
+offset, is positive for every observation with ``endog`` equal to 1 and
+negative for every observation with ``endog`` equal to 0. The data are then
+perfectly separated and the parameters are not identified. The second
+condition is not used in penalized models, and there is no check after the fit
+with ``maxiter=0``.
+
+.. versionchanged:: 0.16.0
+
+   The parameters are checked after every optimizer. Before, methods such as
+   "bfgs" and "lbfgs" could report convergence without a warning, and "newton"
+   issued the warning in several iterations.
+"""
+
+
 class BinaryModel(DiscreteModel):
     _continuous_ok = False
     # inputs with one row for each observation, see Model._row_inputs
@@ -910,6 +932,56 @@ class BinaryModel(DiscreteModel):
 
             if not self._continuous_ok and np.any(self.endog != np.round(self.endog)):
                 raise ValueError("endog must be binary, either 0 or 1")
+
+    def _is_separated(self, params):
+        # A linear predictor that is positive for every 1 and negative for every
+        # 0 proves that the data are separated, so that there is no maximum
+        # likelihood estimate. A penalized estimate exists also in that case.
+        if getattr(self, "pen_weight", 0) == 0:
+            linpred = self.exog @ params
+            is_one, is_zero = self.endog == 1, self.endog == 0
+            if np.all(np.where(is_one, linpred > 0, is_zero & (linpred < 0))):
+                return True
+        # separated data give probabilities that overflow in the logit cdf
+        with np.errstate(over="ignore"):
+            return self._is_perfect_pred(params)
+
+    @Appender(_perfect_separation_doc)
+    @Appender(DiscreteModel.fit.__doc__)
+    def fit(
+        self,
+        start_params=None,
+        method="newton",
+        maxiter=35,
+        full_output=1,
+        disp=1,
+        callback=None,
+        **kwargs,
+    ):
+        warned = False
+
+        if callback is None:
+
+            def callback(params, *args):
+                # some optimizers call this after each iteration
+                nonlocal warned
+                if not warned and self._is_perfect_pred(params):
+                    warned = True
+                    self._warn_perfect_pred()
+
+        mlefit = super().fit(
+            start_params=start_params,
+            method=method,
+            maxiter=maxiter,
+            full_output=full_output,
+            disp=disp,
+            callback=callback,
+            **kwargs,
+        )
+        # maxiter=0 only evaluates at start_params, as in fit_constrained
+        if not warned and maxiter != 0 and self._is_separated(mlefit.params):
+            self._warn_perfect_pred()
+        return mlefit  # Logit and Probit wrap the results
 
     def predict(self, params, exog=None, which="mean", offset=None):
         """
@@ -3575,7 +3647,7 @@ class Logit(BinaryModel):
         L = self.predict(params)
         return -L * (1 - L)
 
-    @Appender(DiscreteModel.fit.__doc__)
+    @Appender(BinaryModel.fit.__doc__)
     def fit(
         self,
         start_params=None,
@@ -3901,7 +3973,7 @@ class Probit(BinaryModel):
         L = q * _norm_mills(q * XB)
         return -L * (L + XB)
 
-    @Appender(DiscreteModel.fit.__doc__)
+    @Appender(BinaryModel.fit.__doc__)
     def fit(
         self,
         start_params=None,

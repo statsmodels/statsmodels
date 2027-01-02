@@ -32,6 +32,8 @@ from scipy.stats import nbinom
 
 from statsmodels import option_context
 import statsmodels.api as sm
+from statsmodels.base._penalized import PenalizedMixin
+from statsmodels.base._penalties import L2
 from statsmodels.discrete import discrete_model
 from statsmodels.discrete.count_model import (
     ZeroInflatedGeneralizedPoisson,
@@ -3273,8 +3275,134 @@ def test_perfect_prediction():
             res = mod.fit(disp=False, maxiter=50)  # should not raise but does warn
     assert_(not res.mle_retvals["converged"])
 
-    # The following does not warn but message in summary()
-    mod.fit(method="bfgs", disp=False, maxiter=50)
+    # the other optimizers are checked after the last iteration
+    with pytest.warns(PerfectSeparationWarning, match="Perfect separation or"):
+        mod.fit(method="bfgs", disp=False, maxiter=50)
+    mod.raise_on_perfect_prediction = True
+    with pytest.raises(PerfectSeparationError):
+        mod.fit(method="bfgs", disp=False, maxiter=50)
+
+
+def _fit_separation_warnings(fit, **kwargs):
+    """Fit and return the results and the PerfectSeparationWarnings"""
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        res = fit(disp=0, **kwargs)
+    return res, [w for w in record if w.category is PerfectSeparationWarning]
+
+
+def _separated_data(nobs):
+    x = np.linspace(-3, 3, nobs)
+    return (x > 0).astype(float), sm.add_constant(x)
+
+
+@pytest.mark.parametrize("model_class", [Logit, Probit])
+@pytest.mark.parametrize(
+    "method, nobs",
+    [
+        ("newton", 20),
+        ("bfgs", 20),
+        ("lbfgs", 20),
+        ("cg", 20),
+        ("ncg", 20),
+        ("powell", 20),
+        ("nm", 20),
+        ("minimize", 20),
+        ("basinhopping", 20),
+        # the probabilities are not within 1e-8 of endog at the last iteration
+        ("newton", 200),
+        ("bfgs", 200),
+        ("lbfgs", 200),
+    ],
+)
+def test_binary_separation_warns_once(model_class, method, nobs):
+    mod = model_class(*_separated_data(nobs))
+    kwds = {"niter": 3, "rng": 1} if method == "basinhopping" else {}
+    res, record = _fit_separation_warnings(mod.fit, method=method, **kwds)
+    assert len(record) == 1
+    assert "Perfect separation or prediction" in str(record[0].message)
+    assert record[0].filename == __file__
+    assert_array_equal(res.predict() > 0.5, mod.endog == 1)
+
+
+@pytest.mark.parametrize("model_class", [Logit, Probit])
+def test_binary_separation_user_callback(model_class):
+    mod = model_class(*_separated_data(20))
+    calls = []
+    for method in ["newton", "bfgs"]:
+        _, record = _fit_separation_warnings(
+            mod.fit, method=method, callback=calls.append
+        )
+        assert len(record) == 1
+    assert calls
+
+
+@pytest.mark.parametrize("model_class", [Logit, Probit])
+@pytest.mark.parametrize("method", ["newton", "bfgs", "lbfgs"])
+def test_binary_no_separation_warning(model_class, method):
+    rng = np.random.default_rng(20270102)
+    x = sm.add_constant(rng.standard_normal((40, 2)))
+    endog = (x @ [0.2, 2.0, -2.0] + rng.logistic(size=40) > 0).astype(float)
+    _, record = _fit_separation_warnings(model_class(endog, x).fit, method=method)
+    assert not record
+
+    # quasi-separation is not detected, the observations at 0 have both values
+    x = np.r_[np.linspace(-3, -0.5, 20), np.linspace(0.5, 3, 20), np.zeros(4)]
+    endog = np.r_[np.zeros(20), np.ones(20), 0, 1, 0, 1]
+    mod = model_class(endog, sm.add_constant(x))
+    _, record = _fit_separation_warnings(mod.fit, method=method, maxiter=100)
+    assert not record
+
+
+@pytest.mark.parametrize("model_class", [Logit, Probit])
+def test_binary_no_separation_warning_offset_fraction(model_class):
+    rng = np.random.default_rng(20270102)
+    x = sm.add_constant(rng.standard_normal(30))
+    # the offset alone predicts every observation, this is not separation
+    endog = np.tile([0.0, 1.0], 15)
+    mod = model_class(endog, x, offset=5 * (2 * endog - 1))
+    _, record = _fit_separation_warnings(mod.fit, method="bfgs")
+    assert not record
+
+    # proportions below one half have a negative linear predictor
+    endog = rng.uniform(0.05, 0.3, size=30)
+    mod = model_class(endog, x, offset=np.zeros(30))
+    res, record = _fit_separation_warnings(mod.fit, method="bfgs")
+    assert np.all(res.predict(which="linear") < 0)
+    assert not record
+
+
+@pytest.mark.parametrize("model_class", [Logit, Probit])
+def test_binary_no_separation_warning_penalized(model_class):
+    class Penalized(PenalizedMixin, model_class):
+        pass
+
+    # the penalized estimate exists although the data are separated
+    mod = Penalized(*_separated_data(20), penal=L2(weights=0.01), pen_weight=1)
+    res, record = _fit_separation_warnings(mod.fit, method="bfgs")
+    assert_array_equal(mod.exog @ res.params > 0, mod.endog == 1)
+    assert not record
+
+
+@pytest.mark.parametrize("model_class", [Logit, Probit])
+@pytest.mark.parametrize("method", ["newton", "bfgs"])
+def test_binary_separation_fit_constrained(model_class, method):
+    mod = model_class(*_separated_data(20))
+
+    def fit(constraint):
+        with warnings.catch_warnings(record=True) as record:
+            warnings.simplefilter("always")
+            res = mod.fit_constrained(constraint, method=method, disp=0)
+        record = [w for w in record if w.category is PerfectSeparationWarning]
+        return res, record
+
+    _, record = fit("const = 0")
+    assert len(record) == 1
+
+    # the estimate exists if the slope is fixed, also though it classifies all
+    res, record = fit("x1 = 1")
+    assert_array_equal(mod.exog @ res.params > 0, mod.endog == 1)
+    assert not record
 
 
 @pytest.mark.filterwarnings(
