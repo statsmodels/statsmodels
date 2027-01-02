@@ -124,6 +124,19 @@ def _check_index(desired_index, dta, title="data"):
             )
 
 
+def _warn_missing_drop():
+    # The state space models that accept missing="drop" ignore it: dropping
+    # rows would change the spacing of the series
+    warnings.warn(
+        "missing='drop' has no effect on a state space model and will raise a "
+        "ValueError after statsmodels 0.18 is released. nan in endog is treated "
+        "as a missing observation and nan in exog raises an error. Leave out "
+        "missing.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
+
+
 # The increase of the loglikelihood beyond an estimate that `fit` warns about
 # after a converged fit. Along a direction in which the estimate is d standard
 # errors from the maximum, the loglikelihood is lower by about d**2 / 2, so

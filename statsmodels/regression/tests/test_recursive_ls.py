@@ -634,6 +634,34 @@ def test_from_formula():
     assert_allclose(res.params, res_ols.params)
 
 
+def test_missing_drop_deprecated():
+    # missing="drop" is ignored: a nan in endog is a missing observation
+    y = dta["cpi"].copy()
+    y.iloc[[10, 50]] = np.nan
+    x = add_constant(dta["m1"])
+
+    with pytest.warns(FutureWarning, match="missing='drop' has no effect"):
+        res = RecursiveLS(y, x, missing="drop").fit()
+    expected = RecursiveLS(y, x).fit()
+
+    assert res.nobs == expected.nobs
+    assert_allclose(res.params, expected.params, rtol=1e-8)
+    assert_allclose(res.llf, expected.llf, rtol=1e-8)
+    keep = y.notna()
+    assert_allclose(res.params, OLS(y[keep], x[keep]).fit().params)
+
+
+@pytest.mark.filterwarnings("error::FutureWarning")
+def test_from_formula_missing():
+    # from_formula drops the rows with missing values itself, without a warning
+    data = dta[["cpi", "m1"]].copy()
+    data.iloc[[10, 50], 0] = np.nan
+
+    mod = RecursiveLS.from_formula("cpi ~ m1", data=data)
+
+    assert mod.nobs == len(data) - 2
+
+
 def test_resid_recursive():
     mod = RecursiveLS(endog, exog)
     res = mod.fit()
