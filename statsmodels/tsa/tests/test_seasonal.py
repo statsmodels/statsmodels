@@ -1077,6 +1077,10 @@ def test_seasonal_decompose_dataframe(ncols, model, extrapolate_trend):
             # ten, so values near zero carry absolute rounding
             expected = getattr(single, attr)
             assert_allclose(values[:, i], expected, rtol=1e-12, atol=1e-12)
+    pd.testing.assert_index_equal(res.weights.index, df.index)
+    if ncols > 1:
+        pd.testing.assert_index_equal(res.weights.columns, df.columns)
+    assert np.all(res.weights == 1)
 
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")

@@ -343,6 +343,8 @@ class DecomposeResult:
             weights = np.ones_like(observed)
             if isinstance(observed, pd.Series):
                 weights = PandasWrapper(observed).wrap(weights, columns="weights")
+            elif isinstance(observed, pd.DataFrame):
+                weights = PandasWrapper(observed).wrap(weights)
         self._weights = weights
         self._resid = resid
         self._observed = observed
