@@ -1,0 +1,3 @@
+- ``ardl_select_order`` with lists of lags in ``maxlag`` or ``maxorder``
+  selects among the lags of the lists. The models were labelled with other
+  lags, so that the selected model could be one that was never fit. :pr:`13085`
