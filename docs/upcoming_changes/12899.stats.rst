@@ -1,0 +1,3 @@
+- With the formulaic engine, ``anova_lm`` computes the Type I table of a model
+  with an interaction of categorical factors that are not in alphabetical
+  order, for example ``C(B):C(A)``. It raised a ``ValueError``. :pr:`12899`
