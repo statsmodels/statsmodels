@@ -1,0 +1,3 @@
+- ``cov_kwds`` that have no effect with ``cov_type="nonrobust"``, the default
+  of the regression models and ``GLM``, give a ``FutureWarning`` and will raise
+  a ``TypeError`` in 0.18. :pr:`12941`

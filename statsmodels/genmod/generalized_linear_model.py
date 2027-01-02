@@ -1812,6 +1812,12 @@ class GLM(base.LikelihoodModel):
         cov_kwds : dict-like, optional
             Extra arguments for calculating the covariance of the parameter
             estimates.
+
+            .. deprecated:: 0.16.0
+
+               Keywords with ``cov_type="nonrobust"``, which have no effect,
+               give a ``FutureWarning``. They will raise a ``TypeError`` in
+               statsmodels 0.18.
         use_t : bool, optional
             If True, the Student t-distribution is used for inference.
         full_output : bool, optional
@@ -2937,7 +2943,10 @@ class GLMResults(base.LikelihoodModelResults):
         self._data_attr_model.append("mu")
 
         # robust covariance
-        from statsmodels.base.covtype import get_robustcov_results
+        from statsmodels.base.covtype import (
+            _warn_unused_cov_kwds,
+            get_robustcov_results,
+        )
 
         if use_t is None:
             self.use_t = False  # TODO: class default
@@ -2957,6 +2966,7 @@ class GLMResults(base.LikelihoodModelResults):
             )
 
         if cov_type == "nonrobust":
+            _warn_unused_cov_kwds(cov_kwds)
             self.cov_type = "nonrobust"
             self.cov_kwds = {
                 "description": "Standard Errors assume that the covariance matrix of "

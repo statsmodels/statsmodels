@@ -2222,6 +2222,9 @@ class LikelihoodModelResults(Results):
             cov_kwds = kwargs.get("cov_kwds", {})
 
             if cov_type == "nonrobust":
+                from statsmodels.base.covtype import _warn_unused_cov_kwds
+
+                _warn_unused_cov_kwds(cov_kwds)
                 self.cov_type = "nonrobust"
                 self.cov_kwds = {
                     "description": "Standard Errors assume that the covariance matrix "
@@ -2247,12 +2250,16 @@ class LikelihoodModelResults(Results):
     ):
         if use_self is False:
             raise ValueError("use_self should have been removed long ago.  See GH#4401")
-        from statsmodels.base.covtype import get_robustcov_results
+        from statsmodels.base.covtype import (
+            _warn_unused_cov_kwds,
+            get_robustcov_results,
+        )
 
         if cov_kwds is None:
             cov_kwds = {}
 
         if cov_type == "nonrobust":
+            _warn_unused_cov_kwds(cov_kwds)
             self.cov_type = "nonrobust"
             self.cov_kwds = {
                 "description": "Standard Errors assume that the covariance matrix "
