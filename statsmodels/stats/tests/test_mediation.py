@@ -572,6 +572,65 @@ def test_mediator_name_from_formula():
         Mediation(outcome_model, mediator_model, (1, 1))
 
 
+@pytest.fixture
+def moderated_data():
+    rng = np.random.default_rng(6017)
+    nobs = 150
+    exp = rng.integers(0, 2, nobs)
+    age = rng.standard_normal(nobs)
+    med = 0.5 * exp + 0.3 * exp * age + rng.standard_normal(nobs)
+    out = 0.8 * med + 0.3 * exp + rng.standard_normal(nobs)
+    return pd.DataFrame({"exp": exp, "med": med, "out": out, "age": age})
+
+
+def _moderated_mediation(data, exposure, mediator, moderators):
+    outcome_model = sm.OLS.from_formula("out ~ exp * age + med", data)
+    mediator_model = sm.OLS.from_formula("med ~ exp * age", data)
+    med = Mediation(
+        outcome_model, mediator_model, exposure, mediator, moderators=moderators
+    )
+    return med.fit(n_rep=30, rng=51).summary()
+
+
+def test_mediation_formula_positions(moderated_data):
+    # Positions added a new column to the data of a formula model, so that the
+    # exposure or the mediator did not change and the effects were zero. The
+    # columns of exog are Intercept, exp, age, exp:age and med.
+    expected = _moderated_mediation(moderated_data, "exp", "med", {"age": 0.5})
+    res = _moderated_mediation(moderated_data, (1, 1), 4, {(2, 2): 0.5})
+    assert_allclose(res.to_numpy(), expected.to_numpy(), rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "outcome, mediator, args, match",
+    [
+        ("out ~ C(exp) + med", "med ~ C(exp)", ("C(exp)[T.1]", "med"), "exposure"),
+        ("out ~ exp + np.exp(med)", "np.exp(med) ~ exp", ("exp",), "mediator"),
+        ("out ~ exp + center(med)", "med ~ exp", ("exp", "center(med)"), "mediator"),
+    ],
+    ids=["categorical", "transformed", "stateful"],
+)
+def test_mediation_formula_term_raises(moderated_data, outcome, mediator, args, match):
+    # A term of the formula was added to the data as a new column and the
+    # effects were zero
+    outcome_model = sm.OLS.from_formula(outcome, moderated_data)
+    mediator_model = sm.OLS.from_formula(mediator, moderated_data)
+    with pytest.raises(ValueError, match=f"{match} .* is not a column"):
+        Mediation(outcome_model, mediator_model, *args)
+
+
+def test_mediation_formula_unknown_moderator_raises(moderated_data):
+    with pytest.raises(ValueError, match="moderator 'agee' is not a column"):
+        _moderated_mediation(moderated_data, "exp", "med", {"agee": 0.5})
+
+
+def test_mediation_formula_positions_differ_raises(moderated_data):
+    outcome_model = sm.OLS.from_formula("out ~ exp + age + med", moderated_data)
+    mediator_model = sm.OLS.from_formula("med ~ exp + age", moderated_data)
+    with pytest.raises(ValueError, match="select different variables"):
+        Mediation(outcome_model, mediator_model, (1, 2), "med")
+
+
 def test_mediation_fit_unknown_method_raises():
     med_obj = _make_mediation_example(np.random.RandomState(2394))
     with pytest.raises(ValueError, match="method must be either"):
