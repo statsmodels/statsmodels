@@ -3273,7 +3273,9 @@ class UECMResults(ARDLResults):
         in the regression as additional controls. They are not part of the
         tested restriction, and the critical values do not depend on them. The
         constant and trend are always those implied by ``case``, and the
-        ``trend`` of the model is ignored. A model constructed using
+        ``trend`` of the model is ignored. The test uses the observations of
+        the model, so that those before ``hold_back`` are not used. A model
+        constructed using
         ``deterministic`` is not supported since the process cannot be
         combined with the deterministic terms of ``case`` without ambiguity,
         and a ``NotImplementedError`` is raised. Use ``trend``, ``seasonal`` and
@@ -3284,7 +3286,9 @@ class UECMResults(ARDLResults):
            The fixed regressors and the seasonal terms of the model are
            included in the test. They were previously omitted. A model
            constructed using ``deterministic`` raises a ``NotImplementedError``
-           rather than ignoring the process.
+           rather than ignoring the process. The ``hold_back`` of the model is
+           used, so that a model with a larger ``hold_back`` than its lags
+           need has a different statistic.
 
         .. deprecated:: 0.16.0
 
@@ -3345,6 +3349,7 @@ class UECMResults(ARDLResults):
             # a model constructed using deterministic ignores seasonal
             seasonal=model.seasonal and model.deterministic is None,
             period=model.period,
+            hold_back=model.hold_back,
         )
         res = uecm.fit(cov_type=cov_type, cov_kwds=cov_kwds, use_t=use_t)
         cov = res.cov_params()
