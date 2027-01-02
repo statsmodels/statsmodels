@@ -2611,6 +2611,24 @@ def test_irf_plot_int_like_impulse_response(close_figures, to_key):
     assert_allclose(ax.lines[0].get_ydata(), irf.irfs[:, 2, 1], rtol=1e-12)
 
 
+@pytest.mark.thread_unsafe(reason="uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("method", ["plot", "plot_cum_effects"])
+@pytest.mark.parametrize("impulse, response", [(-1, 0), (0, -1), (-2, -3)])
+def test_irf_plot_negative_positions(close_figures, method, impulse, response):
+    # A negative position counts from the last variable, also in the bands
+    # from the asymptotic standard errors
+    irf = _int_like_var_res().irf(4)
+    plot = getattr(irf, method)
+    (negative,) = plot(impulse=impulse, response=response).axes
+    (positive,) = plot(impulse=impulse % 3, response=response % 3).axes
+    assert negative.get_title() == positive.get_title()
+    # the response and the two limits of the band
+    assert len(negative.lines) == len(positive.lines) >= 3
+    for line, expected in zip(negative.lines, positive.lines, strict=True):
+        assert_equal(line.get_ydata(), expected.get_ydata())
+
+
 @pytest.mark.parametrize("to_key", [np.int64, np.array], ids=["int64", "0d"])
 def test_causality_int_like(to_key):
     # A NumPy integer or a 0-d integer array is an index, as an int is. A 0-d
