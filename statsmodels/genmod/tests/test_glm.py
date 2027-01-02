@@ -6305,6 +6305,31 @@ def test_mean_in_domain(family, checked):
     assert mod._mean_in_domain(np.array([-1e-10, 1.0, 2.0])) is not checked
 
 
+@pytest.mark.parametrize("method", ["elastic_net", "l1_slsqp"])
+@pytest.mark.parametrize(
+    "low, high", [(2.0, 10.0), (0.2, 0.9)], ids=["above-1", "below-1"]
+)
+def test_regularized_refit_exposure(method, low, high):
+    # the refit passed the log of the exposure as the exposure, so that the
+    # log was taken twice. It raised for an exposure below 1.
+    rng = np.random.default_rng(20270103)
+    exog = add_constant(rng.standard_normal((100, 3)))
+    exposure = rng.uniform(low, high, 100)
+    endog = rng.poisson(exposure * np.exp(exog @ [1.5, 0.5, 0.0, 0.0]))
+    family = sm.families.Poisson()
+    model = GLM(endog, exog, family=family, exposure=exposure)
+    res = model.fit_regularized(method=method, alpha=0.5, refit=True)
+    selected = np.flatnonzero(res.params)
+    assert 0 < selected.size < 4
+    expected = GLM(
+        endog, exog[:, selected], family=family, exposure=exposure
+    ).fit()
+    assert_allclose(res.params[selected], expected.params, rtol=1e-8)
+    assert_allclose(res.bse[selected], expected.bse, rtol=1e-8)
+    assert_allclose(res.llf, expected.llf, rtol=1e-10)
+    assert_allclose(res.fittedvalues, expected.fittedvalues, rtol=1e-8)
+
+
 @pytest.mark.parametrize("k_exog", [20, 25])
 @pytest.mark.parametrize("refit", [False, True])
 def test_regularized_no_df_resid(k_exog, refit):

@@ -1,0 +1,3 @@
+- ``GLM.fit_regularized`` with ``refit=True`` of a model with an ``exposure``
+  took the log of the exposure twice, which gave wrong estimates and raised for
+  an exposure below 1. :pr:`13064`
