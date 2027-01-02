@@ -1317,7 +1317,10 @@ class StratifiedTable:
             The raw data. The table of each stratum is the cross-table of
             the columns `var1` and `var2`. If `data` is a DataFrame, then
             `var1`, `var2` and `strata` are column names, otherwise they
-            are column positions.
+            are column positions. Rows with a missing value in one of the
+            three columns are not used. The rows and columns of all tables
+            are the two values of `var1` and `var2` in sorted order; a value
+            that does not occur in a stratum gives zero counts.
 
             .. versionchanged:: 0.16.0
 
@@ -1327,6 +1330,15 @@ class StratifiedTable:
                gave the tables of the wrong columns, for example transposed
                tables for ``var1=1, var2=0``, or raised an error. Lists are
                accepted.
+
+            .. versionchanged:: 0.16.0
+
+               A stratum in which only one value of `var1` or `var2` occurs
+               is accepted instead of raising, as is a DataFrame with
+               repeated index labels. A ValueError is raised if `var1` or
+               `var2` have more than two distinct values. Before, each
+               stratum could use other values, and rows and columns were
+               matched by their position.
 
         Returns
         -------
@@ -1341,14 +1353,20 @@ class StratifiedTable:
         else:
             data1 = data[[var1, var2, strata]]
 
-        gb = data1.groupby(strata).groups
+        data1 = data1.dropna()
+        # the table of all observations defines the rows and columns
+        total = pd.crosstab(data1[var1], data1[var2])
+        if total.shape != (2, 2):
+            msg = (
+                "Invalid table dimensions, var1 and var2 must each have two "
+                "distinct values"
+            )
+            raise ValueError(msg)
+
         tables = []
-        for g in gb:
-            ii = gb[g]
-            tab = pd.crosstab(data1.loc[ii, var1], data1.loc[ii, var2])
-            if (tab.shape != np.r_[2, 2]).any():
-                msg = "Invalid table dimensions"
-                raise ValueError(msg)
+        for _, group in data1.groupby(strata, observed=True):
+            tab = pd.crosstab(group[var1], group[var2])
+            tab = tab.reindex(index=total.index, columns=total.columns, fill_value=0)
             tables.append(np.asarray(tab))
 
         return cls(tables)
