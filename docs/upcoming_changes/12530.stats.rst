@@ -1,0 +1,3 @@
+- ``anova_lm`` accepts a single model that was not fit using the formula api.
+  Each column of exog is a term and the constant column is the intercept.
+  Before, it raised ``AttributeError``. :issue:`8994`, :pr:`12530`
