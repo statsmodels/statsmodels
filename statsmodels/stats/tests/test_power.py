@@ -948,6 +948,35 @@ class TestFtestPowerF2(CheckPowerMixin):
         cls.decimal = 5
 
 
+# R 4.6.2, pwr 1.3-0: pw is the power of
+# pwr.f2.test(u = 1, v = 100, f2 = 0.15, sig.level = 0.05), and the second
+# case is pwr.f2.test(v = 100, f2 = 0.15, sig.level = 0.05, power = pw - 0.01)$u
+@pytest.mark.parametrize(
+    "power, df_num",
+    [(0.972172369341548, 1), (0.962172369341548, 1.347690635)],
+)
+def test_ftest_f2_solve_power_one_constraint(power, df_num):
+    # a test of one constraint was not found, the search for the bracket
+    # started at df_num=2
+    res = smp.FTestPowerF2().solve_power(
+        effect_size=0.15, df_num=None, df_denom=100, alpha=0.05, power=power
+    )
+    # the search stops at the default xtol of 1e-5 of brentq_expanding
+    assert_allclose(res, df_num, rtol=1e-4)
+
+
+# R 4.6.2: the power of df_denom=100 and f2=0.15 decreases in the number of
+# constraints to pchisq(1.15 * qchisq(0.05, 100), 100) = 0.2377583, so no
+# number of constraints has a power below that
+@pytest.mark.parametrize("power", [0.2, 0.06])
+def test_ftest_f2_solve_power_too_many_constraints(power):
+    with pytest.warns(ConvergenceWarning):
+        res = smp.FTestPowerF2().solve_power(
+            effect_size=0.15, df_num=None, df_denom=100, alpha=0.05, power=power
+        )
+    assert np.isnan(res)
+
+
 # class, name of the df of the constraints, power of f2 used as effect size
 FTEST_PLOT_CASES = [(smp.FTestPower, "df_denom", 0.5), (smp.FTestPowerF2, "df_num", 1)]
 
