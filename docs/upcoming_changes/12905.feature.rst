@@ -1,0 +1,3 @@
+- ``RollingWLS`` has a ``window_weights`` argument for weights by position in
+  the window, for example exponentially decaying weights. :issue:`7167`,
+  :pr:`12905`
