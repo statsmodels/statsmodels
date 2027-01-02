@@ -8,8 +8,6 @@ License: BSD-3
 
 from statsmodels.compat.pandas import deprecate_kwarg
 
-import sys
-
 import numpy as np
 from scipy import integrate, optimize, stats
 
@@ -839,22 +837,49 @@ class FrankCopula(ArchimedeanCopula):
         -------
         float
             Copula parameter theta corresponding to `tau`, found
-            numerically by least squares.
+            numerically by Brent's method on ``tau(theta) - tau``.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Replaced ``least_squares`` (whose bounds were the logs of
+           the float extremes, capping |theta| near 709 and giving
+           wrong results for |tau| >~ 0.994) with a bracketed Brent
+           solve. Results for extreme tau are now correct, and
+           typical calls are several times faster.
         """
-        MIN_FLOAT_LOG = np.log(sys.float_info.min)
-        MAX_FLOAT_LOG = np.log(sys.float_info.max)
+        tau = _to_float(tau)
+        if not np.isfinite(tau):
+            raise ValueError("tau is not finite")
+        if tau == 0.0:
+            # theta == 0 is not a valid Frank parameter, so return a
+            # nonzero value at the independence limit instead. This
+            # keeps fit_corr_param working on data whose sample tau
+            # is exactly 0.
+            return float(np.finfo(float).eps)
+        if tau in (1.0, -1.0):
+            # Perfect dependence is the theta -> +-inf limit. Returning
+            # the limit keeps fit_corr_param working on perfectly
+            # dependent data, as it did before this change.
+            return float(np.copysign(np.inf, tau))
+        if not -1.0 < tau < 1.0:
+            raise ValueError("tau must be in [-1, 1]")
 
-        def _theta_from_tau(alpha):
-            return self.tau(theta=alpha) - tau
-
-        # avoid start=1, because break in tau approximation method
-        start = 0.5 if tau < 0.11 else 2
-
-        result = optimize.least_squares(
-            _theta_from_tau, start, bounds=(MIN_FLOAT_LOG, MAX_FLOAT_LOG)
+        # tau(theta) is odd and increasing, with tau(theta) < theta / 9
+        # and tau(theta) > 1 - 4 / theta for theta > 0, so for
+        # 0 < |tau| < 1 the root's magnitude lies in the bracket below.
+        magnitude = abs(tau)
+        lo = 4.5 * magnitude
+        hi = 4.0 / (1.0 - magnitude)
+        theta = optimize.brentq(
+            lambda theta: tau_frank(theta) - magnitude,
+            lo,
+            hi,
+            xtol=1e-15,
+            rtol=1e-14,
         )
-        theta = result.x[0]
-        return theta
+        return float(np.copysign(theta, tau))
 
 
 class GumbelCopula(ArchimedeanCopula):

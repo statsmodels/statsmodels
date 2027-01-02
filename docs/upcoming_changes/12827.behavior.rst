@@ -1,0 +1,5 @@
+- ``FrankCopula.theta_from_tau`` now returns correct values for large
+  Kendall's tau. Previously tau=0.999 returned 709.78 instead of
+  3998.35, and ``fit_corr_param`` on strongly dependent data was
+  correspondingly wrong. tau=1 and tau=-1 now return ``inf`` and
+  ``-inf``. :pr:`12827`
