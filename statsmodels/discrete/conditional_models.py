@@ -428,7 +428,9 @@ class _ConditionalModel(base.LikelihoodModel):
         if isinstance(groups, str):
             groups = data[groups]
 
-        if "0+" not in formula.replace(" ", ""):
+        # the ways to remove the intercept from a formula
+        terms = formula.replace(" ", "")
+        if not any(remove in terms for remove in ("0+", "+0", "-1")):
             warnings.warn(
                 "Conditional models should not include an intercept",
                 ModelWarning,
