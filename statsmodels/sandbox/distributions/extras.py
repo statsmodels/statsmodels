@@ -44,7 +44,7 @@ def _deprecation_message(name, replacement):
         return (
             f"statsmodels.sandbox.distributions.extras.{name} is not used by "
             "statsmodels and is deprecated. It will be removed in "
-            "statsmodels 0.18.0."
+            "statsmodels 0.18.0. It has no replacement."
         )
     return (
         f"statsmodels.sandbox.distributions.extras.{name} is deprecated and "

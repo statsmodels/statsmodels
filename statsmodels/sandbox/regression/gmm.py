@@ -1,14 +1,16 @@
 """
 Deprecated location of the Generalized Method of Moments (GMM) classes
 
-GMM and GMMResults have moved to statsmodels.base.gmm, and IVGMM, IVGMMResults
-and NonlinearIVGMM to statsmodels.regression.gmm. Importing these names from
-statsmodels.sandbox.regression.gmm is deprecated and stops working in
-statsmodels 0.18.0.
+.. deprecated:: 0.16.0
 
-The other names of this module, IV2SLS, IVRegressionResults, LinearIVGMM,
-spec_hausman, DistQuantilesGMM, maxabs and results_class_dict, are deprecated
-and will be removed in statsmodels 0.18.0.
+   GMM and GMMResults have moved to statsmodels.base.gmm, and IVGMM, IVGMMResults
+   and NonlinearIVGMM to statsmodels.regression.gmm. Importing these names from
+   statsmodels.sandbox.regression.gmm is deprecated and stops working in
+   statsmodels 0.18.0.
+
+   The other names of this module, IV2SLS, IVRegressionResults, LinearIVGMM,
+   spec_hausman, DistQuantilesGMM, maxabs and results_class_dict, are deprecated
+   and will be removed in statsmodels 0.18.0.
 """
 
 from statsmodels.compat.python import lrange
@@ -45,7 +47,7 @@ def _warn_deprecated(name, replacement=None):
     if replacement is None:
         msg = (
             f"{prefix} is not used by statsmodels and is deprecated. It will "
-            "be removed in statsmodels 0.18.0."
+            "be removed in statsmodels 0.18.0. It has no replacement."
         )
     else:
         msg = (
@@ -750,7 +752,7 @@ def __getattr__(name):
         warnings.warn(
             "statsmodels.sandbox.regression.gmm.results_class_dict is not used "
             "by statsmodels and is deprecated. It will be removed in "
-            "statsmodels 0.18.0.",
+            "statsmodels 0.18.0. It has no replacement.",
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
         )

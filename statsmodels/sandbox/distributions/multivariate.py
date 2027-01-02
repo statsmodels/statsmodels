@@ -39,7 +39,7 @@ def _deprecated(name, replacement=None):
         msg = (
             f"statsmodels.sandbox.distributions.multivariate.{name} is not used "
             "by statsmodels and is deprecated. It will be removed in "
-            "statsmodels 0.18.0."
+            "statsmodels 0.18.0. It has no replacement."
         )
     else:
         msg = (

@@ -27,7 +27,7 @@ def _warn_deprecated(name, replacement=None):
     if replacement is None:
         msg = (
             f"{prefix} is not used by statsmodels and is deprecated. It will "
-            "be removed in statsmodels 0.18.0."
+            "be removed in statsmodels 0.18.0. It has no replacement."
         )
     else:
         msg = (
