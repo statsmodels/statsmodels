@@ -1537,6 +1537,11 @@ class Power:
         because the equation has no solution, a ``ConvergenceWarning`` is
         issued and ``nan`` is returned.
 
+        .. versionchanged:: 0.16.0
+
+           A ``power`` of 1 returns ``nan`` with a ``ConvergenceWarning``. A
+           value at which the power rounds to 1 used to be returned.
+
         """
         # TODO: maybe use explicit kwds,
         #    nicer but requires inspect? and not generic across tests
@@ -1596,6 +1601,24 @@ class Power:
                     "matching sign: positive for 'larger', negative for "
                     "'smaller'."
                 )
+
+        if key != "power" and kwds["power"] == 1:
+            # the power is smaller than 1 for every solution, but it rounds to
+            # 1 for large ones, where the root finder stops at any of them
+            import warnings
+
+            from statsmodels.tools.sm_exceptions import (
+                ConvergenceWarning,
+                convergence_doc,
+            )
+
+            warnings.warn(
+                convergence_doc + f"No {key} has power 1; returning nan.",
+                ConvergenceWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            self.cache_fit_res = [0]
+            return np.nan
 
         self._counter = 0
 
@@ -3311,7 +3334,7 @@ class FTestAnovaPower(Power):
             self.start_ttp["nobs"] = k_groups * 10
             self.start_bqexp["nobs"] = {"low": k_groups * 2, "start_upp": k_groups * 10}
         # first attempt at special casing
-        if effect_size is None:
+        if effect_size is None and power != 1:
             return self._solve_effect_size(
                 effect_size=effect_size,
                 nobs=nobs,
