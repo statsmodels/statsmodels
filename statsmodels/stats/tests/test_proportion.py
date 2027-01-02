@@ -2310,6 +2310,40 @@ def test_confint_2indep_ratio_score_ratesci(
     assert_allclose(ci, (low, upp), rtol=1e-6, atol=1e-9)
 
 
+@pytest.mark.parametrize(
+    "counts, alpha, correction, low, upp",
+    [
+        ((1, 2, 1992, 2000), 0.05, False, 0.0949107077271, 0.909118250074),
+        ((1, 2, 1992, 2000), 0.05, True, 0.0948758926003, 0.909153072585),
+        ((0, 3, 1661, 2000), 0.99, True, 0.0, 6.30777002e-05),
+        ((0, 3, 1661, 2000), 0.5, True, 0.0, 0.158621474296),
+        ((0, 2, 1900, 2000), 0.99, True, 0.0, 8.271263838e-05),
+        ((1, 10**6, 500_000, 10**6), 0.05, True, 3.5304878e-07, 1.13298355e-05),
+        ((1, 10**7, 3_000_000, 10**7), 0.05, True, 5.884151e-08, 1.88831105e-06),
+        ((3, 10**7, 10**6, 10**7), 0.05, True, 1.0202694e-06, 8.82119621e-06),
+    ],
+)
+def test_confint_2indep_ratio_score_ill_conditioned(
+    counts, alpha, correction, low, upp
+):
+    # The closed form of Koopman/Nam lost precision for these tables, and gave
+    # complex limits for some of them. Expected values from R 4.6.2 with
+    # ratesci 1.1.1
+    # > scoreci(x1, n1, x2, n2, contrast = "RR", skew = FALSE, bcf = correction,
+    # +         rr_tang = FALSE, precis = 14,
+    # +         level = 1 - alpha)$estimates[, c("lower", "upper")]
+    ci = confint_proportions_2indep(
+        *counts,
+        compare="ratio",
+        method="score",
+        alpha=alpha,
+        correction=correction,
+    )
+    assert all(np.isrealobj(limit) for limit in ci)
+    # ratesci returns about 8 digits
+    assert_allclose(ci, (low, upp), rtol=1e-7)
+
+
 @pytest.mark.parametrize("correction", [True, False])
 @pytest.mark.parametrize(
     "counts, upp_corr, upp_nocorr",
