@@ -16,6 +16,7 @@ from statsmodels.base.distributed_estimation import (
     _join_debiased,
     _join_naive,
 )
+from statsmodels.discrete.discrete_model import Logit, Poisson, Probit
 from statsmodels.genmod.cov_struct import Exchangeable
 from statsmodels.genmod.families import Binomial
 from statsmodels.genmod.generalized_estimating_equations import GEE
@@ -376,6 +377,36 @@ def test_fit_debiased_default_l1_wt(ols_data):
         _data_gen(endog, exog, 2), fit_kwds={"alpha": 0.1, "L1_wt": 1.0}
     )
     assert_allclose(fit_l1.params, fit_l1_wt.params, rtol=1e-12)
+
+
+@pytest.mark.parametrize("model_class", [Logit, Probit, Poisson])
+def test_fit_debiased_discrete(model_class):
+    # The hessian factor of discrete models is negative, so the default
+    # method raised MissingDataError from its square root
+    rng = np.random.default_rng(73520)
+    exog = rng.normal(size=(300, 3))
+    mean = exog @ np.array([0.5, -0.4, 0.0])
+    if model_class is Poisson:
+        endog = rng.poisson(np.exp(mean))
+    else:
+        endog = (rng.uniform(size=300) < 1 / (1 + np.exp(-mean))).astype(float)
+    mod = DistributedModel(1, model_class=model_class)
+    fit_kwds = {"alpha": 0.0, "disp": 0}
+    fit = mod.fit(_data_gen(endog, exog, 1), fit_kwds=fit_kwds)
+    # with alpha=0 and one partition the correction of the maximum likelihood
+    # estimate is 0
+    mle = model_class(endog, exog).fit(disp=0)
+    assert_allclose(fit.params, mle.params, rtol=1e-4)
+
+
+def test_calc_wdesign_mat_negative_hessian_factor(ols_data):
+    # the weights of discrete and generalized linear models are the same
+    endog, exog, _ = ols_data
+    params = np.array([0.3, -0.2, 0.1, 0.0])
+    binary = (endog > 0).astype(float)
+    logit = _calc_wdesign_mat(Logit(binary, exog), params, {})
+    glm = _calc_wdesign_mat(GLM(binary, exog, family=Binomial()), params, {})
+    assert_allclose(logit, glm, rtol=1e-12)
 
 
 def test_fit_estimation_and_results_kwds(ols_data):

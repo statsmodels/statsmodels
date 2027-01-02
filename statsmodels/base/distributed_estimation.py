@@ -235,7 +235,12 @@ def _calc_wdesign_mat(mod, params, hess_kwds):
         as mod.exog.
     """
 
-    rhess = np.sqrt(mod.hessian_factor(np.asarray(params), **hess_kwds))
+    hess_factor = mod.hessian_factor(np.asarray(params), **hess_kwds)
+    if np.all(hess_factor <= 0):
+        # discrete models return the second derivative of the
+        # log-likelihood, which is the negative of the weights
+        hess_factor = -hess_factor
+    rhess = np.sqrt(hess_factor)
     return rhess[:, None] * mod.exog
 
 
