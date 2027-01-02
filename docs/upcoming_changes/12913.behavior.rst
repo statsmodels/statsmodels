@@ -1,0 +1,4 @@
+- ``arma_acovf``, ``arma_acf`` and ``arma_pacf`` raise a ``ValueError`` for a
+  lag polynomial that is a row with more than one element, for example ``[[1,
+  -0.5]]``. If the other polynomial had one element, they returned the result
+  of white noise. :pr:`12913`
