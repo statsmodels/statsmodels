@@ -1,0 +1,3 @@
+- The concentrated initial states of state space ``ExponentialSmoothing``
+  maximize the likelihood also with missing values. Results of these models
+  change. :pr:`13154`
