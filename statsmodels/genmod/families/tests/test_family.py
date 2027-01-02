@@ -17,7 +17,7 @@ import statsmodels.genmod.families as F
 from statsmodels.genmod.families.family import Binomial, Tweedie
 import statsmodels.genmod.families.links as L
 import statsmodels.genmod.families.varfuncs as V
-from statsmodels.tools.sm_exceptions import ValueWarning
+from statsmodels.tools.sm_exceptions import DomainWarning, ValueWarning
 
 all_links = {
     L.Logit,
@@ -1103,3 +1103,53 @@ def test_tweedie_log_wright_bessel():
     expected_results = expected_results.ravel()
 
     assert_allclose(loglike_results, expected_results)
+
+
+def _tweedie_data():
+    endog = np.array([0, 1.5, 0, 2, 4, 7, 3, 8.0])
+    exog = np.column_stack((np.ones(8), np.arange(8.0)))
+    groups = np.repeat(np.arange(4), 2)
+    return endog, exog, groups
+
+
+@pytest.mark.parametrize(
+    "link, name",
+    [(L.Identity(), "Identity"), (L.Power(), "Power"), (L.Power(power=1), "Power")],
+)
+@pytest.mark.parametrize("var_power", [1.5, 2])
+def test_tweedie_identity_link_domain_warning(link, name, var_power):
+    # every power link was allowed, so the identity link gave no warning
+    from statsmodels.genmod.generalized_estimating_equations import GEE
+    from statsmodels.genmod.generalized_linear_model import GLM
+
+    endog, exog, groups = _tweedie_data()
+    family = Tweedie(link=link, var_power=var_power)
+    match = f"The {name} link function does not respect the domain of the Tweedie"
+    with pytest.warns(DomainWarning, match=match) as record:
+        GLM(endog, exog, family=family)
+    assert record[0].filename == __file__
+    with pytest.warns(DomainWarning, match=match):
+        GEE(endog, exog, groups, family=family)
+
+
+@pytest.mark.parametrize(
+    "link, var_power",
+    [
+        (None, 1.5),
+        (L.Log(), 1.5),
+        (L.Power(power=-0.5), 1.5),
+        (L.Power(power=0.5), 1.5),
+        # the normal distribution, whose mean can be negative
+        (L.Identity(), 0),
+    ],
+)
+def test_tweedie_link_no_domain_warning(link, var_power):
+    from statsmodels.genmod.generalized_estimating_equations import GEE
+    from statsmodels.genmod.generalized_linear_model import GLM
+
+    endog, exog, groups = _tweedie_data()
+    family = Tweedie(link=link, var_power=var_power)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DomainWarning)
+        GLM(endog, exog, family=family)
+        GEE(endog, exog, groups, family=family)

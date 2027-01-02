@@ -1,0 +1,4 @@
+- ``GLM`` and ``GEE`` with a ``Tweedie`` family and the identity link give a
+  ``DomainWarning``, since the means can be negative, as with the Gamma and
+  Poisson families. With ``var_power=0`` there is no warning. The results are
+  unchanged. :pr:`12993`
