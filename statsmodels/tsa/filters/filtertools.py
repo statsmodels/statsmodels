@@ -466,6 +466,13 @@ def convolution_filter(x, filt, nsides=2):
         ``x``, and either has more than one row and fewer columns than
         ``x``, or has one row and more columns than ``x`` while ``x`` has
         more than one row.
+    ValueError
+        If ``x`` has fewer observations than filt has coefficients.
+
+        .. versionchanged:: 0.16.0
+
+           A 1-d ``x`` that is shorter than filt returned an array that is
+           longer than ``x``.
 
     Warns
     -----
@@ -518,6 +525,12 @@ def convolution_filter(x, filt, nsides=2):
     pw = PandasWrapper(x)
     x = array_like(x, "x", maxdim=2)
     filt = array_like(filt, "filt", ndim=x.ndim)
+    # scipy swaps the arguments if filt is longer than x
+    if x.shape[0] < filt.shape[0]:
+        raise ValueError(
+            f"x must have at least as many observations as filt has "
+            f"coefficients: x has {x.shape[0]} and filt has {filt.shape[0]}"
+        )
 
     # a 2d filt with more than one column has a lag polynomial per column
     by_column = filt.ndim == 2 and filt.shape[1] > 1
