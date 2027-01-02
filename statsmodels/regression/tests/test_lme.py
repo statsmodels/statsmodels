@@ -917,6 +917,23 @@ def test_fe_pen_l2_closed_form(reml, alpha):
         assert_allclose(res1.aic, -2 * ll + 2 * 5, rtol=1e-10)
 
 
+def test_fit_regularized_penalty_unchanged():
+    # alpha of the caller's Penalty was set to alpha, which changed every
+    # later fit that used the object
+    rng = np.random.default_rng(1418)
+    groups = np.repeat(np.arange(20), 5)
+    exog = np.column_stack([np.ones(100), rng.standard_normal(100)])
+    endog = exog @ [1.0, 1.0] + rng.standard_normal(20)[groups]
+    endog += rng.standard_normal(100)
+    model = MixedLM(endog, exog, groups)
+    pen = penalties.L2()
+    pen.alpha = 2.0
+    expected = model.fit(fe_pen=pen).fe_params
+    model.fit_regularized(method=pen, alpha=100.0)
+    assert pen.alpha == 2.0
+    assert_allclose(model.fit(fe_pen=pen).fe_params, expected, rtol=1e-10)
+
+
 def test_fe_pen_no_fixed_effects():
     # without fixed effects there is nothing to penalize, the results are
     # those of the unpenalized fit
@@ -967,6 +984,8 @@ def test_fe_pen_pseudo_huber_first_order_condition():
     cov_re = res1.cov_re_unscaled
     xvx, xvy = _dense_gls_moments(model, cov_re, res1.cov_re[0, 0] / cov_re[0, 0])
     gls_grad = xvy - xvx @ fe_params
+    # the alpha of the penalty that was used, pen is not changed by the fit
+    pen.alpha = 10.0
     pen_grad = pen.deriv(fe_params)
     # atol: the optimizer stops when the gradient is below 1e-8 in absolute
     # value, not relative to its parts
