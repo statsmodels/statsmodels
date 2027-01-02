@@ -1,0 +1,3 @@
+- ``confint_noncentrality`` and ``confint_effectsize_oneway`` compute the
+  limits of the noncentrality accurately. They had a relative error of up to
+  1e-4, and every limit above 10000 was returned as 10000. :pr:`12984`
