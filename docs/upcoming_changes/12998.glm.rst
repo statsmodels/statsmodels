@@ -1,0 +1,3 @@
+- ``PoissonDiagnostic.test_poisson_zeroinflation`` with ``exog_infl`` no longer
+  uses the covariance of a robust ``cov_type``, or of a scale that is not 1, in
+  place of the inverse of the information matrix. :pr:`12998`

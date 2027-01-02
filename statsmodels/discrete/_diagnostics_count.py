@@ -8,7 +8,7 @@ from typing import ClassVar
 
 import numpy as np
 import pandas as pd
-from scipy import stats
+from scipy import linalg, stats
 
 from statsmodels.discrete.discrete_model import Poisson
 from statsmodels.graphics.utils import _import_mpl
@@ -619,6 +619,15 @@ def test_poisson_zeroinflation_jh(results_poisson, exog_infl=None):
 
     Status: experimental.
 
+    The test uses the information matrix of the Poisson model. The
+    ``cov_type`` of `results_poisson` does not change the result.
+
+    .. versionchanged:: 0.16.0
+
+       The covariance of the parameter estimates of a robust ``cov_type``,
+       or of a scale that is not 1, was used in place of the inverse of the
+       information matrix, which gave a wrong statistic.
+
     If the zero modification probability is assumed to be constant under
     the alternative, then the test specializes to the test by Broek, see
     `test_poisson_zeroinflation_broek`, which also returns one-sided
@@ -652,7 +661,19 @@ def test_poisson_zeroinflation_jh(results_poisson, exog_infl=None):
     mu = np.asarray(getattr(results_poisson, "_results", results_poisson).predict())
     prob_zero = np.exp(-mu)
 
-    cov_poi = results_poisson.cov_params()
+    # the score test needs the inverse of the information matrix, which
+    # cov_params is not with a robust cov_type or a scale that is not 1
+    if results_poisson.cov_type == "nonrobust" and results_poisson.scale == 1:
+        cov_poi = results_poisson.cov_params()
+    else:
+        info = (exog.T * mu) @ exog
+        constraints = getattr(results_poisson, "constraints", None)
+        if constraints is None:
+            cov_poi = np.linalg.inv(info)
+        else:
+            # results of fit_constrained
+            basis = linalg.null_space(constraints.coefs)
+            cov_poi = basis @ np.linalg.solve(basis.T @ info @ basis, basis.T)
     cross_derivative = (exog_infl.T * (-mu)).dot(exog).T
     cov_infl = (exog_infl.T * ((1 - prob_zero) / prob_zero)).dot(exog_infl)
     score_obs_infl = exog_infl * (((endog == 0) - prob_zero) / prob_zero)[:, None]

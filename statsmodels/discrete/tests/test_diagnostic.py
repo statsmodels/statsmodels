@@ -426,6 +426,51 @@ def test_zeroinflation_jh_expectation(zi_poisson, exog_infl_case):
         assert_allclose(out.statistic, broek.statistic**2, rtol=1e-8)
 
 
+@pytest.mark.parametrize("constraint", [None, "x1 = 0.25"])
+@pytest.mark.parametrize(
+    "fit_kwds",
+    [
+        {"cov_type": "HC0"},
+        {"cov_type": "cluster", "cov_kwds": {"groups": np.arange(400) % 20}},
+        {"cov_type": "HAC", "cov_kwds": {"maxlags": 2}},
+    ],
+    ids=["hc0", "cluster", "hac"],
+)
+def test_zeroinflation_jh_robust_cov_type(zi_poisson, fit_kwds, constraint):
+    # The score test uses the inverse of the information matrix, not the
+    # covariance of the estimates that fit returns for cov_type
+    endog, exog, res = zi_poisson
+    assert len(endog) == 400
+    model = Poisson(endog, exog)
+    names = model.exog_names
+    if constraint is None:
+        res = model.fit(disp=0, tol=1e-12)
+        res_robust = model.fit(disp=0, tol=1e-12, **fit_kwds)
+    else:
+        constraint = f"{names[1]} = 0.25"
+        res = model.fit_constrained(constraint, disp=0, tol=1e-12)
+        res_robust = model.fit_constrained(constraint, disp=0, tol=1e-12, **fit_kwds)
+
+    assert res_robust.cov_type == fit_kwds["cov_type"]
+    expected = dia.test_poisson_zeroinflation_jh(res, exog_infl=exog)
+    out = dia.test_poisson_zeroinflation_jh(res_robust, exog_infl=exog)
+    assert_allclose(out.statistic, expected.statistic, rtol=1e-8)
+    assert_allclose(out.pvalue, expected.pvalue, rtol=1e-8)
+
+
+def test_zeroinflation_jh_glm_scale(zi_poisson):
+    # the scale of a GLM does not change the test
+    endog, exog, res = zi_poisson
+    res_glm = GLM(endog, exog, family=families.Poisson()).fit(scale="X2")
+    assert abs(res_glm.scale - 1) > 1e-3
+    expected = dia.test_poisson_zeroinflation_jh(res, exog_infl=exog)
+    with pytest.warns(InvalidTestWarning, match="only valid if model is Poisson"):
+        out = dia.test_poisson_zeroinflation_jh(res_glm, exog_infl=exog)
+
+    # rtol: the two estimators agree to the convergence tolerance
+    assert_allclose(out.statistic, expected.statistic, rtol=1e-5)
+
+
 def test_zeroinflation_jh_rank_deficient(zi_poisson):
     # a column of zeros adds nothing to the test but halves the rank of the
     # covariance of the score
