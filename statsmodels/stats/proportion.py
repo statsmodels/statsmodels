@@ -680,6 +680,12 @@ def multinomial_proportions_confint(counts, alpha=0.05, method="goodman"):
 
     .. versionchanged:: 0.16.0
 
+       With ``method="sison-glaz"``, the limits of tables in which one category
+       has most of the observations changed. The intervals of the categories
+       were truncated at ``sum(counts)``, and could be [0, 1] for all of them.
+
+    .. versionchanged:: 0.16.0
+
        Complex ``counts`` with a nonzero imaginary part is deprecated and gives a
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
@@ -889,9 +895,11 @@ def multinomial_proportions_confint(counts, alpha=0.05, method="goodman"):
             float
                 The approximated interval coverage.
             """
+            # The box is not truncated at n, which would change the moments of
+            # the Edgeworth expansion, as in R's MultinomialCI
             return approximated_multinomial_interval(
                 [
-                    (np.maximum(count - c, 0), np.minimum(count + c, n))
+                    (np.maximum(count - c, 0), count + c)
                     for count in counts
                 ]
             )
