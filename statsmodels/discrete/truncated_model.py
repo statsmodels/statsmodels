@@ -308,6 +308,11 @@ class TruncatedLFGeneric(_CountFitMixin, CountModel):
             cov_type="nonrobust", cov_kwds=None, use_t=None, **kwargs):
         if start_params is None:
             start_params = self._get_start_params()
+        if callback is None:
+            # work around perfect separation callback #3895
+
+            def callback(*args):
+                pass
 
         # Todo: check how we can to this in __init__
         k_params = self.df_model + 1 + self.k_extra
@@ -319,7 +324,7 @@ class TruncatedLFGeneric(_CountFitMixin, CountModel):
             maxiter,
             disp=disp,
             full_output=full_output,
-            callback=lambda x: x,
+            callback=callback,
             **kwargs
             )
 
@@ -997,13 +1002,19 @@ class _RCensoredGeneric(_CountFitMixin, CountModel):
             cov_type="nonrobust", cov_kwds=None, use_t=None, **kwargs):
         if start_params is None:
             start_params = self._get_start_params()
+        if callback is None:
+            # work around perfect separation callback #3895
+
+            def callback(*args):
+                pass
+
         mlefit = self._fit_mle(
             start_params,
             method,
             maxiter,
             disp=disp,
             full_output=full_output,
-            callback=lambda x: x,
+            callback=callback,
             **kwargs
             )
 
@@ -1193,6 +1204,11 @@ class HurdleCountModel(CountModel):
        the optimizer could step to a negative alpha, where the
        log-likelihood is nan.
 
+    .. versionchanged:: 0.16.0
+
+       The ``callback`` of ``fit`` is called, first with the parameters of the
+       zero model and then with those of the count model. It was ignored.
+
     References
     ----------
     not yet
@@ -1353,14 +1369,14 @@ class HurdleCountModel(CountModel):
         results1 = self.model1.fit(
             start_params=start_params1,
             method=method, maxiter=maxiter, disp=disp,
-            full_output=full_output, callback=lambda x: x,
+            full_output=full_output, callback=callback,
             **kwargs
             )
 
         results2 = self.model2.fit(
             start_params=start_params2,
             method=method, maxiter=maxiter, disp=disp,
-            full_output=full_output, callback=lambda x: x,
+            full_output=full_output, callback=callback,
             **kwargs
             )
 
