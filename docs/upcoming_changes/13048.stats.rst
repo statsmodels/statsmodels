@@ -1,0 +1,2 @@
+- ``Runs.runs_test`` and ``runstest_1samp`` give a p-value of 1 for a single
+  observation. It was 2, with an infinite statistic. :pr:`13048`
