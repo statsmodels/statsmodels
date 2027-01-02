@@ -326,6 +326,12 @@ def detrend(x, order=1, axis=0):
        statsmodels 0.18 is released.
 
     .. versionchanged:: 0.16.0
+       With long series or higher orders, such as order 3 with 100,000
+       observations or order 6 with 500, the returned values still held part
+       of the trend, for example a mean far from zero, since terms of the
+       trend were lost to rounding.
+
+    .. versionchanged:: 0.16.0
        With ``order=0``, a NaN in a Series or DataFrame makes every value of
        the series that holds it NaN, as for an ndarray and for ``order >= 1``.
        The mean of the other values was subtracted.
@@ -368,7 +374,9 @@ def detrend(x, order=1, axis=0):
         # regression of order >= 1 does, also for pandas input
         resid = x - np.asarray(x).mean(axis=0)
     else:
-        trends = np.vander(np.arange(float(nobs)), N=order + 1)
+        # Time scaled to [-1, 1] spans the same trends. The powers of
+        # 0, ..., nobs - 1 are so badly conditioned that pinv dropped some
+        trends = np.vander(np.linspace(-1.0, 1.0, nobs), N=order + 1)
         beta = np.linalg.pinv(trends).dot(x)
         resid = x - np.dot(trends, beta)
 
