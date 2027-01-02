@@ -1,0 +1,4 @@
+- ``VECM``, ``select_order`` and ``VECMResults.predict`` pair a DataFrame
+  ``exog_coint``, ``exog``, ``exog_fc`` or ``exog_coint_fc`` by position. A
+  ``LabelMatchingWarning`` is issued where matching by label, the default after
+  0.18, changes the result. :pr:`13217`
