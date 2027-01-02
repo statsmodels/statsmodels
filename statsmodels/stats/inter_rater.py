@@ -300,19 +300,24 @@ def _fleiss_standard_error_null(p_cat, n_subjects, n_raters):
 
 @_returns_python_scalars
 def fleiss_kappa(table, method="fleiss", return_results=False):
-    """
+    r"""
     Fleiss' and Randolph's kappa multi-rater agreement measure
 
     Parameters
     ----------
     table : array_like, 2-D
-        Assumes subjects in rows, and categories in columns. Convert raw
-        data into this format by using
-        :func:`statsmodels.stats.inter_rater.aggregate_raters`.
+        Assumes subjects in rows, and categories in columns. Each element is
+        the number of raters that assigned the subject to the category.
+        Convert raw data into this format by using
+        :func:`statsmodels.stats.inter_rater.aggregate_raters`. The subjects
+        can have different numbers of ratings, each of them at least two,
+        see Notes.
 
         .. versionchanged:: 0.16.0
 
-           A table with no subject or no rating raises a ValueError.
+           A table with no subject or no rating raises a ValueError. The
+           subjects can have different numbers of ratings. Before, this
+           raised an error.
     method : str, optional
         Method 'fleiss' returns Fleiss' kappa which uses the sample margin
         to define the chance outcome.
@@ -357,9 +362,10 @@ def fleiss_kappa(table, method="fleiss", return_results=False):
     Raises
     ------
     ValueError
-        If the table is not 2-d, if it has no subject or no rating, if
-        the subjects do not all have the same number of ratings, or if
-        the method is not known.
+        If the table is not 2-d, if it has no subject or no rating, or if
+        the method is not known. If the subjects do not all have the same
+        number of ratings, also if a subject has fewer than two ratings or
+        if ``return_results`` is True.
     TypeError
         If the method is not a string.
 
@@ -372,6 +378,26 @@ def fleiss_kappa(table, method="fleiss", return_results=False):
     -----
     Variance and hypothesis tests are only available for Fleiss kappa
     with ``return_results=True``.
+
+    Let subject i have :math:`n_i` ratings, :math:`n_{ij}` of them in
+    category j. The observed agreement is the mean over subjects of the
+    proportion of agreeing pairs of ratings,
+    :math:`\sum_j n_{ij} (n_{ij} - 1) / (n_i (n_i - 1))`. The proportion
+    :math:`p_j` of category j, which defines the chance agreement of Fleiss'
+    kappa, is the mean over subjects of :math:`n_{ij} / n_i`, so that every
+    subject has the same weight, whatever its number of ratings (Gwet 2014).
+    If all subjects have the same number of ratings, this is the proportion
+    of all ratings that are in category j.
+
+    A subject with a single rating raises a ValueError if the numbers of
+    ratings differ; remove such rows first. The function
+    ``irrCAC::fleiss.kappa.raw`` in R keeps these subjects and uses them for
+    the chance agreement only, so that its result differs from the one of the
+    table without them.
+
+    :func:`aggregate_raters` counts a missing rating that is coded as ``nan``
+    as a category of its own. Drop the column of that category to treat the
+    rating as missing, see Examples.
 
     Interrater agreement measures like Fleiss's kappa measure agreement
     relative to chance agreement. Different authors have proposed ways of
@@ -386,6 +412,9 @@ def fleiss_kappa(table, method="fleiss", return_results=False):
     References
     ----------
     Wikipedia https://en.wikipedia.org/wiki/Fleiss%27_kappa
+
+    Gwet, Kilem L. 2014. Handbook of Inter-Rater Reliability. 4th ed.
+    Advanced Analytics.
 
     Fleiss, Joseph L. 1971. "Measuring Nominal Scale Agreement among Many
     Raters." Psychological Bulletin 76 (5): 378-82.
@@ -404,6 +433,20 @@ def fleiss_kappa(table, method="fleiss", return_results=False):
     Warrens, Matthijs J. 2010. "Inequalities between Multi-Rater Kappas."
     Advances in Data Analysis and Classification 4 (4): 271-86.
     https://doi.org/10.1007/s11634-010-0073-4.
+
+    Examples
+    --------
+    Four raters, some of which did not rate every subject:
+
+    >>> import numpy as np
+    >>> from statsmodels.stats.inter_rater import aggregate_raters, fleiss_kappa
+    >>> nan = np.nan
+    >>> ratings = [[1, 1, 1, 1], [1, 2, 2, nan], [2, 2, 2, 2],
+    ...            [1, 1, nan, nan], [2, 1, 1, 1]]
+    >>> table, categories = aggregate_raters(ratings)
+    >>> counts = table[:, ~np.isnan(categories)]
+    >>> round(fleiss_kappa(counts), 4)
+    0.5065
     """
 
     method = string_like(method, "method")
@@ -428,15 +471,27 @@ def fleiss_kappa(table, method="fleiss", return_results=False):
         raise ValueError("table must contain at least one rating")
     n_rater = table.sum(1)
     n_rat = n_rater.max()
-    # assume fully ranked
     if np.any(n_rater != n_rat):
-        raise ValueError(
-            "every subject (row of table) must have the same number of "
-            f"ratings, got between {n_rater.min():g} and {n_rat:g}"
-        )
+        if return_results:
+            raise ValueError(
+                "every subject (row of table) must have the same number of "
+                "ratings if return_results is True, got between "
+                f"{n_rater.min():g} and {n_rat:g}"
+            )
+        # also raises for nan counts
+        if not np.all(n_rater >= 2):
+            raise ValueError(
+                "every subject (row of table) must have the same number of "
+                "ratings, or at least two ratings, got between "
+                f"{n_rater.min():g} and {n_rat:g}"
+            )
+        # every subject has the same weight, whatever its number of ratings
+        p_cat = (table / n_rater[:, None]).mean(0)
+        n_rat = n_rater
+    else:
+        # marginal frequency  of categories
+        p_cat = table.sum(0) / n_total
 
-    # marginal frequency  of categories
-    p_cat = table.sum(0) / n_total
     # method is "fleiss" here when return_results is True (checked
     # above), n_sub >= 1 (checked above), and the one category case is
     # raised by _fleiss_standard_error_null via q <= 0.
@@ -609,7 +664,7 @@ def krippendorff_alpha(data, level="nominal"):
 
     See Also
     --------
-    fleiss_kappa : Fleiss' kappa for nominal ratings without missing values.
+    fleiss_kappa : Fleiss' kappa for nominal ratings, from their counts.
     cohens_kappa : Cohen's kappa for two raters.
 
     Notes
