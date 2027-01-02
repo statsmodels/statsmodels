@@ -3324,6 +3324,16 @@ class ScoreTestProportionsResult(LimitedIterationMixin[float]):
     prop2_null: float
 
 
+def _check_value_diff(value):
+    """
+    Check that the difference of two proportions under the null is possible
+    """
+    if np.any(np.abs(value) > 1 + _ROUNDING_TOL):
+        raise ValueError(
+            f"value must be in the range [-1, 1] for compare='diff', got {value}"
+        )
+
+
 @_returns_python_scalars
 def score_test_proportions_2indep(
     count1,
@@ -3367,6 +3377,11 @@ def score_test_proportions_2indep(
         diff, ratio or odds-ratio under the null hypothesis. If value is None,
         then equality of proportions under the Null is assumed,
         i.e., value=0 for 'diff' or value=1 for either rate or odds-ratio.
+
+        .. versionchanged:: 0.16.0
+
+           For ``compare="diff"`` a value outside [-1, 1] raises a
+           ``ValueError``. It used to give a statistic and p-value, or nan.
     compare : {"diff", "ratio", "odds-ratio", "or"}, optional
         If compare is diff, then the confidence interval is for diff = p1 - p2.
         If compare is ratio, then the confidence interval is for the risk ratio
@@ -3419,6 +3434,8 @@ def score_test_proportions_2indep(
     value_default = 0 if compare == "diff" else 1
     if value is None:
         value = value_default
+    elif compare == "diff":
+        _check_value_diff(value)
 
     # NumPy integer counts overflow in the products below
     count1, nobs1, count2, nobs2 = (
@@ -3661,6 +3678,11 @@ def test_proportions_2indep(
         proportions under the null hypothesis.
         Default is equal proportions, 0 for diff and 1 for risk-ratio and for
         odds-ratio.
+
+        .. versionchanged:: 0.16.0
+
+           For ``compare="diff"`` a value outside [-1, 1] raises a
+           ``ValueError``. It used to give a statistic and p-value, or nan.
     method : str, optional
         Method for computing the hypothesis test. If method is None, then a
         default method is used. The default might change as more methods are
@@ -3764,6 +3786,8 @@ def test_proportions_2indep(
 
     if value is None:
         value = 0 if compare == "diff" else 1
+    elif compare == "diff":
+        _check_value_diff(value)
 
     # integer counts overflow in the products of the score and smoothed methods
     count1, nobs1, count2, nobs2 = (
@@ -4027,6 +4051,12 @@ def tost_proportions_2indep(
         count and sample size for the second sample
     low, upp : float
         equivalence margin for diff, risk ratio or odds ratio
+
+        .. versionchanged:: 0.16.0
+
+           ``low`` larger than ``upp`` raises a ``ValueError``, and for
+           ``compare="diff"`` so do limits outside [-1, 1]. ``low`` equal to
+           ``upp`` is deprecated.
     method : str, optional
         method for computing the hypothesis test. If method is None, then a
         default method is used. The default might change as more methods are
@@ -4104,6 +4134,18 @@ def tost_proportions_2indep(
     count1, nobs1, count2, nobs2, low, upp = match.arrays
     low = _check_complex(low, "low")
     upp = _check_complex(upp, "upp")
+    if np.any(np.asarray(low) > np.asarray(upp)):
+        raise ValueError(
+            f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
+        )
+    if np.any(np.asarray(low) == np.asarray(upp)):
+        warnings.warn(
+            "low equal to upp is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. The p-value is the larger one of the two "
+            "one-sided tests. Use low < upp.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
 
     # the inputs are paired already, so that test_proportions_2indep does not
     # pair them again or warn
