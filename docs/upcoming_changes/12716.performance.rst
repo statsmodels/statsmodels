@@ -1,0 +1,3 @@
+- ``pairwise_tukeyhsd`` and ``MultiComparison.tukeyhsd`` are faster, because
+  the p-values and the critical value share most of the integration. P-values
+  below about 1e-10 are now accurate. :issue:`9476`, :pr:`12716`
