@@ -170,7 +170,8 @@ class RankCompareResult(LimitedIterationMixin[float]):
     var2 : float
         Estimated variance contribution of sample 2 to `prob2`.
     var : float
-        Estimated variance of `statistic`.
+        Estimated variance of ``sqrt(nobs) * prob1``, equal to
+        ``nobs * var_prob``.
     var_prob : float
         Estimated variance of `prob1` (and `prob2`).
     nobs_1 : int
@@ -197,8 +198,9 @@ class RankCompareResult(LimitedIterationMixin[float]):
     somersd2 : float
         Somers' D statistic based on `prob2`, ``2 * prob2 - 1``.
     df : float or None
-        Degrees of freedom used for the t distribution if `use_t` is True,
-        otherwise None.
+        Degrees of freedom of the t distribution. It is not used if `use_t` is
+        False, and is then None for results of `rank_compare_2indep` but not
+        for those of `rank_compare_2ordinal`.
     use_t : bool
         Whether the t distribution (True) or normal distribution (False)
         is used for `pvalue` and inference in the instance methods.
@@ -606,7 +608,9 @@ def rank_compare_2indep(x1, x2, use_t=True):
 
     Note: Brunner-Munzel and related literature define the probability that x1
     is stochastically smaller than x2, while here we use stochastically larger.
-    This is equivalent to switching x1 and x2 in the two sample case.
+    This is equivalent to switching x1 and x2 in the two sample case. The
+    statistic has the opposite sign of that of
+    ``scipy.stats.brunnermunzel(x1, x2)``.
 
     References
     ----------
@@ -1264,7 +1268,8 @@ def samplesize_rank_compare_onetail(
     reference_sample : array_like
         Available information for the reference group.
     alpha : float
-        The type I error rate for the test (two-sided).
+        The type I error rate of the test. With a one-sided `alternative` it is
+        the error rate of the one-sided test.
     power : float
         The desired power of the test.
     nobs_ratio : float, optional
