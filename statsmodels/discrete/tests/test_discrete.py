@@ -7375,6 +7375,19 @@ def _binary_offset_data():
     return endog, exog, offset
 
 
+@pytest.mark.parametrize("offset", [None, 0.0, "array"])
+def test_probit_proportions_raise(offset):
+    # Probit does not support proportions, the check was only made without an
+    # offset and the estimates with an offset were wrong
+    endog, exog, array = _binary_offset_data()
+    offset = array if isinstance(offset, str) else offset
+    endog = 0.8 * endog + 0.1
+    with pytest.raises(ValueError, match="endog must be binary"):
+        Probit(endog, exog, offset=offset)
+    # Logit supports them
+    assert Logit(endog, exog, offset=offset).fit(disp=0).converged
+
+
 @pytest.mark.parametrize("kind", ["ndarray", "DataFrame"])
 @pytest.mark.parametrize("model", [Logit, Probit])
 def test_binary_model_offset_one_column(model, kind):
