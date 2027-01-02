@@ -187,6 +187,8 @@ def anova_single(model, **kwargs):
         robust : {None, "hc0", "hc1", "hc2", "hc3"}, optional
             Use heteroscedasticity-corrected coefficient covariance matrix.
             If robust covariance is desired, it is recommended to use `hc3`.
+        effect_size : {None, "partial"}, optional
+            Effect sizes to add to the table, see anova_lm.
 
     Notes
     -----
@@ -212,6 +214,18 @@ def anova_single(model, **kwargs):
     typ = kwargs.get("typ", 1)
     # anova_single is called by anova_lm
     robust = _check_robust(kwargs.get("robust", None), typ)
+    effect_size = string_like(
+        kwargs.get("effect_size", None),
+        "effect_size",
+        optional=True,
+        options=("partial",),
+    )
+    if effect_size is not None and robust is not None:
+        # the sum_sq column of a robust table is not a sum of squares
+        raise NotImplementedError(
+            "effect_size is not available with a robust covariance. Use "
+            "robust=None."
+        )
 
     # The sums of squares of WLS and GLS models are those of the whitened
     # data, as is the residual sum of squares, ssr
@@ -230,17 +244,57 @@ def anova_single(model, **kwargs):
     table = DataFrame(np.zeros((n_rows, len(names))), columns=names)
 
     if typ in [1, "I"]:
-        return anova1_lm_single(
+        table = anova1_lm_single(
             model, endog, exog, nobs, model_spec, table, n_rows, test, pr_test, robust
         )
     elif typ in [2, "II"]:
-        return anova2_lm_single(model, model_spec, n_rows, test, pr_test, robust)
+        table = anova2_lm_single(model, model_spec, n_rows, test, pr_test, robust)
     elif typ in [3, "III"]:
-        return anova3_lm_single(model, model_spec, n_rows, test, pr_test, robust)
+        table = anova3_lm_single(model, model_spec, n_rows, test, pr_test, robust)
     elif typ in [4, "IV"]:
         raise NotImplementedError("Type IV not yet implemented")
     else:  # pragma: no cover
         raise ValueError(f"Type {typ!s} not understood")
+    if effect_size == "partial":
+        _add_partial_effect_sizes(table, model)
+    return table
+
+
+def _add_partial_effect_sizes(table, model):
+    """
+    Add partial eta squared and partial omega squared to an Anova table
+
+    Parameters
+    ----------
+    table : DataFrame
+        The Anova table of a single model, with the columns "sum_sq" and "df"
+        and the residual in the last row. Modified in place.
+    model : fitted linear model results instance
+        The model of the table.
+
+    Notes
+    -----
+    The columns are NaN in the rows of the intercept and of the residual, in
+    the row of a term without degrees of freedom, and in all rows if the model
+    has no residual degrees of freedom.
+    """
+    mgr = FormulaManager()
+    df = table["df"].to_numpy(dtype=float)
+    sum_sq = table["sum_sq"].to_numpy(dtype=float)
+    is_term = table.index != mgr.get_term_name(mgr.intercept_term)
+    is_term[-1] = False
+    is_term &= df > 0
+
+    eta_sq = np.full(len(table), np.nan)
+    omega_sq = np.full(len(table), np.nan)
+    if model.df_resid > 0:
+        mse = model.ssr / model.df_resid
+        df, sum_sq = df[is_term], sum_sq[is_term]
+        eta_sq[is_term] = sum_sq / (sum_sq + model.ssr)
+        omega = (sum_sq - df * mse) / (sum_sq + (model.nobs - df) * mse)
+        omega_sq[is_term] = np.maximum(omega, 0)
+    table["eta_sq_partial"] = eta_sq
+    table["omega_sq_partial"] = omega_sq
 
 
 def _anova1_rank_deficient(model, endog, exog, slices, has_intercept):
@@ -673,6 +727,14 @@ def anova_lm(*args, **kwargs):
            comparison gives a FutureWarning and will raise a ValueError in
            statsmodels 0.18.
 
+    effect_size : {None, "partial"}, optional
+        Effect sizes to add to the table of a single model. "partial" adds the
+        columns "eta_sq_partial" and "omega_sq_partial", partial eta squared
+        and partial omega squared of each term, see Notes. The default None
+        adds no column. Not available with `robust` or for model comparisons.
+
+        .. versionadded:: 0.16.0
+
     Returns
     -------
     anova : DataFrame
@@ -688,6 +750,10 @@ def anova_lm(*args, **kwargs):
             F statistic value for significance of adding model terms.
         PR(>F) : float64
             P-value for significance of adding model terms.
+        eta_sq_partial : float64
+            Partial eta squared, only with ``effect_size="partial"``.
+        omega_sq_partial : float64
+            Partial omega squared, only with ``effect_size="partial"``.
 
         When args is multiple models, return is DataFrame with columns:
 
@@ -718,8 +784,12 @@ def anova_lm(*args, **kwargs):
         columns before fitting in this case.
         If `test` is not one of the values listed, or if it is "Cp" for the
         table of a single model.
+        If `effect_size` is not "partial" or None.
     TypeError
-        If `test` is not a string or None.
+        If `test` or `effect_size` is not a string or None.
+    NotImplementedError
+        If `robust` is used for a Type I table or for a model comparison, or
+        if `effect_size` is used with `robust` or for a model comparison.
 
     Notes
     -----
@@ -784,6 +854,19 @@ def anova_lm(*args, **kwargs):
     difficult to interpret and may depend on the contrast coding used for
     categorical factors.
 
+    With ``effect_size="partial"``, a term with sum of squares ``SS`` and
+    ``df`` degrees of freedom has
+
+    * partial eta squared ``SS / (SS + ssr)``,
+    * partial omega squared
+      ``(SS - df * mse) / (SS + (nobs - df) * mse)``,
+
+    where ``ssr`` is the residual sum of squares, ``mse = ssr / df_resid``
+    and ``nobs`` is the number of observations. A negative estimate of
+    partial omega squared is reported as 0. Both are NaN in the rows of the
+    intercept and of the residual, for a term without degrees of freedom and
+    if the model has no residual degrees of freedom.
+
     See Also
     --------
     statsmodels.regression.linear_model.RegressionResults.compare_f_test
@@ -808,6 +891,18 @@ def anova_lm(*args, **kwargs):
     C(partner_status, Sum)                     212.213778   1.0  10.120692  0.002874
     C(fcategory, Sum):C(partner_status, Sum)   175.488928   2.0   4.184623  0.022572
     Residual                                   817.763961  39.0        NaN       NaN
+
+    Add partial eta squared and partial omega squared to the table:
+
+    >>> anes = sm.datasets.anes96.load_pandas().data
+    >>> anes_lm = ols("selfLR ~ C(vote, Sum) * C(educ, Sum)", data=anes).fit()
+    >>> table = sm.stats.anova_lm(anes_lm, typ=2, effect_size="partial")
+    >>> terms = ["C(vote, Sum)", "C(educ, Sum)", "C(vote, Sum):C(educ, Sum)"]
+    >>> print(table.loc[terms, ["eta_sq_partial", "omega_sq_partial"]].round(4))
+                               eta_sq_partial  omega_sq_partial
+    C(vote, Sum)                       0.3638            0.3599
+    C(educ, Sum)                       0.0404            0.0340
+    C(vote, Sum):C(educ, Sum)          0.0285            0.0220
     """
     typ = kwargs.get("typ", 1)
 
@@ -823,6 +918,11 @@ def anova_lm(*args, **kwargs):
         )
     # model comparisons are Type I tables, which do not use robust
     _check_robust(kwargs.get("robust", None), 1)
+    if kwargs.get("effect_size", None) is not None:
+        raise NotImplementedError(
+            "effect_size is only available for the table of a single model, "
+            "not for model comparisons. Use effect_size=None."
+        )
 
     test = _check_test(kwargs.get("test", "F"), single=False)
     scale = kwargs.get("scale", None)

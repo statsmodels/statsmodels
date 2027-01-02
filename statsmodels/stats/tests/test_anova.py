@@ -7,6 +7,7 @@ from pandas import read_csv
 import pytest
 from scipy import stats
 
+from statsmodels.datasets import anes96
 from statsmodels.formula.api import gls, glsar, ols, wls
 from statsmodels.stats.anova import anova_lm
 from statsmodels.tools.sm_exceptions import SingularMatrixWarning
@@ -1388,3 +1389,116 @@ def test_saturated_model(typ):
     with np.errstate(divide="ignore", invalid="ignore"):
         with pytest.raises(ValueError, match="nan covariance"):
             anova_lm(res, typ=typ)
+
+
+# Reference values from R 4.6.2, car 3.1-5 and effectsize 1.0.3, on the
+# anes96 data:
+#   d$vote <- factor(d$vote); d$educ <- factor(d$educ)
+#   fit <- lm(TVnews ~ educ * vote, d,
+#             contrasts = list(educ = contr.sum, vote = contr.sum))
+#   tab <- anova(fit)  # typ 1, car::Anova(fit, type = 2) and (fit, type = 3)
+#   effectsize::eta_squared(tab, partial = TRUE)
+#   effectsize::omega_squared(tab, partial = TRUE)
+# The rows are educ, vote and educ:vote. effectsize has no row for the
+# intercept and reports a negative omega squared as 0, as for vote in the Type I
+# and II tables.
+ETA_SQ_PARTIAL = {
+    1: [1.20257889085922e-02, 1.36538716986367e-05, 1.58044430820859e-02],
+    2: [1.18291672504661e-02, 1.36538716986542e-05, 1.58044430820860e-02],
+    3: [0.01639168404367577, 0.00161796149386863, 0.01580444308208600],
+}
+OMEGA_SQ_PARTIAL = {
+    1: [0.00560413387152446, 0.0, 0.00937542016118007],
+    2: [0.00540790225402785, 0.0, 0.00937542016118013],
+    3: [0.009961537906115233, 0.000536938965532469, 0.009375420161180132],
+}
+EFFECT_SIZE_TERMS = [
+    "C(educ, Sum)",
+    "C(vote, Sum)",
+    "C(educ, Sum):C(vote, Sum)",
+]
+EFFECT_SIZE_COLUMNS = ["eta_sq_partial", "omega_sq_partial"]
+
+
+@pytest.fixture(scope="module")
+def anes_res():
+    data = anes96.load_pandas().data
+    return ols("TVnews ~ C(educ, Sum) * C(vote, Sum)", data=data).fit()
+
+
+@pytest.mark.parametrize("typ", [1, 2, 3])
+def test_anova_lm_effect_size(anes_res, typ):
+    table = anova_lm(anes_res, typ=typ, effect_size="partial")
+    default = anova_lm(anes_res, typ=typ)
+    assert list(table.columns) == [*default.columns, *EFFECT_SIZE_COLUMNS]
+    pd.testing.assert_frame_equal(table[default.columns], default)
+
+    terms = table.loc[EFFECT_SIZE_TERMS]
+    np.testing.assert_allclose(
+        terms["eta_sq_partial"], ETA_SQ_PARTIAL[typ], rtol=1e-9
+    )
+    # atol for the value that is reported as 0
+    np.testing.assert_allclose(
+        terms["omega_sq_partial"], OMEGA_SQ_PARTIAL[typ], rtol=1e-9, atol=1e-15
+    )
+    others = [name for name in table.index if name not in EFFECT_SIZE_TERMS]
+    assert others == (["Intercept", "Residual"] if typ == 3 else ["Residual"])
+    assert table.loc[others, EFFECT_SIZE_COLUMNS].isna().all(axis=None)
+
+
+@pytest.mark.parametrize("test", ["Chisq", None])
+@pytest.mark.parametrize("typ", [1, 2, 3])
+def test_anova_lm_effect_size_test_option(anes_res, typ, test):
+    # the effect sizes do not depend on the test statistic
+    table = anova_lm(anes_res, typ=typ, test=test, effect_size="partial")
+    expected = anova_lm(anes_res, typ=typ, effect_size="partial")
+    pd.testing.assert_frame_equal(
+        table[EFFECT_SIZE_COLUMNS], expected[EFFECT_SIZE_COLUMNS]
+    )
+
+
+def test_anova_lm_effect_size_zero_df_term():
+    # the redundant term of a Type I table has no effect size
+    data = kidney_table.assign(duplicate=kidney_table["Duration"])
+    res = fit_rank_deficient(ols, "Days ~ Duration + duplicate", data)
+    table = anova_lm(res, effect_size="partial")
+    assert table.loc["duplicate", "df"] == 0
+    assert table.loc["duplicate", EFFECT_SIZE_COLUMNS].isna().all()
+    assert table.loc["Duration", EFFECT_SIZE_COLUMNS].notna().all()
+
+
+def test_anova_lm_effect_size_saturated():
+    # no residual degrees of freedom, so that there is no residual variance
+    data = pd.DataFrame({"y": [1.0, 2.0, 4.0], "x": [0.0, 1.0, 3.0]})
+    data["z"] = [1.0, 0.0, 1.0]
+    res = ols("y ~ x + z", data).fit()
+    assert res.df_resid == 0
+    table = anova_lm(res, effect_size="partial")
+    assert table[EFFECT_SIZE_COLUMNS].isna().all(axis=None)
+
+
+@pytest.mark.parametrize(
+    "value, error, match",
+    [
+        ("eta", ValueError, "effect_size must be one of: 'partial'"),
+        (True, TypeError, "effect_size must be a string or None"),
+    ],
+)
+def test_anova_lm_effect_size_invalid(anes_res, value, error, match):
+    with pytest.raises(error, match=match):
+        anova_lm(anes_res, effect_size=value)
+
+
+@pytest.mark.parametrize("typ", [2, 3])
+def test_anova_lm_effect_size_robust_raises(anes_res, typ):
+    with pytest.raises(NotImplementedError, match="robust covariance"):
+        anova_lm(anes_res, typ=typ, robust="hc3", effect_size="partial")
+
+
+def test_anova_lm_effect_size_comparison_raises():
+    models = kidney_models()
+    with pytest.raises(NotImplementedError, match="single model"):
+        anova_lm(*models, effect_size="partial")
+    pd.testing.assert_frame_equal(
+        anova_lm(*models, effect_size=None), anova_lm(*models)
+    )

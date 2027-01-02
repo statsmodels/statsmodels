@@ -1,0 +1,3 @@
+- ``anova_lm`` has a new argument ``effect_size``. ``effect_size="partial"``
+  adds partial eta squared and partial omega squared of each term to the table
+  of a single model. :issue:`5896`, :pr:`12898`
