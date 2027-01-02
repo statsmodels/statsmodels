@@ -1,0 +1,3 @@
+- ``month_plot`` and ``quarter_plot`` label the y-axis with the name of ``x``
+  when ``ylabel`` is not given, as their docstrings described. The y-axis was
+  not labeled. Pass ``ylabel=""`` for no label. :pr:`12911`

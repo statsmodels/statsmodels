@@ -906,17 +906,11 @@ def plot_accf_grid(
     return fig
 
 
-def _warn_ylabel_name(func, x, ylabel):
-    # After the deprecation, the name of a Series x is the default ylabel
-    if ylabel is None and getattr(x, "name", None) is not None:
-        warnings.warn(
-            f"{func} will use the name of x ({x.name!r}) as the label of the "
-            "y-axis when ylabel is not given after statsmodels 0.18 is "
-            'released. Pass ylabel to choose the label (ylabel="" keeps the '
-            "y-axis unlabeled).",
-            FutureWarning,
-            stacklevel=_stacklevel_outside_statsmodels(),
-        )
+def _default_ylabel(x, ylabel):
+    # the name of a Series x is the label of the y-axis if ylabel is not given
+    if ylabel is None:
+        return getattr(x, "name", None)
+    return ylabel
 
 
 def seasonal_plot(grouped_x, xticklabels, ylabel=None, ax=None):
@@ -1029,13 +1023,13 @@ def month_plot(x, dates=None, ylabel=None, ax=None, *, all_seasons=False):
            at `dates` are used. It will raise a ``ValueError`` in statsmodels
            0.18.
     ylabel : str, optional
-        The label for the y-axis. No label is drawn if not given.
+        The label for the y-axis. If not given, the name of `x` is used, and
+        no label is drawn if `x` has no name. Use ``""`` for no label.
 
         .. versionchanged:: 0.16.0
 
-           A FutureWarning is raised when `ylabel` is not given and `x` has
-           a name. After statsmodels 0.18 is released, the name of `x` will
-           be the label when `ylabel` is not given.
+           The name of `x` is the label when `ylabel` is not given. The y-axis
+           was not labeled.
     ax : Axes, optional
         Existing axes instance.
     all_seasons : bool, optional
@@ -1080,7 +1074,7 @@ def month_plot(x, dates=None, ylabel=None, ax=None, *, all_seasons=False):
     .. plot:: plots/graphics_tsa_month_plot.py
     """
 
-    _warn_ylabel_name("month_plot", x, ylabel)
+    ylabel = _default_ylabel(x, ylabel)
     if dates is None:
         from statsmodels.tools.data import _check_period_index
 
@@ -1126,13 +1120,13 @@ def quarter_plot(x, dates=None, ylabel=None, ax=None, *, all_seasons=False):
            at `dates` are used. It will raise a ``ValueError`` in statsmodels
            0.18.
     ylabel : str, optional
-        The label for the y-axis. No label is drawn if not given.
+        The label for the y-axis. If not given, the name of `x` is used, and
+        no label is drawn if `x` has no name. Use ``""`` for no label.
 
         .. versionchanged:: 0.16.0
 
-           A FutureWarning is raised when `ylabel` is not given and `x` has
-           a name. After statsmodels 0.18 is released, the name of `x` will
-           be the label when `ylabel` is not given.
+           The name of `x` is the label when `ylabel` is not given. The y-axis
+           was not labeled.
     ax : Axes, optional
         Existing axes instance.
     all_seasons : bool, optional
@@ -1177,7 +1171,7 @@ def quarter_plot(x, dates=None, ylabel=None, ax=None, *, all_seasons=False):
     .. plot:: plots/graphics_tsa_quarter_plot.py
     """
 
-    _warn_ylabel_name("quarter_plot", x, ylabel)
+    ylabel = _default_ylabel(x, ylabel)
     if dates is None:
         from statsmodels.tools.data import _check_period_index
 

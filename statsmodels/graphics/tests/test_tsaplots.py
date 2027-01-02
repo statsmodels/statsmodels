@@ -1178,37 +1178,26 @@ def test_plot_month_locale(close_figures, locale_name, may_oct_dec):
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
-@pytest.mark.parametrize("plot", [month_plot, quarter_plot])
-def test_seasonal_plot_ylabel_name(plot, close_figures):
-    # The name of a Series becomes the default y label after the
-    # deprecation; until then there is no label and a FutureWarning
-    freq = "M" if plot is month_plot else "Q"
-    index = pd.period_range("2000-01", periods=12, freq=freq)
-    x = pd.Series(np.arange(12.0), index=index, name="sales")
-    with pytest.warns(FutureWarning, match=r"name of x \('sales'\)") as record:
-        fig = plot(x)
-    assert fig.axes[0].get_ylabel() == ""
-    future = [w for w in record if issubclass(w.category, FutureWarning)]
-    assert future[0].filename == __file__
-
-
-@pytest.mark.thread_unsafe(reason="Uses matplotlib")
-@pytest.mark.matplotlib
+@pytest.mark.parametrize("use_dates", [False, True], ids=["index", "dates"])
 @pytest.mark.parametrize("plot", [month_plot, quarter_plot])
 @pytest.mark.parametrize(
     "name, ylabel, expected",
-    [("sales", "", ""), ("sales", "units", "units"), (None, None, "")],
-    ids=["named-empty", "named-label", "unnamed"],
+    [
+        ("sales", None, "sales"),
+        ("sales", "", ""),
+        ("sales", "units", "units"),
+        (None, None, ""),
+    ],
+    ids=["name", "named-empty", "named-label", "unnamed"],
 )
-def test_seasonal_plot_ylabel_no_warning(
-    plot, name, ylabel, expected, recwarn, close_figures
-):
+def test_seasonal_plot_ylabel(plot, name, ylabel, expected, use_dates, close_figures):
+    # the name of a Series is the default y label, without a warning
     freq = "M" if plot is month_plot else "Q"
     index = pd.period_range("2000-01", periods=12, freq=freq)
     x = pd.Series(np.arange(12.0), index=index, name=name)
-    fig = plot(x, ylabel=ylabel)
+    dates = index.to_timestamp() if use_dates else None
+    fig = plot(x, dates=dates, ylabel=ylabel)
     assert fig.axes[0].get_ylabel() == expected
-    assert not [w for w in recwarn if issubclass(w.category, FutureWarning)]
 
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
