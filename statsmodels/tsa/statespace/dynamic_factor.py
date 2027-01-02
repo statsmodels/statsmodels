@@ -1242,7 +1242,7 @@ class DynamicFactorResults(MLEResults):
         which = "filtered" if self.smoothed_state is None else "smoothed"
 
         for i in range(spec.k_factors):
-            exog = add_constant(self.factors[which][i])
+            exog = add_constant(self.factors[which][i], has_constant="skip")
             for j in range(spec.k_endog):
                 endog = self.filter_results.endog[j]
                 coefficients[j, i] = OLS(endog, exog).fit().rsquared

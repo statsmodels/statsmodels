@@ -222,10 +222,12 @@ class OaxacaBlinder:
         self.len_f, self.len_s = len(endog_f), len(endog_s)
 
         if hasconst is not None and not hasconst:
-            exog_f = add_constant(exog_f, prepend=False)
-            exog_s = add_constant(exog_s, prepend=False)
-            self.exog = add_constant(self.exog, prepend=False)
-            self.neumark = add_constant(self.neumark, prepend=False)
+            exog_f = add_constant(exog_f, prepend=False, has_constant="skip")
+            exog_s = add_constant(exog_s, prepend=False, has_constant="skip")
+            self.exog = add_constant(self.exog, prepend=False, has_constant="skip")
+            self.neumark = add_constant(
+                self.neumark, prepend=False, has_constant="skip"
+            )
 
         self.exog_f_mean = np.mean(exog_f, axis=0)
         self.exog_s_mean = np.mean(exog_s, axis=0)
@@ -347,10 +349,10 @@ class OaxacaBlinder:
             two_fold_type = self.two_fold_type
 
             if self.hasconst is not None and not self.hasconst:
-                exog_f = add_constant(exog_f, prepend=False)
-                exog_s = add_constant(exog_s, prepend=False)
-                exog = add_constant(exog, prepend=False)
-                neumark = add_constant(neumark, prepend=False)
+                exog_f = add_constant(exog_f, prepend=False, has_constant="skip")
+                exog_s = add_constant(exog_s, prepend=False, has_constant="skip")
+                exog = add_constant(exog, prepend=False, has_constant="skip")
+                neumark = add_constant(neumark, prepend=False, has_constant="skip")
 
             _f_model = OLS(endog_f, exog_f).fit(
                 cov_type=self.cov_type, cov_kwds=self.cov_kwds
