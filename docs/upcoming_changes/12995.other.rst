@@ -1,0 +1,4 @@
+- ``summary()`` of a results instance after ``remove_data()`` raises a
+  ``ValueError`` that says that the data were removed and that ``summary()``
+  must be called before ``remove_data()``. It raised a ``TypeError`` or an
+  ``AttributeError`` about an internal array. :pr:`12995`
