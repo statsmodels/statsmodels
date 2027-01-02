@@ -1167,6 +1167,13 @@ class ProcessMLE(base.LikelihoodModel):
         exog : array_like, optional
             The design matrix for the mean structure.  If not provided,
             the model's design matrix is used.
+
+            .. versionchanged:: 0.16.0
+
+               A 2d exog whose number of columns is not that of the model's
+               design matrix raises a ValueError. The predictions were
+               computed from some of the parameters, including those of the
+               covariance.
         *args
             Additional positional arguments, accepted for API compatibility.
         **kwargs
@@ -1183,6 +1190,11 @@ class ProcessMLE(base.LikelihoodModel):
             # Run the provided data through the formula if present
             mgr = FormulaManager()
             exog = mgr.get_matrices(self.data.model_spec, exog)
+        elif np.ndim(exog) == 2 and np.shape(exog)[1] != self.exog.shape[1]:
+            raise ValueError(
+                f"exog must have {self.exog.shape[1]} columns, as the design "
+                f"matrix of the model, got {np.shape(exog)[1]}"
+            )
 
         if len(params) > exog.shape[1]:
             params = params[0 : exog.shape[1]]
@@ -1225,6 +1237,15 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
         exog : array_like, optional
             The design matrix for the mean structure. If None, the
             model's design matrix is used.
+
+            .. deprecated:: 0.16.0
+
+               The columns of a DataFrame are paired by position with those of
+               the design matrix of a model without a formula, with a
+               ``LabelMatchingWarning`` where matching them by label would
+               change the result. After statsmodels 0.18 is released, they are
+               matched by label, as now with the option
+               ``future.match_labels``, see :ref:`labelled_inputs`.
         transform : bool, optional
             Not used, retained for compatibility with the parent
             class. A warning is issued if set to False.
@@ -1254,6 +1275,10 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
 
+        if not hasattr(self.model.data, "model_spec"):
+            exog = base._match_predict_exog(
+                self.model, exog, "ProcessMLEResults.predict"
+            )
         return self.model.predict(self.params, exog)
 
     def covariance(self, time, scale, smooth):

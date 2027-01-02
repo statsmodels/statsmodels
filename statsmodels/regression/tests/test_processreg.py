@@ -13,6 +13,7 @@ import pandas as pd
 import pytest
 import scipy.stats
 
+from statsmodels import option_context
 import statsmodels.formula
 from statsmodels.formula._manager import HAVE_FORMULAIC, HAVE_PATSY
 from statsmodels.iolib.summary2 import Summary
@@ -21,6 +22,7 @@ from statsmodels.tools.docstring import Docstring
 import statsmodels.tools.numdiff as nd
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
+    LabelMatchingWarning,
     MissingDataError,
     SingularMatrixWarning,
     ValueWarning,
@@ -566,6 +568,37 @@ def test_predict_matches_mean_structure_formula():
     # The mean parameters alone are enough
     yhat_mean = mod.predict(res.mean_params, exog=exog0)
     assert_allclose(yhat_mean, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("ncols", [1, 3, 5])
+def test_predict_wrong_number_of_columns(ncols):
+    # With 5 columns the fifth parameter, of the scale, was used for the mean
+    rng = np.random.default_rng(20231)
+    res = run_arrays(50, model1, False, rng=rng)
+    assert res.model.exog.shape[1] == 4
+    with pytest.raises(ValueError, match="exog must have 4 columns"):
+        res.predict(exog=np.ones((3, ncols)))
+    with pytest.raises(ValueError, match="exog must have 4 columns"):
+        res.model.predict(res.params, exog=np.ones((3, ncols)))
+
+
+def test_predict_matches_columns_by_label():
+    # A DataFrame with the columns in another order was used by position,
+    # without the warning that other models give
+    rng = np.random.default_rng(20231)
+    y, x_mean, x_sc, x_sm, _, time, groups = setup1(50, model1, False, rng)
+    exog = pd.DataFrame(x_mean, columns=["a", "b", "c", "d"])
+    mod = ProcessMLE(y, exog, x_sc, x_sm, None, time, groups)
+    with warns_or_none(ConvergenceWarning, match="Fitting did not converge"):
+        res = mod.fit()
+    new = exog.iloc[:5]
+    reordered = new[["d", "c", "b", "a"]]
+    expected = new.to_numpy() @ np.asarray(res.mean_params)
+    with option_context("future.match_labels", True):
+        assert_allclose(res.predict(exog=reordered), expected, rtol=1e-12)
+    with option_context("future.match_labels", False):
+        with pytest.warns(LabelMatchingWarning, match="another order"):
+            res.predict(exog=reordered)
 
 
 def test_results_predict_ignored_arguments():

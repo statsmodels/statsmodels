@@ -1,0 +1,2 @@
+- ``predict`` of ``ProcessMLE`` raises ``ValueError`` for an ``exog`` with the
+  wrong number of columns. Parameters of the covariance were used. :pr:`13140`
