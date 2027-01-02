@@ -908,8 +908,8 @@ class BinaryModel(DiscreteModel):
         if offset is None:
             del self.offset
 
-            if not self._continuous_ok and np.any(self.endog != np.round(self.endog)):
-                raise ValueError("endog must be binary, either 0 or 1")
+        if not self._continuous_ok and np.any(self.endog != np.round(self.endog)):
+            raise ValueError("endog must be binary, either 0 or 1")
 
     def predict(self, params, exog=None, which="mean", offset=None):
         """
@@ -3634,6 +3634,11 @@ class Probit(BinaryModel):
            result. After statsmodels 0.18 is released, it is matched by label,
            as now with the option ``future.match_labels``, see
            :ref:`labelled_inputs`.
+
+        .. versionchanged:: 0.16.0
+
+           With an offset, `endog` that is not 0 or 1 raises a ``ValueError``,
+           as without one. Proportions were accepted, with wrong estimates.
     {base._missing_param_doc + _check_rank_doc}
 
     Attributes

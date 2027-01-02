@@ -1,0 +1,2 @@
+- ``Probit`` raises a ``ValueError`` for an ``endog`` that is not 0 or 1 when
+  ``offset`` is given, as it does without ``offset``. :pr:`13000`
