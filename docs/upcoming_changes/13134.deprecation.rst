@@ -1,0 +1,2 @@
+- ``PrincipalHessianDirections.fit`` warns with ``FutureWarning`` if ``resid``
+  is not a bool. :pr:`13134`
