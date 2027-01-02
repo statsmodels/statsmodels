@@ -1,0 +1,3 @@
+- Correct the docstrings of ``nbins`` of ``local_fdr``, of ``maxiter`` of the
+  two-stage FDR methods and of the columns returned by ``anova_lm``.
+  :pr:`13023`
