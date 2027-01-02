@@ -23,8 +23,13 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pandas as pd
 import pytest
+from scipy.stats import ttest_ind
 from scipy.stats.distributions import norm
 
+from statsmodels.regression.linear_model import OLS
+from statsmodels.stats.base import AllPairsResults
+from statsmodels.stats.contrast import t_test_multi
+from statsmodels.stats.multicomp import MultiComparison
 from statsmodels.stats.multitest import (
     NullDistribution,
     fdrcorrection,
@@ -35,6 +40,8 @@ from statsmodels.stats.multitest import (
     multitest_alias,
     multitest_methods_names,
 )
+from statsmodels.stats.outliers_influence import outlier_test
+from statsmodels.tools.testing import Holder
 
 pval0 = np.array([
     0.838541367553,  0.642193923795,  0.680845947633,
@@ -971,9 +978,6 @@ def test_multipletests_rejects_out_of_range_pvals():
     # adjusted p-values (a negative one under Bonferroni)
     with pytest.raises(ValueError, match=r"range \[0, 1\]; got \[-0.1, 1.5\]"):
         multipletests(np.array([1.5, -0.1]), method="bonferroni")
-    # NaN keeps the previous pass-through behavior
-    res = multipletests(np.array([0.5, np.nan]), method="bonferroni")
-    assert np.isnan(res[1][-1])
 
 
 _PVALS_ARGS = np.array([0.04, 0.001, 0.2, 0.03, 0.5])
@@ -1079,37 +1083,106 @@ def test_multipletests_alpha_not_float(alpha):
 
 
 _NAN_PVALS = np.array([0.01, 0.2, np.nan, 0.03, 0.5])
+_NAN_MESSAGE = "pvals contains NaN. Correct only the p-values that are not NaN"
 
 
+@pytest.mark.parametrize("is_sorted", [False, True])
 @pytest.mark.parametrize("method", sorted(multitest_methods_names))
-def test_multipletests_nan_pvalues(method):
-    # NaN p-values are not rejected by the validation. This pins the current
-    # behavior, which is not designed: the NaN is counted as a test and its
-    # corrected p-value is NaN and not rejected; the other corrected p-values
-    # are NaN as well, except for the methods that work on one p-value at a
-    # time after the sorting.
-    reject, corrected, _, _ = multipletests(_NAN_PVALS, method=method)
-    assert reject.dtype == bool
-    assert not reject[2]
-    assert np.isnan(corrected[2])
-    others = np.delete(corrected, 2)
-    if method in ("b", "s", "h", "hs", "lfdr"):
-        # same as a p-value of 1 in the place of the NaN, which is sorted last
-        filled = np.where(np.isnan(_NAN_PVALS), 1.0, _NAN_PVALS)
-        ref = multipletests(filled, method=method)
-        assert np.isfinite(others).all()
-        assert_allclose(others, np.delete(ref[1], 2), rtol=1e-12)
-        assert_equal(reject, np.where(np.isnan(_NAN_PVALS), False, ref[0]))
-    else:
-        assert np.isnan(others).all()
+def test_multipletests_nan_raises(method, is_sorted):
+    pvals = np.sort(_NAN_PVALS) if is_sorted else _NAN_PVALS
+    with pytest.raises(ValueError, match=_NAN_MESSAGE):
+        multipletests(pvals, method=method, is_sorted=is_sorted)
 
 
-def test_multipletests_nan_pvalues_sorted():
-    # is_sorted=True with the NaN at the end: the same as the NaN sorted last
-    sorted_p = np.array([0.01, 0.03, 0.2, 0.5, np.nan])
-    res = multipletests(sorted_p, method="b", is_sorted=True)
-    assert_allclose(res[1][:4], [0.05, 0.15, 1.0, 1.0], rtol=1e-13)
-    assert np.isnan(res[1][4])
+@pytest.mark.parametrize("func", [fdrcorrection, fdrcorrection_twostage])
+@pytest.mark.parametrize("is_sorted", [False, True])
+def test_fdrcorrection_nan_raises(func, is_sorted):
+    pvals = np.sort(_NAN_PVALS) if is_sorted else _NAN_PVALS
+    with pytest.raises(ValueError, match=_NAN_MESSAGE):
+        func(pvals, is_sorted=is_sorted)
+
+
+@pytest.mark.parametrize("func", [multipletests, fdrcorrection])
+def test_pvalues_missing_raises(func, nullable_dtype):
+    pvals = pd.Series([1.0, 0.0, np.nan]).astype(nullable_dtype)
+    with pytest.raises(ValueError, match=_NAN_MESSAGE):
+        func(pvals)
+
+
+@pytest.mark.parametrize("func", [local_fdr, NullDistribution])
+@pytest.mark.parametrize("position", [0, 50])
+def test_zscores_nan_raises(func, position):
+    zscores = np.random.default_rng(12345).standard_normal(50)
+    zscores = np.insert(zscores, position, np.nan)
+    match = "zscores contains NaN. Correct only the z-scores that are not NaN"
+    with pytest.raises(ValueError, match=match):
+        func(zscores)
+
+
+def _outlier_test_nan(method):
+    # the studentized residual of an observation with leverage 1 is 0 / 0,
+    # set here so that the test does not depend on rounding
+    x = np.arange(8.0)
+    y = np.array([1.0, 2.5, 2.1, 4.0, 5.3, 5.1, 9.0, 8.2])
+    res = OLS(y, np.column_stack([np.ones(8), x])).fit()
+    resid = res.get_influence().resid_studentized_external.copy()
+    resid[3] = np.nan
+    res.get_influence = lambda: Holder(resid_studentized_external=resid)
+    table = outlier_test(res, method=method)
+    return table[:, 1], None, table[:, 2]
+
+
+def _allpairtest_nan(method):
+    # a missing observation gives nan for the two pairs with its group
+    rng = np.random.default_rng(0)
+    data = rng.standard_normal(24) + np.repeat([0.0, 4.0, 1.0], 8)
+    data[-1] = np.nan
+    comparison = MultiComparison(data, np.repeat(list("abc"), 8))
+    res, reject, corrected = comparison.allpairtest(ttest_ind, method=method)[1][:3]
+    return res[:, 1], reject, corrected
+
+
+def _t_test_multi_nan(method):
+    # the p-value of a contrast is nan if its variance is, as with a robust
+    # covariance and leverage 1, here set through the contrast
+    x = np.arange(10.0)
+    y = np.array([1.0, 2.5, 2.1, 4.0, 5.3, 5.1, 9.0, 8.2, 9.5, 11.0])
+    res = OLS(y, np.column_stack([np.ones(10), x])).fit()
+    contrasts = [[0, 1], [np.nan, 0], [1, 0]]
+    table = t_test_multi(res, contrasts, method=method)
+    pvals = res.t_test(contrasts, future_shape=True).pvalue
+    reject = table[f"reject-{method}"].to_numpy()
+    return pvals, reject, table[f"pvalue-{method}"].to_numpy()
+
+
+def _all_pairs_results_nan(method):
+    pvals = np.array([np.nan, 0.01, 0.0001, 0.02, 0.0002, 0.05])
+    pairs = list(zip(*np.triu_indices(4, 1), strict=True))
+    return pvals, None, AllPairsResults(pvals, pairs).pval_corrected(method)
+
+
+@pytest.mark.parametrize("method", ["bonf", "holm", "hs", "sh", "fdr_bh"])
+@pytest.mark.parametrize(
+    "caller",
+    [
+        _outlier_test_nan,
+        _allpairtest_nan,
+        _t_test_multi_nan,
+        _all_pairs_results_nan,
+    ],
+)
+def test_nan_pvalue_in_callers(caller, method):
+    # statsmodels functions that compute p-values do not raise for a nan one:
+    # it is not rejected and the others are corrected as if it was 1
+    pvals, reject, corrected = caller(method)
+    isnan = np.isnan(pvals)
+    assert isnan.any()
+    assert not isnan.all()
+    expected = multipletests(np.where(isnan, 1.0, pvals), method=method)
+    assert_allclose(corrected[~isnan], expected[1][~isnan], rtol=1e-13)
+    assert np.isnan(corrected[isnan]).all()
+    if reject is not None:
+        assert_equal(reject, np.where(isnan, False, expected[0]))
 
 
 def test_multitest_alpha_range():

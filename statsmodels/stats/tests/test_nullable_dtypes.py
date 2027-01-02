@@ -207,13 +207,19 @@ def test_aggregate_raters(nullable_dtype):
 
 
 def test_null_distribution(nullable_dtype):
-    zscores = _frame(60, 1, 10, missing=[(0, 0), (7, 0)])["x0"]
+    zscores = _frame(60, 1, 10)["x0"]
     expected = multitest.NullDistribution(zscores, null_lb=2, null_ub=7)
     result = multitest.NullDistribution(
         zscores.astype(nullable_dtype), null_lb=2, null_ub=7
     )
     for attr in ["mean", "sd", "null_proportion"]:
         assert_allclose(getattr(result, attr), getattr(expected, attr), rtol=1e-12)
+
+
+def test_null_distribution_missing(nullable_dtype):
+    zscores = _frame(60, 1, 10, missing=[(0, 0), (7, 0)])["x0"]
+    with pytest.raises(ValueError, match="zscores contains NaN"):
+        multitest.NullDistribution(zscores.astype(nullable_dtype))
 
 
 MULTIVARIATE = {
