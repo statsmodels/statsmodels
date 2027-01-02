@@ -1,0 +1,2 @@
+- ``Fourier`` and ``CalendarFourier`` return exact zeros for a sine that is
+  zero at every observation, so that ``drop=True`` removes it. :pr:`13078`
