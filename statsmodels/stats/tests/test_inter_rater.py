@@ -182,6 +182,118 @@ def test_fleiss_kappa_results_errors():
     )
 
 
+# Reference values from R package irrCAC 1.4, which implements the variance
+# of Gwet (2021), equation 4, for a sample of subjects:
+# > library(irrCAC)
+# > options(digits = 17)
+# > r <- fleiss.kappa.dist(table)  # subjects in rows, categories in columns
+# > r$stderr
+# > r$coeff + c(-1, 1) * r$stderr * qt(0.975, r$n - 1)
+# > r$coeff + c(-1, 1) * r$stderr * qt(0.95, r$n - 1)
+# > r$coeff + c(-1, 1) * r$stderr * qnorm(0.975)
+# The limits are computed from the unrounded coeff and stderr because
+# r$conf.int is a string with 3 decimals, "(0.319,0.541)" for the first
+# table and "(0.001,0.419)" for the second.
+# The limits are compared with rtol=1e-6 because the critical value of the
+# t distribution in scipy 1.14 and 1.15 has a relative difference of 2.5e-11
+# to qt for 9 degrees of freedom (2.2621571628540997 versus
+# 2.2621571627982049), and in the lower limit 0.00097 of the second table
+# this is a relative difference of 5e-9.
+fleiss_irrcac_cases = [
+    # the diagnoses data of Fleiss (1971), 30 subjects and 6 raters,
+    # fleiss.kappa.raw(diagnoses) reports the same se and interval
+    pytest.param(
+        "diagnoses",
+        0.054198935515332759,
+        (0.31939525057214346, 0.54109378954813847),
+        (0.33815364391669284, 0.52233539620358904),
+        (0.32401655844967991, 0.53647248167060202),
+        id="diagnoses",
+    ),
+    # the example of the Wikipedia page, 10 subjects and 14 raters
+    pytest.param(
+        "wikipedia",
+        0.092371111606008222,
+        (0.00097273266679132053, 0.41888867617711911251),
+        (0.040604025133148952, 0.379257383710761453),
+        (0.028886652462249363, 0.390974756381661070),
+        id="wikipedia",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "data, std_error, ci_t95, ci_t90, ci_norm95", fleiss_irrcac_cases
+)
+def test_fleiss_kappa_conf_int_irrcac(data, std_error, ci_t95, ci_t90, ci_norm95):
+    # GH 9207
+    table = aggregate_raters(diagnoses)[0] if data == "diagnoses" else table1
+    res = fleiss_kappa(table, return_results=True)
+    assert_allclose(res.std_error, std_error, rtol=1e-12)
+    assert_allclose(res.conf_int(), ci_t95, rtol=1e-6)
+    assert_allclose(res.conf_int(alpha=0.1), ci_t90, rtol=1e-6)
+    assert_allclose(res.conf_int(use_t=False), ci_norm95, rtol=1e-6)
+    ci = res.conf_int()
+    assert isinstance(ci, tuple)
+    assert all(isinstance(limit, float) for limit in ci)
+    assert ci[0] < res.statistic < ci[1]
+    # the default return and the test of kappa = 0 do not change
+    assert_equal(fleiss_kappa(table), res.statistic)
+    assert_allclose(res.zvalue, res.statistic / res.std_error_null, rtol=1e-12)
+
+
+def test_fleiss_kappa_conf_int_upper_limit():
+    # the upper limit is not larger than 1, the largest value of kappa
+    # > table <- rbind(c(4, 0, 0), c(4, 0, 0), c(0, 4, 0), c(0, 4, 0),
+    # +                c(0, 0, 4), c(3, 1, 0))
+    # > r <- fleiss.kappa.dist(table)
+    # > r$conf.int
+    # [1] "(0.505,1)"
+    # > r$coeff + c(-1, 1) * r$stderr * qt(0.975, r$n - 1)
+    # [1] 0.50492118459970803 1.22692239081928633
+    table = [[4, 0, 0], [4, 0, 0], [0, 4, 0], [0, 4, 0], [0, 0, 4], [3, 1, 0]]
+    res = fleiss_kappa(table, return_results=True)
+    assert_allclose(res.statistic, 0.86592178770949713, rtol=1e-12)
+    assert_allclose(res.std_error, 0.14043536685165603, rtol=1e-12)
+    ci = res.conf_int()
+    assert_allclose(ci[0], 0.50492118459970803, rtol=1e-6)
+    assert_equal(ci[1], 1.0)
+
+    # perfect agreement, the subjects do not differ in the sample, so that
+    # the standard error is 0 and the interval has zero width
+    res = fleiss_kappa([[3, 0], [0, 3], [3, 0]], return_results=True)
+    assert_equal(res.statistic, 1.0)
+    assert_equal(res.std_error, 0.0)
+    assert_equal(res.conf_int(), (1.0, 1.0))
+
+
+def test_fleiss_kappa_conf_int_one_subject():
+    # one subject has no variation between subjects, the test of kappa = 0
+    # is still available
+    with warnings.catch_warnings():
+        # nan is returned without a division by zero
+        warnings.simplefilter("error")
+        res = fleiss_kappa([[3, 1]], return_results=True)
+        ci_t = res.conf_int()
+        ci_norm = res.conf_int(use_t=False)
+    assert_allclose(res.std_error_null, 0.40824829046386296, rtol=1e-12)
+    assert np.isnan(res.std_error)
+    assert np.isnan(ci_t).all()
+    assert np.isnan(ci_norm).all()
+    # the arguments are checked also if the limits are nan
+    with pytest.raises(ValueError, match="alpha must be between 0 and 1"):
+        res.conf_int(alpha=1.5)
+    with pytest.warns(FutureWarning, match="Passing use_t of type str"):
+        res.conf_int(use_t="yes")
+
+
+@pytest.mark.parametrize("alpha", [0, 1, -0.05, 1.5, np.nan])
+def test_fleiss_kappa_conf_int_invalid_alpha(alpha):
+    res = fleiss_kappa(table1, return_results=True)
+    with pytest.raises(ValueError, match="alpha must be between 0 and 1"):
+        res.conf_int(alpha=alpha)
+
+
 def test_fleis_randolph():
     # reference numbers from online calculator
     # http://justusrandolph.net/kappa/#dInfo
