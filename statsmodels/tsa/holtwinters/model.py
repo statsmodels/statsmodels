@@ -12,6 +12,12 @@ practice. OTexts, 2014.
 
 Author: Terence L van Zyl
 Modified: Kevin Sheppard
+
+.. deprecated:: 0.16.0
+
+   ``PY_SMOOTHERS`` is not used by ``ExponentialSmoothing``, is deprecated and
+   will be removed after statsmodels 0.18 is released. ``ExponentialSmoothing``
+   uses the smoothers in ``SMOOTHERS``.
 """
 
 from statsmodels.compat.scipy import BASINHOPPING_RNG
@@ -212,9 +218,13 @@ class ExponentialSmoothing(TimeSeriesModel):
            value that makes the average effect zero: minus the sum of the
            others for an additive seasonal component, and `seasonal_periods`
            minus their sum, so that the mean is 1, for a multiplicative one.
-           It raised before. With ``seasonal_periods=2``, a single value is
-           still used for both seasons, with a FutureWarning; after
-           statsmodels 0.18 it will be completed too.
+           It raised before.
+
+        .. deprecated:: 0.16.0
+
+           With ``seasonal_periods=2``, a single value is still used for both
+           seasons, with a FutureWarning. After statsmodels 0.18 it will be
+           completed like that of longer seasons. Pass both values.
     use_boxcox : {True, False, 'log', float}, optional
         Should the Box-Cox transform be applied to the data first? If True,
         lambda is estimated by maximum likelihood. If 'log' then apply the

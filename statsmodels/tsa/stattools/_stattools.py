@@ -2813,6 +2813,13 @@ def breakvar_heteroskedasticity_test(
     alternative : {"increasing", "decreasing", "two-sided"}, optional
         This specifies the alternative for the p-value calculation. Default
         is two-sided.
+
+        .. deprecated:: 0.15.0
+
+           The aliases ``"i"`` and ``"inc"`` of ``"increasing"``, ``"d"`` and
+           ``"dec"`` of ``"decreasing"``, and ``"2"`` and ``"2-sided"`` of
+           ``"two-sided"`` are deprecated and will be removed after statsmodels
+           0.17 is released.
     use_f : bool, optional
         Whether or not to compare against the asymptotic distribution
         (chi-squared) or the approximate small-sample distribution (F).

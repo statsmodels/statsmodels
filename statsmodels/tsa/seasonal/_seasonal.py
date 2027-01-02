@@ -169,7 +169,7 @@ def seasonal_decompose(
 
         .. deprecated:: 0.14
             ``extrapolate_trend="freq"`` is deprecated and will be removed
-            in 0.16, use ``extrapolate_trend="period"`` instead.
+            in 0.17, use ``extrapolate_trend="period"`` instead.
 
     Returns
     -------

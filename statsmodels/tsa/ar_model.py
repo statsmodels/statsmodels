@@ -1352,9 +1352,13 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
 
             .. versionchanged:: 0.16.0
 
-               "ar" and "regressors" are accepted. The default will change
-               from "regressors" to "ar"; leaving `model_df` unset issues a
-               FutureWarning. Pass "ar" to use the future default now.
+               "ar" and "regressors" are accepted.
+
+            .. deprecated:: 0.16.0
+
+               The default will change from "regressors" to "ar" after
+               statsmodels 0.18 is released; leaving `model_df` unset issues
+               a FutureWarning. Pass "ar" to use the future default now.
 
         Returns
         -------

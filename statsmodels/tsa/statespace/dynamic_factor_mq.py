@@ -3589,6 +3589,10 @@ class DynamicFactorMQ(mlemodel.MLEModel):
             Additional keyword arguments passed to `MLEModel.simulate`, for
             example `rng`, or new values of time-varying state space matrices.
 
+            .. deprecated:: 0.15
+
+               The ``random_state`` keyword is deprecated. Use ``rng``.
+
         Returns
         -------
         simulated_obs : ndarray
