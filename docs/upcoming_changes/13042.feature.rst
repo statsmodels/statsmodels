@@ -1,0 +1,8 @@
+- ``MixedLM.fit`` and ``PHReg.fit`` use the ``use_t`` argument. With
+  ``use_t=True`` the p-values, confidence intervals and tests of the results
+  use the t distribution. The degrees of freedom of a fixed effect of
+  ``MixedLM`` follow the between-within rule of nlme, except that the intercept
+  counts as constant within groups. ``PHReg`` uses the number of observations
+  minus the number of parameters, and with ``groups`` the number of groups
+  minus the number of parameters. The default, ``use_t=False``, is unchanged.
+  :pr:`13042`

@@ -1,0 +1,3 @@
+- The columns of the coefficient table of ``PHRegResults.summary`` are labelled
+  ``z`` and ``P>|z|``, as the p-values are from the normal distribution. They
+  were labelled ``t`` and ``P>|t|``. :pr:`13042`
