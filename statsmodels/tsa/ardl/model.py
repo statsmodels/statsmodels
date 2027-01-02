@@ -1079,7 +1079,7 @@ class ARDL(AutoReg):
         deterministic: DeterministicProcess | None = None,
         hold_back: int | None = None,
         period: int | None = None,
-        missing: Literal["none", "raise"] = "none",
+        missing: Literal["none", "drop", "raise"] = "none",
         eval_env: int | dict | None = None,
     ) -> ARDL | UECM:
         """
@@ -1141,6 +1141,11 @@ class ARDL(AutoReg):
             Available options are 'none', 'drop', and 'raise'. If 'none', no
             NaN checking is done. If 'drop', any observations with NaNs are
             dropped. If 'raise', an error is raised. Default is 'none'.
+
+            .. versionchanged:: 0.16.0
+
+               Data with missing values raised a ValueError about the length
+               of the index with every option.
         eval_env : int or dict, optional
             The namespace in which variables of the formula that are not in
             ``data`` are looked up. None (the default) or 1 is the namespace
@@ -1177,16 +1182,12 @@ class ARDL(AutoReg):
         ols_kwargs = {"eval_env": eval_env}
         advance_eval_env(ols_kwargs)
         mod = OLS.from_formula(formula + " -1", data, **ols_kwargs)
-        exog = mod.data.orig_exog
-        exog.index = index
-        endog = mod.data.orig_endog
-        endog.index = index
+        endog, exog = _restore_missing_rows(mod, index)
         if fixed_formula is not None:
             endog_name = formula.split("~")[0].strip()
             fixed_formula = f"{endog_name} ~ {fixed_formula} - 1"
             mod = OLS.from_formula(fixed_formula, data, **ols_kwargs)
-            fixed: pd.DataFrame | None = mod.data.orig_exog
-            fixed.index = index
+            fixed: pd.DataFrame | None = _restore_missing_rows(mod, index)[1]
         else:
             fixed = None
         return cls(
@@ -1203,6 +1204,25 @@ class ARDL(AutoReg):
             period=period,
             missing=missing,
         )
+
+
+def _restore_missing_rows(
+    mod: OLS, index: pd.Index
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """
+    The endog and exog of a model created from a formula, with all rows
+
+    The rows with missing values that the formula dropped are restored as NaN,
+    so that the ARDL applies its own missing option to all of the data.
+    """
+    frames = [mod.data.orig_endog, mod.data.orig_exog]
+    if mod.data.missing_row_idx:
+        rows = np.arange(index.shape[0])
+        kept = np.setdiff1d(rows, mod.data.missing_row_idx)
+        frames = [frame.set_axis(kept).reindex(rows) for frame in frames]
+    for frame in frames:
+        frame.index = index
+    return frames[0], frames[1]
 
 
 doc = Docstring(ARDL.predict.__doc__)
@@ -2885,7 +2905,7 @@ class UECM(ARDL):
         deterministic: DeterministicProcess | None = None,
         hold_back: int | None = None,
         period: int | None = None,
-        missing: Literal["none", "raise"] = "none",
+        missing: Literal["none", "drop", "raise"] = "none",
         eval_env: int | dict | None = None,
     ) -> UECM:
         # ARDL.from_formula is one stack frame further down

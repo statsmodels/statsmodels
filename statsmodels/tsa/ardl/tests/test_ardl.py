@@ -20,6 +20,7 @@ from statsmodels.regression.linear_model import OLS
 from statsmodels.stats.diagnostic import acorr_ljungbox
 from statsmodels.tools.sm_exceptions import (
     LabelMatchingWarning,
+    MissingDataError,
     SpecificationWarning,
 )
 from statsmodels.tsa.ar_model import AutoReg
@@ -2107,6 +2108,28 @@ def test_ardl_missing_drop_fixed(fixed_type, nan_in):
     uecm_expected = UECM.from_ardl(expected)
     assert uecm.exog_names == uecm_expected.exog_names
     assert_allclose(uecm.fit().params, uecm_expected.fit().params, rtol=1e-12)
+
+
+@pytest.mark.parametrize("fixed", [False, True])
+@pytest.mark.parametrize("model", [ARDL, UECM])
+def test_from_formula_missing_values(model, fixed):
+    # Data with missing values raised "Length mismatch" for every missing
+    rng = np.random.default_rng(0)
+    data = pd.DataFrame(rng.standard_normal((40, 3)), columns=["y", "x", "z"])
+    data.loc[0, "y"] = np.nan
+    data.loc[[1, 2], "x"] = np.nan
+    formula = "y ~ x | z" if fixed else "y ~ x"
+    z = data[["z"]] if fixed else None
+    res = model.from_formula(formula, data, 2, 1, missing="drop").fit()
+    expected = model(
+        data.y, 2, data[["x"]], 1, trend="n", fixed=z, missing="drop"
+    ).fit()
+    assert res.nobs == 35
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    # The default, "none", raises for missing values in exog as with arrays
+    for kwargs in ({}, {"missing": "raise"}):
+        with pytest.raises(MissingDataError):
+            model.from_formula(formula, data, 2, 1, **kwargs)
 
 
 @pytest.mark.parametrize("form", ["ndarray", "list", "dataframe", "1d", "series"])
