@@ -1,0 +1,4 @@
+- ``summary_frame`` of the results of ``t_test`` with an array of one ``alpha``
+  for each constraint is deprecated. It gives a ``FutureWarning``, as
+  ``conf_int`` does, and will raise a ``TypeError`` in statsmodels 0.18.
+  :pr:`12994`
