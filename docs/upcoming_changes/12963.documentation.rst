@@ -1,0 +1,3 @@
+- The docstrings of the power classes in ``stats.power`` describe the degrees
+  of freedom of ``FTestPower``, negative effect sizes and the total sample size
+  of ``FTestAnovaPower`` correctly. :pr:`12963`
