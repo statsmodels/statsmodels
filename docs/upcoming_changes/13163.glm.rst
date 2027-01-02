@@ -1,0 +1,3 @@
+- ``ConditionalPoisson`` and ``ConditionalMNLogit`` give the right estimates
+  with large regressors or offsets. The exponential of the linear predictor
+  overflowed. :pr:`13163`
