@@ -44,7 +44,8 @@ class RegressionFDR:
         The dependent variable of the regression
     exog : array_like
         The independent variables of the regression, one per column. A
-        1-d array is a single variable.
+        1-d array is a single variable. The columns are centered, as endog
+        is, and scaled to unit norm.
     regeffects : RegressionEffects instance
         An instance of a RegressionEffects class that can compute
         effect sizes for the regression coefficients.
@@ -97,6 +98,13 @@ class RegressionFDR:
         'equi' or 'sdp' and any other keyword argument raise. Previously
         `method` and unknown keyword arguments were ignored. 'knockoff' in
         another case gives a FutureWarning until statsmodels 0.18.
+
+    .. versionchanged:: 0.16.0
+
+        The columns of `exog` are centered. They were only scaled, so that the
+        false discovery rate was not controlled for columns with a nonzero
+        mean: it could be far above the target, and the power was lower. The
+        statistics of data with uncentered columns change.
     """
 
     def __init__(self, endog, exog, regeffects, method="knockoff", rng=None, **kwargs):
@@ -128,6 +136,13 @@ class RegressionFDR:
         if xnames is None:
             xnames = [f"x{j:d}" for j in range(exog.shape[1])]
         self.xnames = xnames
+
+        # endog is centered below, and the knockoffs are only exchangeable if
+        # the columns are centered too. Constant columns are kept, and so is a
+        # design with the constant in its span, which would lose rank.
+        means = np.where(np.ptp(exog, axis=0) == 0, 0, exog.mean(0))
+        if np.linalg.matrix_rank(exog - means) == np.linalg.matrix_rank(exog):
+            exog = exog - means
 
         self.rng = check_random_state(rng)
         if design_method == "equi":
