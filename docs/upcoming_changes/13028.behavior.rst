@@ -1,0 +1,4 @@
+- The cumulative sum ``rcusum`` of ``recursive_olsresiduals`` starts at 0. It
+  started at the in-sample residual of the last of the first ``skip``
+  observations, which shifted the whole path when ``skip`` was larger than the
+  number of regressors. :pr:`13028`
