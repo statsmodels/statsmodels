@@ -1,0 +1,5 @@
+- State space ``ExponentialSmoothing`` with
+  ``initialization_method="concentrated"`` and a damped trend computes the
+  initial states that minimize the sum of squared errors. The damping
+  parameter was ignored in their regression, so fitted values, the
+  log-likelihood and estimates of these models change. :pr:`12746`

@@ -51,6 +51,12 @@ class ExponentialSmoothing(MLEModel):
         Method for initialize the recursions. If 'known' initialization is
         used, then `initial_level` must be passed, as well as `initial_trend`
         and `initial_seasonal` if applicable. Default is 'estimated'.
+
+        .. versionchanged:: 0.16.0
+
+           With 'concentrated' and a damped trend, the initial states minimize
+           the sum of squared errors. They were computed as if the trend were
+           not damped in the forecasts, so results of these models change.
     initial_level : float, optional
         The initial level component. Only used if initialization is 'known'.
     initial_trend : float, optional
@@ -684,7 +690,8 @@ class ExponentialSmoothing(MLEModel):
         Z = self["design", :, 1:].copy()
         i = 1
         if self.trend:
-            Z[0, i] = 1.
+            # The weight of the trend in the forecast, phi if it is damped
+            Z[0, i] = T[0, i]
             i += 1
         if self.seasonal:
             Z[0, i] = 0.
