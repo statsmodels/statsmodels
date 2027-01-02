@@ -1,0 +1,4 @@
+- ``ConditionalPoisson`` raises a ``ValueError`` for negative values in
+  ``endog``, and ``ConditionalMNLogit`` for codes that are not integers, which
+  were truncated, and for codes from 0 to the largest one that are not
+  observed, such as with codes 1, 2, 3. :pr:`13169`
