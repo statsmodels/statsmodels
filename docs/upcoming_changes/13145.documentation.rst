@@ -1,0 +1,3 @@
+- The docstrings of ``GaussianCovariance`` and of ``plot_cusum_squares`` of
+  ``RecursiveLS`` state the correlation function and the values of ``alpha``.
+  :pr:`13145`
