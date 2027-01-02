@@ -30,6 +30,23 @@ class _DimReductionRegression(model.Model):
                 'missing="drop" to drop the rows that contain them.'
             )
 
+    def _n_slices(self, slice_n):
+        # A NumPy integer such as int8 keeps its dtype in the division and
+        # overflows there
+        if is_int_like(slice_n, strict=True):
+            slice_n = int(slice_n)
+        nobs = self.exog.shape[0]
+        n_slice = nobs // slice_n
+        # A single slice has the mean and covariance of all observations, so
+        # the directions are arbitrary
+        if n_slice < 2:
+            raise ValueError(
+                f"slice_n must be at most {nobs // 2}, half of the number of "
+                f"observations, so that there are at least 2 slices, got "
+                f"{slice_n}"
+            )
+        return n_slice
+
     def _prep(self, n_slice):
 
         # Sort the data by endog
@@ -83,6 +100,12 @@ class SlicedInverseReg(_DimReductionRegression):
         ----------
         slice_n : int, optional
             Target number of observations per slice
+
+            .. versionchanged:: 0.16.0
+
+               A value larger than half of the number of observations, which
+               gives a single slice, raises a ValueError. The directions were
+               arbitrary.
         **kwargs
             Extra keyword arguments. These trigger a RuntimeWarning.
 
@@ -99,12 +122,7 @@ class SlicedInverseReg(_DimReductionRegression):
                 msg, RuntimeWarning, stacklevel=_stacklevel_outside_statsmodels()
             )
 
-        # A NumPy integer such as int8 keeps its dtype in the division and
-        # overflows there
-        if is_int_like(slice_n, strict=True):
-            slice_n = int(slice_n)
-        # Number of slices
-        n_slice = self.exog.shape[0] // slice_n
+        n_slice = self._n_slices(slice_n)
 
         self._prep(n_slice)
 
@@ -221,6 +239,12 @@ class SlicedInverseReg(_DimReductionRegression):
             it is None.
         slice_n : int, optional
             Target number of observations per slice
+
+            .. versionchanged:: 0.16.0
+
+               A value larger than half of the number of observations, which
+               gives a single slice, raises a ValueError. The directions were
+               arbitrary.
         maxiter : int, optional
             The maximum number of iterations for estimating the EDR
             space.
@@ -275,12 +299,7 @@ class SlicedInverseReg(_DimReductionRegression):
         if pen_mat is None:
             raise ValueError("pen_mat is a required argument")
 
-        # A NumPy integer such as int8 keeps its dtype in the division and
-        # overflows there
-        if is_int_like(slice_n, strict=True):
-            slice_n = int(slice_n)
-        # Number of slices
-        n_slice = self.exog.shape[0] // slice_n
+        n_slice = self._n_slices(slice_n)
 
         # Sort the data by endog
         ii = np.argsort(self.endog)
@@ -474,6 +493,12 @@ class SlicedAverageVarianceEstimation(_DimReductionRegression):
 
                It is a parameter of the signature and can be given by
                position.
+
+            .. versionchanged:: 0.16.0
+
+               A value larger than half of the number of observations, which
+               gives a single slice, raises a ValueError. The directions were
+               arbitrary.
         **kwargs
             Additional keyword arguments, ignored.
 
@@ -483,12 +508,7 @@ class SlicedAverageVarianceEstimation(_DimReductionRegression):
             Results instance that can be used to access the estimated
             EDR space and corresponding eigenvalues.
         """
-        # A NumPy integer such as int8 keeps its dtype in the division and
-        # overflows there
-        if is_int_like(slice_n, strict=True):
-            slice_n = int(slice_n)
-        # Number of slices
-        n_slice = self.exog.shape[0] // slice_n
+        n_slice = self._n_slices(slice_n)
 
         self._prep(n_slice)
 
