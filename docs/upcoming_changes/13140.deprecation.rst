@@ -1,0 +1,3 @@
+- ``predict`` of the ``ProcessMLE`` results warns with ``LabelMatchingWarning``
+  if matching the columns of a DataFrame by label would change the result.
+  :pr:`13140`
