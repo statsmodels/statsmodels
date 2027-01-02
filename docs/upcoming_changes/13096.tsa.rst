@@ -1,0 +1,3 @@
+- ``innovations_algo`` with the default ``rtol=0`` could stop after a rounding
+  error and return copies of one row of ``theta``, for example for the
+  autocovariances of an autoregressive process. :pr:`13096`
