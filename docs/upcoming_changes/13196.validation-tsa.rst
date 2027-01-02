@@ -1,0 +1,2 @@
+- ``IRAnalysis`` raises a ``NotImplementedError`` for ``order``, which was
+  ignored. :pr:`13196`

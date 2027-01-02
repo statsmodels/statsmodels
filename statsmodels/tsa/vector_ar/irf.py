@@ -68,7 +68,12 @@ class BaseIRAnalysis:
         default is 10.
     order : sequence, optional
         Alternate variable order for the Cholesky decomposition. Not
-        currently implemented.
+        implemented: any value other than None raises a
+        NotImplementedError. Use ``VARResults.reorder`` to change the order.
+
+        .. versionchanged:: 0.16.0
+
+           A value other than None raises. It was ignored.
     svar : bool, optional
         Flag indicating whether the model is a structural VAR. The
         default is False.
@@ -78,6 +83,11 @@ class BaseIRAnalysis:
     """
 
     def __init__(self, model, P=None, periods=10, order=None, svar=False, vecm=False):
+        if order is not None:
+            raise NotImplementedError(
+                "order is not implemented, it must be None. Use VARResults.reorder "
+                "to change the order of the variables."
+            )
         self.model = model
         self.periods = periods
         self.neqs, self.lags, self.T = model.neqs, model.k_ar, model.nobs
@@ -543,7 +553,12 @@ class IRAnalysis(BaseIRAnalysis):
         default is 10.
     order : sequence, optional
         Alternate variable order for the Cholesky decomposition. Not
-        currently implemented.
+        implemented: any value other than None raises a
+        NotImplementedError. Use ``VARResults.reorder`` to change the order.
+
+        .. versionchanged:: 0.16.0
+
+           A value other than None raises. It was ignored.
     svar : bool, optional
         Flag indicating whether the model is a structural VAR. The
         default is False.
