@@ -2205,7 +2205,7 @@ class NonequivalencePoissonResult(LimitedIterationMixin[float]):
         Test statistic of the one-sided test that has the smaller pvalue.
     pvalue : float, ndarray, Series or DataFrame
         p-value of the non-equivalence test, ``2 * min(pvalue_low,
-        pvalue_upp)``.
+        pvalue_upp)``, at most 1.
     method : str
         Method used to compute the underlying one-sided tests.
     results_larger : PoissonTest2indepResult
@@ -2314,7 +2314,13 @@ def nonequivalence_poisson_2indep(
     two-sided test.
 
     The p-value is computed as `2 * min(pvalue_low, pvalue_upp)` in analogy to
-    two-sided equal-tail tests.
+    two-sided equal-tail tests, and is at most 1.
+
+    .. versionchanged:: 0.16.0
+
+       The p-value is at most 1. It was larger than 1, up to 2, if both
+       one-sided p-values were larger than 0.5, which is the case if the
+       estimated ratio is well inside the interval.
 
     In large samples the nominal size of the test will be below alpha.
 
@@ -2389,7 +2395,7 @@ def nonequivalence_poisson_2indep(
     # idx_min = 1 if tt2.pvalue < tt1.pvalue else 0: the statistic of the
     # one-sided test with the smaller p-value
     idx_min = np.asarray(pv2 < pv1, int)
-    pvalue = 2 * np.minimum(pv1, pv2)
+    pvalue = np.minimum(2 * np.minimum(pv1, pv2), 1)
     statistic = np.choose(idx_min, [stat1, stat2])
     res = NonequivalencePoissonResult(
         statistic=wrap(statistic),

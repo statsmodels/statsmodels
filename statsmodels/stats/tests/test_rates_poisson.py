@@ -1707,6 +1707,28 @@ class TestMethodsCompare2indep:
         assert_allclose(tst2.pvalue[1], tst1.pvalue, rtol=1e-12)
 
 
+@pytest.mark.parametrize(
+    "method", ["score", "wald", "sqrt", "exact-cond", "cond-midp", "etest-score"]
+)
+def test_nonequivalence_pvalue_at_most_one(method):
+    # Both one-sided p-values are larger than 0.5 if the estimated ratio is
+    # well inside the interval. Twice the smaller one was returned, up to 2.
+    res = nonequivalence_poisson_2indep(60, 500, 60, 500, 0.5, 2.0, method=method)
+    assert res.results_larger.pvalue > 0.99
+    assert res.results_smaller.pvalue > 0.99
+    assert res.pvalue == 1
+    # a p-value below 1 is twice the smaller one-sided p-value, as before
+    res = nonequivalence_poisson_2indep(60, 500, 20, 500, 0.8, 1.25, method=method)
+    assert res.pvalue < 0.001
+    assert_allclose(res.pvalue, 2 * res.results_smaller.pvalue, rtol=1e-14)
+    # also for arrays
+    res = nonequivalence_poisson_2indep(
+        60, 500, np.array([60, 20]), 500, 0.8, 1.25, method="score"
+    )
+    assert res.pvalue[0] == 1
+    assert res.pvalue[1] < 0.001
+
+
 def test_y_grid_regression():
     y_grid = arange(1000)
 
