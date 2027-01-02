@@ -1,0 +1,2 @@
+- ``fvalue`` of ``RollingOLS`` and ``RollingWLS`` with a robust covariance no
+  longer raises ``TypeError`` if the constant is implicit. :pr:`13128`
