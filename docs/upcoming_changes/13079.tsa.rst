@@ -1,0 +1,2 @@
+- ``DeterministicProcess.out_of_sample`` no longer returns duplicated columns
+  when two terms have columns with the same name. :pr:`13079`
