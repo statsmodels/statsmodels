@@ -1,0 +1,3 @@
+- ``PoissonGMLE``, ``PoissonOffsetGMLE`` and ``PoissonZiGMLE`` work with counts
+  above 170. The log-likelihood was -inf, and ``fit`` returned the start
+  parameters. :pr:`13156`

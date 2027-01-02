@@ -25,14 +25,14 @@ Known issues:
 * need good start_params and their use in genericmle needs to be checked
   for consistency, set as attribute or method (called as attribute)
 * numerical hessian needs better scaling
-* check taking parts out of the loop, e.g., factorial(endog) could be
+* check taking parts out of the loop, e.g., gammaln(endog + 1) could be
   precalculated
 """
 import warnings
 
 import numpy as np
 from scipy import stats
-from scipy.special import factorial
+from scipy.special import gammaln
 
 from statsmodels.base.model import (
     GenericLikelihoodModel,
@@ -169,6 +169,14 @@ class PoissonGMLE(GenericLikelihoodModel):
         Inherited from `GenericLikelihoodModel`, not needed for this model.
     **kwds
         Extra keyword arguments passed to `GenericLikelihoodModel`.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The log-likelihood is finite for counts above 170. It was -inf,
+       because the factorial of `endog` overflowed, and `fit` returned the
+       start parameters.
     """
 
     results_class = PoissonGMLEResults
@@ -195,7 +203,7 @@ class PoissonGMLE(GenericLikelihoodModel):
         """
         XB = np.dot(self.exog, params)
         endog = self.endog
-        return np.exp(XB) - endog*XB + np.log(factorial(endog))
+        return np.exp(XB) - endog*XB + gammaln(endog + 1)
 
     def predict_distribution(self, exog=None, params=None):
         """
@@ -302,6 +310,14 @@ class PoissonOffsetGMLE(GenericLikelihoodModel):
         dropped. If 'raise', an error is raised. Default is 'none'.
     **kwds
         Extra keyword arguments passed to the model.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       The log-likelihood is finite for counts above 170. It was -inf,
+       because the factorial of `endog` overflowed, and `fit` returned the
+       start parameters.
     """
 
     def __init__(self, endog, exog=None, offset=None, missing="none", **kwds):
@@ -344,7 +360,7 @@ class PoissonOffsetGMLE(GenericLikelihoodModel):
 
         XB = self.offset + np.dot(self.exog, params)
         endog = self.endog
-        nloglik = np.exp(XB) - endog*XB + np.log(factorial(endog))
+        nloglik = np.exp(XB) - endog*XB + gammaln(endog + 1)
         return nloglik
 
 
@@ -385,6 +401,12 @@ class PoissonZiGMLE(GenericLikelihoodModel):
     inflation parameter ``zi``. An observation is an excess zero with
     probability :math:`1 / (1 + \\exp(zi))`, and otherwise Poisson
     distributed with mean :math:`\\exp(offset + x^{\\prime}\\beta)`.
+
+    .. versionchanged:: 0.16.0
+
+       The log-likelihood is finite for counts above 170. It was -inf,
+       because the factorial of `endog` overflowed, and `fit` returned the
+       start parameters.
     """
 
     def __init__(self, endog, exog=None, offset=None, missing="none", **kwds):
@@ -450,7 +472,7 @@ class PoissonZiGMLE(GenericLikelihoodModel):
         # print(np.shape(self.offset), self.exog.shape, beta.shape
         XB = self.offset + np.dot(self.exog, beta)
         endog = self.endog
-        nloglik = -np.log(1-gamm) + np.exp(XB) - endog*XB + np.log(factorial(endog))
+        nloglik = -np.log(1-gamm) + np.exp(XB) - endog*XB + gammaln(endog + 1)
         nloglik[endog == 0] = - np.log(gamm + np.exp(-nloglik[endog == 0]))
 
         return nloglik
