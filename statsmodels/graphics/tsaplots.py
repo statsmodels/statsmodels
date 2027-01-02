@@ -8,7 +8,12 @@ import numpy as np
 import pandas as pd
 
 from statsmodels.graphics import utils
-from statsmodels.tools._validation import array_like, bool_like, is_int_like
+from statsmodels.tools._validation import (
+    array_like,
+    bool_like,
+    int_like,
+    is_int_like,
+)
 from statsmodels.tools._validation.validation import _check_complex, _to_float
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tsa.stattools import acf, ccf, pacf, pccf
@@ -289,6 +294,18 @@ def plot_acf(
 
     lags, nlags, irregular = _prepare_data_corr_plot(x, lags, zero)
     vlines_kwargs = {} if vlines_kwargs is None else vlines_kwargs
+
+    # acf returns fewer values, with a FutureWarning, for lags that cannot be
+    # computed, which this plot cannot use
+    values = array_like(x, "x")
+    nobs = values.shape[0]
+    if missing == "drop":
+        nobs -= int(np.isnan(values).sum())
+    if nlags >= nobs:
+        raise ValueError(
+            "nlags must be smaller than the number of observations "
+            f"({nobs}), got {nlags}"
+        )
 
     acf_res = acf(
         x,
@@ -958,6 +975,33 @@ def seasonal_plot(grouped_x, xticklabels, ylabel=None, ax=None):
     return fig
 
 
+def _series_at_dates(x, dates, freq):
+    """
+    The values of x for the periods of dates, as a Series
+
+    The values of `x` are used in order. A longer or shorter Series with a
+    PeriodIndex that holds all of `dates` is deprecated, and its values at
+    `dates` are used, as 0.15.0 did.
+    """
+    index = pd.PeriodIndex(dates, freq=freq)
+    if (
+        isinstance(x, pd.Series)
+        and len(x) != len(index)
+        and isinstance(x.index, pd.PeriodIndex)
+        and x.index.is_unique
+        and index.isin(x.index).all()
+    ):
+        warnings.warn(
+            "x with a PeriodIndex and dates for a part of it is deprecated and "
+            "will raise a ValueError in statsmodels 0.18. The values of x at "
+            "dates are plotted. Pass x.loc[dates], or leave dates out.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        x = x.reindex(index)
+    return pd.Series(array_like(x, "x", ndim=1), index=index)
+
+
 def month_plot(x, dates=None, ylabel=None, ax=None, *, all_seasons=False):
     """
     Seasonal plot of monthly data
@@ -977,6 +1021,13 @@ def month_plot(x, dates=None, ylabel=None, ax=None, *, all_seasons=False):
            The index of a pandas object `x` is ignored. Its values were
            aligned on the dates, and were missing unless its index was a
            PeriodIndex of these dates.
+
+        .. deprecated:: 0.16.0
+
+           A Series with a monthly PeriodIndex that holds `dates` and more or
+           fewer values than `dates` gives a ``FutureWarning``, and its values
+           at `dates` are used. It will raise a ``ValueError`` in statsmodels
+           0.18.
     ylabel : str, optional
         The label for the y-axis. No label is drawn if not given.
 
@@ -1036,9 +1087,7 @@ def month_plot(x, dates=None, ylabel=None, ax=None, *, all_seasons=False):
         _check_period_index(x, freq="M")
         x = _check_complex(_to_float(x), "x")
     else:
-        x = pd.Series(
-            array_like(x, "x", ndim=1), index=pd.PeriodIndex(dates, freq="M")
-        )
+        x = _series_at_dates(x, dates, "M")
 
     # there's no zero month; only the months with observations are plotted
     # unless all_seasons is True
@@ -1069,6 +1118,13 @@ def quarter_plot(x, dates=None, ylabel=None, ax=None, *, all_seasons=False):
            The index of a pandas object `x` is ignored. Its values were
            aligned on the dates, and were missing unless its index was a
            PeriodIndex of these dates.
+
+        .. deprecated:: 0.16.0
+
+           A Series with a quarterly PeriodIndex that holds `dates` and more or
+           fewer values than `dates` gives a ``FutureWarning``, and its values
+           at `dates` are used. It will raise a ``ValueError`` in statsmodels
+           0.18.
     ylabel : str, optional
         The label for the y-axis. No label is drawn if not given.
 
@@ -1128,9 +1184,7 @@ def quarter_plot(x, dates=None, ylabel=None, ax=None, *, all_seasons=False):
         _check_period_index(x, freq="Q")
         x = _check_complex(_to_float(x), "x")
     else:
-        x = pd.Series(
-            array_like(x, "x", ndim=1), index=pd.PeriodIndex(dates, freq="Q")
-        )
+        x = _series_at_dates(x, dates, "Q")
 
     # only the quarters with observations are plotted unless all_seasons is
     # True
@@ -1251,6 +1305,12 @@ def seasonal_diagnostic_plot(x, period, subplots=None, labels=None, nrows=1, **k
            A NumPy integer or a float with an integral value is a number of
            subplots, and an ndarray or a list of NumPy integers selects
            periods. Bools raise a TypeError.
+
+        .. deprecated:: 0.16.0
+
+           True, and True or False in a list that also holds ints, give a
+           ``FutureWarning`` and are used as 1 and 0. They will raise a
+           ``TypeError`` in statsmodels 0.18.
     labels : sequence of str, optional
         Labels for the displayed period subplots.
     nrows : int, optional
@@ -1343,6 +1403,16 @@ def seasonal_diagnostic_plot(x, period, subplots=None, labels=None, nrows=1, **k
 
     if subplots is None:
         subplots = period
+
+    # 0.15.0 used True as 1, and True and False in a list of ints as 1 and 0.
+    # A list of bools only is not read as positions.
+    if subplots is True:
+        subplots = int_like(subplots, "subplots", bool_deprecated=True)
+    elif isinstance(subplots, list) and not all(isinstance(i, bool) for i in subplots):
+        subplots = [
+            int_like(i, "subplots", bool_deprecated=True) if isinstance(i, bool) else i
+            for i in subplots
+        ]
 
     if is_int_like(subplots):
         subplots = int(subplots)

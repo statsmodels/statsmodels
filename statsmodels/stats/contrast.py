@@ -7,6 +7,7 @@ import pandas as pd
 from scipy import stats
 from scipy.stats import f as fdist, t as student_t
 
+from statsmodels._deprecated_names import NO_PUBLIC_VALIDATION, deprecated_getattr
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.stats.multitest import multipletests
 from statsmodels.tools._decorators import _returns_python_scalars
@@ -17,6 +18,58 @@ from statsmodels.tools.sm_exceptions import (
     _stacklevel_outside_statsmodels,
 )
 from statsmodels.tools.tools import clean0, fullrank
+
+
+def _apply_flat(res, flat, method):
+    """
+    Shapes of a result with one statistic, as selected by the keyword flat
+
+    Parameters
+    ----------
+    res : ContrastResults
+        The results, with 1-d arrays of shape (1,). Changed in place.
+    flat : bool or None
+        True keeps these shapes. False and None give the shapes of
+        statsmodels 0.15: ``sd``, ``tvalue``, ``fvalue`` and ``statistic``
+        have shape (1, 1) and ``pvalue`` is a 0-d array. None also warns.
+    method : {"t_test", "wald_test"}
+        The method that the user called.
+
+    Returns
+    -------
+    ContrastResults
+        `res`.
+    """
+    if flat:
+        return res
+    for name in ("sd", "tvalue", "fvalue", "statistic"):
+        value = getattr(res, name, None)
+        if value is not None:
+            setattr(res, name, value.reshape(1, 1))
+    res.pvalue = res.pvalue.reshape(())
+    if flat is None:
+        if method == "t_test":
+            call = "t_test with a single restriction"
+            new = (
+                "sd, tvalue, statistic and pvalue will be 1-d arrays with one "
+                "element per restriction, shape (1,), instead of shape (1, 1) "
+                "and a 0-d pvalue"
+            )
+        else:
+            call = "wald_test with scalar=False"
+            new = (
+                "statistic and pvalue will be 1-d arrays with one element, "
+                "shape (1,), instead of shape (1, 1) and a 0-d pvalue"
+            )
+        warnings.warn(
+            f"The shapes of the results of {call} are deprecated. In "
+            f"statsmodels 0.18, {new}. Pass flat=True to get the new shapes "
+            "now, or flat=False to keep the old shapes until then without "
+            "this warning.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+    return res
 
 
 # TODO: should this be public if it's just a container?
@@ -143,15 +196,42 @@ class ContrastResults:
             The significance level for the confidence interval.
             ie., The default `alpha` = .05 returns a 95% confidence interval.
 
+            .. deprecated:: 0.16.0
+
+               A 1-d array of several `alpha` values gives a
+               ``FutureWarning`` and will raise a ``TypeError`` in statsmodels
+               0.18. `summary` and `summary_frame` do not accept it.
+
         Returns
         -------
         ci : ndarray, (k_constraints, 2)
             The array has the lower and the upper limit of the confidence
             interval in the columns.
         """
-        alpha = float_like(alpha, "alpha")
-        if not 0 < alpha < 1:
-            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        if (
+            isinstance(alpha, (np.ndarray, pd.Series))
+            and alpha.ndim == 1
+            and alpha.size > 1
+            and alpha.dtype.kind == "f"
+            and np.all((alpha > 0) & (alpha < 1))
+            # one interval per level, and no nan limits, as with df_denom=0
+            and np.ndim(self.effect) == 1
+            and len(self.effect) in (1, alpha.size)
+            and np.all(np.isfinite(self.effect) & np.isfinite(self.sd))
+            and np.all(np.isfinite(self.dist.ppf(alpha / 2, *self.dist_args)))
+        ):
+            warnings.warn(
+                "An array of alpha values is deprecated and will raise a "
+                "TypeError in statsmodels 0.18. The values are broadcast "
+                "against the constraints. Call conf_int once for each alpha.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            alpha = np.asarray(alpha)
+        else:
+            alpha = float_like(alpha, "alpha")
+            if not 0 < alpha < 1:
+                raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
         if self.effect is not None:
             # confidence intervals
@@ -215,7 +295,8 @@ class ContrastResults:
                     self.sd,
                     self.statistic,
                     pvalues,
-                    self.conf_int(alpha),
+                    # one level only, the table has one pair of limits
+                    self.conf_int(float_like(alpha, "alpha")),
                 ),
                 xname=xname,
                 use_t=use_t,
@@ -266,7 +347,7 @@ class ContrastResults:
                     self.sd,
                     self.statistic,
                     self.pvalue,
-                    self.conf_int(alpha),
+                    self.conf_int(float_like(alpha, "alpha")),
                 ),
                 xname=xname,
                 use_t=use_t,
@@ -705,7 +786,8 @@ def t_test_multi(
         for multiplicity corrected p-values and boolean indicator for whether
         the Null hypothesis is rejected.
     """
-    tt = result.t_test(contrasts)
+    # the same table and p-values for both shapes, flat=True does not warn
+    tt = result.t_test(contrasts, flat=True)
     res_df = tt.summary_frame(xname=contrast_names)
 
     if type(method) is not list:
@@ -1119,3 +1201,15 @@ def wald_test_noncent_generic(
     else:
         nc = diff / np.sqrt(np.diag(cov_c))
     return nc
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "string_like": (
+            "statsmodels.tools._validation.validation:string_like",
+            NO_PUBLIC_VALIDATION,
+        ),
+    },
+)

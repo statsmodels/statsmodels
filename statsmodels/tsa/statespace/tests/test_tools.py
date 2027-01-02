@@ -5,6 +5,9 @@ Author: Chad Fulton
 License: Simplified-BSD
 """
 
+import datetime as dt
+from decimal import Decimal
+from fractions import Fraction
 from types import SimpleNamespace
 
 import numpy as np
@@ -1287,11 +1290,83 @@ def test_companion_matrix_int_like_size(size):
     assert_equal(tools.companion_matrix(size), np.eye(3, k=1))
 
 
-@pytest.mark.parametrize("size", [True, np.True_], ids=["True", "np.True_"])
+@pytest.mark.parametrize("size", [True, False])
 def test_companion_matrix_bool_size(size):
-    # A bool is not a size: True was the size 1
+    # A bool is not a size, but True was the size 1 and False the size 0
+    with pytest.warns(FutureWarning, match="A bool polynomial is deprecated"):
+        actual = tools.companion_matrix(size)
+    assert_equal(actual, tools.companion_matrix(int(size)))
+
+
+def test_companion_matrix_numpy_bool_size():
+    # np.True_ was never accepted
     with pytest.raises(TypeError):
-        tools.companion_matrix(size)
+        tools.companion_matrix(np.True_)
+
+
+@pytest.mark.parametrize("make", [list, np.array], ids=["list", "array"])
+@pytest.mark.parametrize("cls", [dt.date, dt.datetime])
+@pytest.mark.parametrize("seasonal", [None, 1])
+def test_diff_datetime_objects(make, cls, seasonal):
+    # The differences of dates are timedelta objects
+    dates = [cls(2020, 1, 1), cls(2020, 1, 3), cls(2020, 1, 8)]
+    expected = [dt.timedelta(days=2), dt.timedelta(days=5)]
+    if seasonal is not None:
+        expected = [dt.timedelta(days=3)]
+    with pytest.warns(FutureWarning, match="Differencing datetime objects"):
+        actual = tools.diff(make(dates), 1, seasonal)
+    assert list(actual) == expected
+
+
+@pytest.mark.parametrize(
+    "trend, equivalent",
+    [
+        ([[1], [1]], [1, 1]),
+        (((1,), (0,), (1,)), [1, 0, 1]),
+        ([[2.5]], [1]),
+    ],
+)
+def test_prepare_trend_spec_column(trend, equivalent):
+    expected = tools.prepare_trend_spec(equivalent)
+    with pytest.warns(FutureWarning, match="two-dimensional trend"):
+        actual = tools.prepare_trend_spec(trend)
+    assert_equal(actual[0], expected[0])
+    assert actual[1] == expected[1]
+
+
+@pytest.mark.parametrize(
+    "trend",
+    [
+        [Fraction(1), Fraction(0), Fraction(1, 2)],
+        (Decimal(1), Decimal(-1), Decimal("0.5")),
+        [Fraction(1), 0, 2.0],
+    ],
+    ids=["Fraction", "Decimal", "mixed"],
+)
+def test_prepare_trend_spec_object_numbers(trend):
+    expected = tools.prepare_trend_spec([float(v) for v in trend])
+    with pytest.warns(FutureWarning, match="object dtype"):
+        actual = tools.prepare_trend_spec(trend)
+    assert_equal(actual[0], expected[0])
+    assert actual[1] == expected[1]
+
+
+@pytest.mark.filterwarnings("ignore::FutureWarning")
+@pytest.mark.parametrize(
+    "trend",
+    [
+        [[1], [np.nan]],
+        [["c"], ["t"]],
+        [Fraction(1), None],
+        [Decimal("NaN"), 1],
+        np.array([[1], [1]]),
+        np.array([1, 1], dtype=object),
+    ],
+    ids=["nan", "str", "None", "Decimal nan", "2d array", "object array"],
+)
+def test_prepare_trend_spec_still_invalid(trend):
+    with pytest.raises(ValueError, match="Valid trend inputs are"):
+        tools.prepare_trend_spec(trend)
 
 
 @pytest.mark.parametrize("use_list", [False, True])

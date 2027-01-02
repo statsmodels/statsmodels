@@ -2040,6 +2040,15 @@ def test_zi_missing_exog_infl_without_dropped_rows():
         sm.ZeroInflatedPoisson.from_formula("y ~ x", data, exog_infl=exog_infl[:-1])
 
 
+def test_zi_unknown_missing_with_nan_raises():
+    # the nan is only in exog_infl
+    data = _zi_missing_data().dropna(subset=["y", "x"])
+    with pytest.raises(ValueError, match="missing must be one of"):
+        sm.ZeroInflatedPoisson(
+            data["y"], data[["const", "x"]], exog_infl=data[["z"]], missing="Drop"
+        )
+
+
 def test_zi_missing_raise():
     data = _zi_missing_data().dropna(subset=["y", "x"])
     with pytest.raises(MissingDataError, match="NaNs were encountered"):

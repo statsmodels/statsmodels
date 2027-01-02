@@ -2493,6 +2493,32 @@ def test_quarter_string_key_without_dates(index, key):
         tsa_model.get_index_loc(key, index)
 
 
+@pytest.mark.parametrize(
+    "freq, key, date",
+    [
+        ("YE-DEC", "1990Q1", "1990-12-31"),
+        ("YE-DEC", "1992Q2", "1992-12-31"),
+        # The fiscal year that ends in June 1991 holds the third quarter of 1990
+        ("YE-JUN", "1990Q3", "1991-06-30"),
+        ("BYE-DEC", "1991Q3", "1991-12-31"),
+    ],
+)
+def test_quarter_string_key_year_end_deprecated(freq, key, date):
+    # With year-end dates, a quarter without a date is the date of the year
+    # that contains it
+    index = pd.date_range("1988-01-01", periods=10, freq=freq)
+    rng = np.random.default_rng(20261121)
+    res = AutoReg(pd.Series(rng.standard_normal(10), index=index), 1).fit()
+    loc = index.get_loc(date)
+    match = "date of the year that contains it"
+    with pytest.warns(FutureWarning, match=match):
+        pred = res.predict(start=key, end=9)
+    pd.testing.assert_series_equal(pred, res.predict(start=loc, end=9))
+    with pytest.warns(FutureWarning, match=match):
+        pred = res.predict(start=1, end=key)
+    pd.testing.assert_series_equal(pred, res.predict(start=1, end=loc))
+
+
 def test_quarter_string_keys_autoreg():
     from statsmodels.tsa.ar_model import AutoReg
 

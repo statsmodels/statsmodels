@@ -18,6 +18,7 @@ import warnings
 import numpy as np
 from scipy import stats
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base import gmm as _base_gmm
 from statsmodels.base.model import LikelihoodModel
 from statsmodels.regression import gmm as _regression_gmm
@@ -722,6 +723,18 @@ def maxabs(x):
     return _base_gmm._maxabs(x)
 
 
+# Names that statsmodels 0.15 had, deprecated until 0.18
+_removed_name = deprecated_getattr(
+    __name__,
+    {
+        "LikelihoodModelResults": "statsmodels.base.model:LikelihoodModelResults",
+        "Model": "statsmodels.base.model:Model",
+        "approx_fprime": "statsmodels.tools.numdiff:approx_fprime",
+        "smcov": "statsmodels.stats.sandwich_covariance",
+    },
+)
+
+
 def __getattr__(name):
     if name in _MOVED:
         new_path = _MOVED[name].__name__
@@ -742,4 +755,4 @@ def __getattr__(name):
             stacklevel=_stacklevel_outside_statsmodels(),
         )
         return _base_gmm._results_class_dict
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return _removed_name(name)

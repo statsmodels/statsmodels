@@ -58,8 +58,9 @@ def _assert_same_plot(result, expected, nullable_dtype):
 def test_functional_boxplots(close_figures, nullable_dtype, func):
     data = pd.DataFrame(_ints(0, (20, 6)))
     data.iloc[[2, 7], [1, 4]] = np.nan
-    expected = func(data)
-    result = func(data.astype(nullable_dtype))
+    kwargs = {"factor": 1.5} if func is fboxplot else {}
+    expected = func(data, **kwargs)
+    result = func(data.astype(nullable_dtype), **kwargs)
     if func is fboxplot:
         for res, exp in zip(result[1:], expected[1:], strict=True):
             assert_allclose(res, exp, rtol=1e-12)

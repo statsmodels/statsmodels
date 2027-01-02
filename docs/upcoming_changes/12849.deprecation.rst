@@ -1,0 +1,3 @@
+- Passing ``missing=None`` to a model is deprecated. It is read as
+  ``missing="none"``, as before, with a ``FutureWarning``, and will raise a
+  ``TypeError`` in statsmodels 0.18. :pr:`12849`

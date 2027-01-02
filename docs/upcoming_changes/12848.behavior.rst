@@ -1,0 +1,4 @@
+- The confidence interval in ``CompareMeans.summary`` is that of ``mean1 -
+  mean2 - value``, as the coefficient in the same row. With a nonzero ``value``
+  the table showed the interval of ``mean1 - mean2``, so the printed limits are
+  now lower by ``value``. :pr:`12848`

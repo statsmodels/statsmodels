@@ -1,5 +1,6 @@
 from statsmodels.compat.pandas import PD_LT_3, PD_LT_3_1_0
 
+from collections import UserDict
 import copy
 import itertools
 from pathlib import Path
@@ -253,6 +254,20 @@ class TestMICEData:
         with pytest.raises(ValueError, match=match):
             imp_data.set_imputer("x1", perturbation_method=method)
         assert imp_data.perturbation_method["x1"] == "gaussian"
+
+    def test_unknown_perturbation_method_not_imputed(self):
+        # The method of a variable without missing values is never used
+        df = gendat()
+        df["x3"] = df["x3"].fillna(0.0)
+        expected = mice.MICEData(df, rng=np.random.default_rng(9))
+        expected.update_all(2)
+        imp_data = mice.MICEData(df, rng=np.random.default_rng(9))
+        with pytest.warns(FutureWarning, match="no missing values") as record:
+            imp_data.set_imputer("x3", perturbation_method="none")
+        assert record[0].filename == __file__
+        assert imp_data.perturbation_method["x3"] == "gaussian"
+        imp_data.update_all(2)
+        pd.testing.assert_frame_equal(imp_data.data, expected.data)
 
     @pytest.mark.parametrize(
         "default, method",
@@ -855,6 +870,26 @@ class TestMICEData:
             assert isinstance(patch, Polygon)
             assert len(np.unique(patch.get_xy()[:, 0])) == bins + 1
 
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    @pytest.mark.parametrize(
+        "name", ["imp_hist_args", "obs_hist_args", "all_hist_args"]
+    )
+    def test_plot_imputed_hist_args_mapping_deprecated(self, name, close_figures):
+        imp_data = mice.MICEData(gendat(), rng=np.random.default_rng(15))
+        imp_data.update_all()
+        position = ["imp_hist_args", "obs_hist_args", "all_hist_args"].index(name)
+        args = UserDict(bins=7)
+        fig, ax = plt.subplots()
+        with pytest.warns(FutureWarning, match=f"{name} that is a Mapping") as rec:
+            imp_data.plot_imputed_hist("x1", ax=ax, **{name: args})
+        assert rec[0].filename == __file__
+        assert dict(args) == {"bins": 7}
+        _, ax2 = plt.subplots()
+        imp_data.plot_imputed_hist("x1", ax=ax2, **{name: {"bins": 7}})
+        patch, expected = ax.patches[position], ax2.patches[position]
+        assert_allclose(patch.get_xy(), expected.get_xy(), rtol=1e-12)
+
     def test_plot_imputed_hist_args_invalid(self):
         imp_data = mice.MICEData(gendat(), rng=np.random.default_rng(15))
         with pytest.raises(TypeError, match="obs_hist_args must be a dict"):
@@ -1092,7 +1127,7 @@ class TestMICE:
         dfcom = "57" if complete_df else "inf"
         datasets = results_barnard_rubin.imputed_datasets()
         r = _pooled_ols(datasets, use_t=True, complete_df=complete_df)
-        t = r.t_test(hypothesis)
+        t = r.t_test(hypothesis, flat=True)
         assert t.distribution == "t"
         assert_allclose(t.effect, [expected["effect"]], rtol=1e-10)
         assert_allclose(t.sd, [expected["sd"]], rtol=1e-10)
@@ -1182,8 +1217,8 @@ class TestMICE:
         assert_allclose(t.pvalue, r.pvalues, rtol=1e-12)
         z = expected["tvalue"]
         for t in (
-            r.t_test("Intercept - x1 = 1"),
-            r_t.t_test("Intercept - x1 = 1", use_t=False),
+            r.t_test("Intercept - x1 = 1", flat=True),
+            r_t.t_test("Intercept - x1 = 1", use_t=False, flat=True),
         ):
             assert t.distribution == "norm"
             assert_allclose(t.effect, [expected["effect"]], rtol=1e-10)
@@ -1204,6 +1239,28 @@ class TestMICE:
             assert w.df_denom == 2
             assert_allclose(w.pvalue, stats.chi2.sf(stat, 2), rtol=1e-9)
 
+    @pytest.mark.parametrize("use_t", [True, False])
+    def test_MICE_tests_flat(self, use_t):
+        # the shapes of 0.15 by default, with a warning
+        datasets = results_barnard_rubin.imputed_datasets()
+        r = _pooled_ols(datasets, use_t=use_t)
+        with pytest.warns(FutureWarning, match="t_test with a single") as record:
+            old = r.t_test("x1 = 0")
+        assert record[0].filename == __file__
+        new = r.t_test("x1 = 0", flat=True)
+        assert old.sd.shape == old.tvalue.shape == (1, 1)
+        assert new.sd.shape == new.tvalue.shape == (1,)
+        assert old.pvalue.shape == ()
+        assert new.pvalue.shape == (1,)
+        assert_allclose(old.pvalue, new.pvalue[0], rtol=1e-12)
+        with pytest.warns(FutureWarning, match="wald_test with scalar=False"):
+            old = r.wald_test("x1 = 0", scalar=False)
+        new = r.wald_test("x1 = 0", scalar=False, flat=True)
+        assert old.statistic.shape == (1, 1)
+        assert new.statistic.shape == (1,)
+        assert old.pvalue.shape == ()
+        assert_allclose(old.statistic, [new.statistic], rtol=1e-12)
+
     def test_MICE_wald_test_options(self):
         # cov_p, invcov, df_constraints and scalar with the chi-square
         # distribution, cov_p of t_test with the normal distribution
@@ -1222,10 +1279,10 @@ class TestMICE:
         assert_allclose(w.pvalue, stats.chi2.sf(stat, 3), rtol=1e-9)
         assert isinstance(r.wald_test(r_matrix).statistic, float)
         assert isinstance(r.wald_test(r_matrix, use_f=True).fvalue, float)
-        w = r.wald_test(r_matrix, scalar=False)
+        w = r.wald_test(r_matrix, scalar=False, flat=True)
         assert w.statistic.shape == w.pvalue.shape == (1,)
         assert_allclose(w.statistic, [stat], rtol=1e-10)
-        w = r.wald_test(r_matrix, use_f=True, scalar=False)
+        w = r.wald_test(r_matrix, use_f=True, scalar=False, flat=True)
         assert w.fvalue.shape == w.pvalue.shape == (1,)
         assert_allclose(w.fvalue, [res.d1["x1 = 0, x2 = 0"]["F"]], rtol=1e-10)
         t = r.t_test(r_matrix, cov_p=2 * cov)

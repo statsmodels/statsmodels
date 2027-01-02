@@ -528,6 +528,58 @@ def _marker_xy(ax):
     return np.array([m.get_xydata()[0] for m in ax.lines if m.get_linestyle() == "None"])
 
 
+def _dict_order(kind, values):
+    mapping = dict(zip(values, range(len(values)), strict=True))
+    return {
+        "dict": mapping,
+        "keys": mapping.keys(),
+        "values": dict(enumerate(values)).values(),
+    }[kind]
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("kind", ["dict", "keys", "values"])
+def test_line_order_dict_deprecated(kind, close_figures):
+    fig, ax = plt.subplots()
+    with pytest.warns(FutureWarning, match="a view of a dict as line_order"):
+        dot_plot(
+            np.array([1.0, 2.0, 3.0, 4.0]),
+            lines=["A", "B", "C", "D"],
+            line_order=_dict_order(kind, ["C", "A"]),
+            ax=ax,
+        )
+    xy = _marker_xy(ax)
+    assert_allclose(xy[:, 0], [3, 1])
+    assert_allclose(xy[:, 1], [0.75, 0.25])
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("kind", ["dict", "keys", "values"])
+def test_section_order_dict_deprecated(kind, close_figures):
+    fig, ax = plt.subplots()
+    with pytest.warns(FutureWarning, match="a view of a dict as section_order"):
+        dot_plot(
+            np.array([1.0, 2.0, 3.0, 4.0]),
+            sections=["S1", "S1", "S2", "S2"],
+            section_order=_dict_order(kind, ["S2", "S1"]),
+            ax=ax,
+        )
+    xy = _marker_xy(ax)
+    assert_allclose(xy[:, 0], [3, 4, 1, 2])
+    assert np.all(np.diff(xy[:, 1]) < 0)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("name", ["section_order", "line_order"])
+def test_order_set_raises(name, close_figures):
+    # a set has no order, 0.15.0 drew it in the order of the hashes
+    with pytest.raises(TypeError, match="unhashable type: 'set'"):
+        dot_plot(np.array([1.0, 2.0]), **{name: {"A", "B"}})
+
+
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
 @pytest.mark.parametrize("dtype", ["uint8", "int8"])

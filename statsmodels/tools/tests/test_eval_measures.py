@@ -13,6 +13,7 @@ import pandas as pd
 import pytest
 
 from statsmodels import option_context
+from statsmodels.tools._testing import is_python_float
 from statsmodels.tools.eval_measures import (
     aic,
     aic_sigma,
@@ -141,8 +142,8 @@ ics_sig = [aic_sigma, aicc_sigma, bic_sigma, hqic_sigma]
 def test_ic_equivalence(ic, ic_sig):
     # consistency check
 
-    assert type(ic(np.array(2), 10, 2)) is float
-    assert type(ic_sig(np.array(2), 10, 2)) is float
+    assert is_python_float(ic(np.array(2), 10, 2))
+    assert is_python_float(ic_sig(np.array(2), 10, 2))
 
     assert_almost_equal(
         ic(-10.0 / 2.0 * np.log(2.0), 10, 2) / 10, ic_sig(2, 10, 2), decimal=14

@@ -1,0 +1,4 @@
+- ``linear_rainbow`` has the argument ``closest``. With ``use_distance=True``
+  and ``closest=True``, the center model uses the observations closest to the
+  centroid instead of the middle of the distances, which usually has more
+  power. :pr:`12873`

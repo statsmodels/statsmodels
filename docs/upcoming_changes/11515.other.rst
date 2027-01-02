@@ -1,3 +1,6 @@
 - ``dot_plot`` accepts any ``array_like`` for ``section_order``, ``line_order``
   and ``styles_order``. A Series drew an empty plot, and an array, a Series or
-  an Index as ``styles_order`` raised an error for stacked plots. :pr:`11515`
+  an Index as ``styles_order`` raised an error for stacked plots. A dict, or
+  the keys or values of a dict, as ``section_order`` or ``line_order`` gives a
+  ``FutureWarning`` and will raise in statsmodels 0.18. A set raises, as it
+  has no order. :pr:`11515`

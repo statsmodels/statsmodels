@@ -1,0 +1,6 @@
+- The standard errors of ``OrderedModel``, also of its marginal effects, of
+  ``TLinearModel`` and of other models that use numerical derivatives of the
+  log-likelihood are corrected for regressors with large values, such as an
+  income in dollars. They could be wrong by a large factor. This includes
+  subclasses of ``GenericLikelihoodModel`` and the conditional, truncated and
+  hurdle models. :pr:`12807`

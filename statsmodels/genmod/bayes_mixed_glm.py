@@ -47,6 +47,7 @@ within and between values of the `ident` array).  The model
 """
 
 
+from collections.abc import Mapping
 import warnings
 
 import numpy as np
@@ -108,6 +109,11 @@ _init_doc = r"""
         Array of covariates for the random part of the model.  A
         scipy.sparse array may be provided, or else the passed
         array will be converted to sparse internally.
+
+        .. deprecated:: 0.16.0
+
+           A one-dimensional sparse array, for a single random effect, is
+           deprecated and will raise a ValueError in 0.18.
     ident : array_like of int
         Array of integer labels showing which random terms (columns
         of `exog_vc`) have a common variance.  The variance components
@@ -325,6 +331,25 @@ def _scale_exog(exog):
     return (exog - shift) / scale, tmat
 
 
+def _deprecated_minim_opts(minim_opts):
+    """
+    A dict of options that have keys, but that are not a Mapping
+
+    Such options, for example a Series, were passed to scipy. Other values
+    are returned unchanged.
+    """
+    if isinstance(minim_opts, Mapping) or not hasattr(minim_opts, "keys"):
+        return minim_opts
+    warnings.warn(
+        "minim_opts that are not a dict or a Mapping are deprecated and will "
+        "raise a TypeError in statsmodels 0.18. They are converted to a dict. "
+        "Pass a dict.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
+    return {**minim_opts}
+
+
 class _BayesMixedGLM(base.Model):
     def __init__(
         self,
@@ -351,6 +376,20 @@ class _BayesMixedGLM(base.Model):
                 "exog_vc is required: the design matrix of the random effects, "
                 "one column per random effect"
             )
+        if (
+            sparse.issparse(exog_vc)
+            and exog_vc.ndim == 1
+            and ident is not None
+            and np.shape(ident) == (1,)
+        ):
+            warnings.warn(
+                "A 1-dim sparse exog_vc is deprecated and will raise a "
+                "ValueError in statsmodels 0.18. It is used as one column. Pass "
+                "a 2-dim array with one column.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            exog_vc = sparse.csr_array(exog_vc.toarray()[:, None])
         if not sparse.issparse(exog_vc):
             exog_vc = sparse.csr_array(array_like(exog_vc, "exog_vc", ndim=2))
         elif exog_vc.ndim != 2:
@@ -573,6 +612,11 @@ class _BayesMixedGLM(base.Model):
             parameter.  If using categorical (factor) variables to
             produce variance components, note that generally `0 + ...`
             should be used so that an intercept is not included.
+
+            .. deprecated:: 0.16.0
+
+               A Series, or another object with ``items`` that is not a
+               Mapping, is deprecated and will raise a TypeError in 0.18.
         data : DataFrame
             The data to which the formulas are applied.  Rows with a
             missing value in a variable of `formula` or of a formula in
@@ -612,6 +656,18 @@ class _BayesMixedGLM(base.Model):
         vcp_names = []
         j = 0
         vc_eval_env = get_matrices_eval_env(eval_env)
+        if not isinstance(vc_formulas, Mapping) and hasattr(vc_formulas, "items"):
+            # for example a Series, names that repeat cannot be in a dict
+            items = list(vc_formulas.items())
+            if len(dict(items)) == len(items):
+                warnings.warn(
+                    "vc_formulas that are not a dict or a Mapping are deprecated "
+                    "and will raise a TypeError in statsmodels 0.18. They are "
+                    "converted to a dict. Pass a dict.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+                vc_formulas = dict(items)
         vc_formulas = dict_like(vc_formulas, "vc_formulas", strict=False)
         if isinstance(data, pd.DataFrame):
             # Drop the rows with a missing value in any formula from all of
@@ -669,6 +725,11 @@ class _BayesMixedGLM(base.Model):
         minim_opts : dict, optional
             Options passed to scipy.optimize.minimize.
 
+            .. deprecated:: 0.16.0
+
+               Options with keys that are not a Mapping, such as a Series,
+               are deprecated and will raise a TypeError in 0.18.
+
         Returns
         -------
         BayesMixedGLMResults
@@ -692,6 +753,11 @@ class _BayesMixedGLM(base.Model):
             Optimization method for finding the posterior mode.
         minim_opts : dict, optional
             Options passed to scipy.minimize.
+
+            .. deprecated:: 0.16.0
+
+               Options with keys that are not a Mapping, such as a Series,
+               are deprecated and will raise a TypeError in 0.18.
         scale_fe : bool, optional
             If True, the non-constant columns of the fixed effects design
             matrix are scaled to unit variance, and centered if the design
@@ -725,6 +791,7 @@ class _BayesMixedGLM(base.Model):
             negative log posterior at the mode).
         """
 
+        minim_opts = _deprecated_minim_opts(minim_opts)
         minim_opts = dict_like(minim_opts, "minim_opts", optional=True, strict=False)
         scale_fe = bool_like(scale_fe, "scale_fe")
 
@@ -737,7 +804,7 @@ class _BayesMixedGLM(base.Model):
         rng = check_random_state(rng)
         start = self._get_start(rng)
 
-        from statsmodels.tools.numdiff import approx_fprime
+        from statsmodels.tools.numdiff import _loglike_epsilon, approx_fprime
 
         # Fit with the scaled design matrix, and restore the original one
         # also if the fit raises
@@ -755,7 +822,8 @@ class _BayesMixedGLM(base.Model):
                     stacklevel=_stacklevel_outside_statsmodels(),
                 )
 
-            hess = approx_fprime(r.x, grad)
+            epsilon = _loglike_epsilon(r.x, 2, self.logposterior, self.exog)
+            hess = approx_fprime(r.x, grad, epsilon=epsilon)
             cov = np.linalg.inv(hess)
         finally:
             if scale_fe:
@@ -1055,6 +1123,11 @@ class _VariationalBayesMixedGLM:
             Algorithm for scipy.minimize
         minim_opts : dict, optional
             Options passed to scipy.minimize
+
+            .. deprecated:: 0.16.0
+
+               Options with keys that are not a Mapping, such as a Series,
+               are deprecated and will raise a TypeError in 0.18.
         scale_fe : bool, optional
             If True, the non-constant columns of the fixed effects design
             matrix are scaled to unit variance, and centered if the design
@@ -1114,6 +1187,7 @@ class _VariationalBayesMixedGLM:
 
         mean = array_like(mean, "mean", ndim=1, optional=True)
         sd = array_like(sd, "sd", ndim=1, optional=True)
+        minim_opts = _deprecated_minim_opts(minim_opts)
         minim_opts = dict_like(minim_opts, "minim_opts", optional=True, strict=False)
         scale_fe = bool_like(scale_fe, "scale_fe")
         verbose = bool_like(verbose, "verbose")
@@ -1558,6 +1632,11 @@ class BinomialBayesMixedGLM(_VariationalBayesMixedGLM, _BayesMixedGLM):
             parameter.  If using categorical (factor) variables to
             produce variance components, note that generally `0 + ...`
             should be used so that an intercept is not included.
+
+            .. deprecated:: 0.16.0
+
+               A Series, or another object with ``items`` that is not a
+               Mapping, is deprecated and will raise a TypeError in 0.18.
         data : DataFrame
             The data to which the formulas are applied.  Rows with a
             missing value in a variable of `formula` or of a formula in
@@ -1753,6 +1832,11 @@ class PoissonBayesMixedGLM(_VariationalBayesMixedGLM, _BayesMixedGLM):
             parameter.  If using categorical (factor) variables to
             produce variance components, note that generally `0 + ...`
             should be used so that an intercept is not included.
+
+            .. deprecated:: 0.16.0
+
+               A Series, or another object with ``items`` that is not a
+               Mapping, is deprecated and will raise a TypeError in 0.18.
         data : DataFrame
             The data to which the formulas are applied.  Rows with a
             missing value in a variable of `formula` or of a formula in

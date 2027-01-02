@@ -1,0 +1,4 @@
+- ``summary_frame`` of ``get_prediction`` with ``which="prob"`` and
+  ``y_values`` has the ``y_values`` as index if ``average=True`` or if
+  ``exog`` has one row. It was the position of each value, and one row of a
+  DataFrame raised a ``ValueError``. :issue:`8016`, :pr:`12714`

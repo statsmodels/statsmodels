@@ -364,6 +364,18 @@ def test_save_load(data):
     assert type(res_unpickled) is type(res)
 
 
+@pytest.mark.parametrize("cls", [RollingOLS, RollingWLS])
+@pytest.mark.parametrize("name", ["rsquared", "rsquared_adj"])
+def test_rsquared_after_remove_data(cls, name):
+    y, x, _ = gen_data(250, 3, True, pandas=True)
+    expected = getattr(cls(y, x, window=100).fit(), name)
+    res = cls(y, x, window=100).fit()
+
+    res.remove_data()
+
+    assert_allclose(getattr(res, name), expected)
+
+
 def test_formula():
     y, x, w = gen_data(250, 3, True, pandas=True)
     fmla = "y ~ 1 + x0 + x1 + x2"

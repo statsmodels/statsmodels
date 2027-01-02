@@ -257,6 +257,20 @@ def test_invalid_options_raise(kwargs, error, match):
         RegressionFDR(y, x, kr.OLSEffects(), rng=rs, **kwargs)
 
 
+@pytest.mark.parametrize("method", ["Knockoff", "KNOCKOFF"])
+def test_method_other_case_warns(method):
+    rng = np.random.default_rng(2)
+    x = rng.standard_normal((60, 5))
+    y = x[:, 0] * 2 + x[:, 1] + rng.standard_normal(60)
+    expected = RegressionFDR(y, x, kr.CorrelationEffects(), rng=3)
+    with pytest.warns(FutureWarning, match="will raise a ValueError"):
+        res = RegressionFDR(
+            y, x, kr.CorrelationEffects(), method=method, rng=3
+        )
+    assert_allclose(res.stats, expected.stats)
+    assert_allclose(res.fdr, expected.fdr)
+
+
 @pytest.mark.parametrize("p", [49, 50])
 @pytest.mark.parametrize(
     "tester",

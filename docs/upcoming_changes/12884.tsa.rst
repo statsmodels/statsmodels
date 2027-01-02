@@ -1,0 +1,3 @@
+- ``acf``, ``pacf``, ``ccf`` and ``pccf`` returned infinite confidence
+  intervals, and ``plot_acf``, ``plot_pacf``, ``plot_ccf`` and ``plot_pccf``
+  drew no band, for ``alpha`` below about 1e-16. :pr:`12884`

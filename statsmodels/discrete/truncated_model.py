@@ -12,6 +12,7 @@ import numpy as np
 from scipy import optimize
 from scipy.linalg import block_diag
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.elastic_net import _match_alpha
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
@@ -43,7 +44,11 @@ from statsmodels.tools._validation import (
     int_like,
     string_like,
 )
-from statsmodels.tools.numdiff import approx_fprime, approx_hess
+from statsmodels.tools.numdiff import (
+    _loglike_epsilon,
+    approx_fprime,
+    approx_hess,
+)
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 
@@ -118,9 +123,12 @@ class _CountFitMixin:
 
     def _hessian(self, params):
         if not self._nonnegative_alpha:
-            return approx_hess(params, self.loglike)
+            epsilon = _loglike_epsilon(params, 4, self.loglike, self.exog)
+            return approx_hess(params, self.loglike, epsilon=epsilon)
         # forward differences do not step to a negative alpha
-        hess = approx_fprime(np.asarray(params, dtype=float), self.score)
+        params = np.asarray(params, dtype=float)
+        epsilon = _loglike_epsilon(params, 2, self.loglike, self.exog)
+        hess = approx_fprime(params, self.score, epsilon=epsilon)
         return (hess + hess.T) / 2
 
 
@@ -688,6 +696,8 @@ class TruncatedLFNegativeBinomialP(TruncatedLFGeneric):
     """ + base._missing_param_doc,
        )
 
+    _nonnegative_alpha = True
+
     def __init__(self, endog, exog, offset=None, exposure=None,
                  truncation=0, p=2, missing="none", **kwargs):
         super().__init__(
@@ -1088,6 +1098,12 @@ class _RCensored(_RCensoredGeneric):
 
     """ + base._missing_param_doc,
        )
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if "_nonnegative_alpha" not in state:
+            # pickled by statsmodels 0.15, see __init__
+            self._nonnegative_alpha = self.model_main._nonnegative_alpha
 
     def __init__(self, endog, exog, model=Poisson,
                  distribution=truncatedpoisson, offset=None,
@@ -1502,7 +1518,7 @@ class HurdleCountModel(CountModel):
         """
         _validate_l1_method(method)
         if maxiter != "defined_by_method":
-            maxiter = int_like(maxiter, "maxiter")
+            maxiter = int_like(maxiter, "maxiter", bool_deprecated="numpy")
             if maxiter < 0:
                 raise ValueError("maxiter must be non-negative")
         full_output = bool_like(full_output, "full_output")
@@ -1995,3 +2011,12 @@ class L1HurdleCountResultsWrapper(_DiscreteResultsWrapper):
 
 wrap.populate_wrapper(L1HurdleCountResultsWrapper,
                       L1HurdleCountResults)
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "lm": "statsmodels.regression.linear_model",
+    },
+)

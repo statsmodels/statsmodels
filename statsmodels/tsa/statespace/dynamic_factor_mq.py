@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 from scipy.linalg import LinAlgError, cho_factor, cho_solve
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.data import PandasData
 from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.iolib.summary import Summary
@@ -1430,7 +1431,9 @@ class DynamicFactorMQ(mlemodel.MLEModel):
         else:
             endog_names = [f"y{i + 1}" for i in range(endog.shape[1])]
 
-        self.k_endog_M = int_like(k_endog_monthly, "k_endog_monthly")
+        self.k_endog_M = int_like(
+            k_endog_monthly, "k_endog_monthly", bool_deprecated="numpy"
+        )
         self.k_endog_Q = endog.shape[1] - self.k_endog_M
 
         # Compute helper for handling factors / state indexing
@@ -4896,3 +4899,19 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
                 ix1 = ix2
 
         return summary
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "MONTH_END": (
+            "statsmodels.compat.pandas:_MONTH_END",
+            'Use the pandas alias "ME" instead.',
+        ),
+        "QUARTER_END": (
+            "statsmodels.compat.pandas:_QUARTER_END",
+            'Use the pandas alias "QE" instead.',
+        ),
+    },
+)

@@ -1,0 +1,2 @@
+- ``gof_binning_discrete`` returns as ``histsupp`` the next representable
+  float above each bin edge instead of the edge plus 1e-8. :pr:`10555`

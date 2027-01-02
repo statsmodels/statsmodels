@@ -517,6 +517,45 @@ def test_sir_regularized_2d():
         assert_allclose(np.sum(s), d, atol=1e-1, rtol=1e-1)
 
 
+@pytest.mark.parametrize(
+    "penalty, value, projection",
+    [
+        (
+            0.3,
+            0.071001426774505,
+            [
+                [0.99104842271, -0.08992439692, 0.02799806154, 0.00107607559],
+                [-0.08992439692, 0.02756823438, 0.05497747589, 0.12529687471],
+                [0.02799806154, 0.05497747589, 0.17124521049, 0.37163675016],
+                [0.00107607559, 0.12529687471, 0.37163675016, 0.81013813242],
+            ],
+        ),
+    ],
+)
+@pytest.mark.parametrize("scale", [1.0, 3.0])
+def test_sir_regularized_2d_orthonormal(penalty, value, projection, scale):
+    # R optim over orthonormal matrices, 20 starts, of the objective function
+    data = load_star98().data
+    exog = data[["LOWINC", "PERASIAN", "PERBLACK", "PERHISP"]].to_numpy()
+    endog = (data["NABOVE"] / (data["NABOVE"] + data["NBELOW"])).to_numpy()
+    # the slices are not defined with ties, keep the first of tied values
+    keep = np.sort(np.unique(endog, return_index=True)[1])
+    endog, exog = endog[keep], exog[keep]
+    exog = (exog - exog.mean(0)) / exog.std(0, ddof=1)
+    pen_mat = penalty * 0.5 * np.array([[1, -2, 1, 0], [0, 1, -2, 1]])
+    model = SlicedInverseReg(endog, exog)
+    # the start is replaced by an orthonormal basis, its length does not matter
+    start = scale * np.eye(4)[:, :2]
+    res = model.fit_regularized(
+        2, pen_mat, slice_n=45, maxiter=5000, gtol=1e-6, start_params=start
+    )
+    params = np.asarray(res.params)
+    assert_allclose(params.T @ params, np.eye(2), atol=1e-10)
+    assert_allclose(model._regularized_objective(params.ravel()), value, rtol=1e-9)
+    # atol: the gradient at convergence is up to 1e-6
+    assert_allclose(params @ params.T, projection, atol=1e-4)
+
+
 @pytest.mark.parametrize("bc", [True, np.True_, 1, False, np.False_, 0])
 def test_save_bc_bool_like(bc):
     # Only bc=True selected the bias-corrected method; np.True_ and 1 were

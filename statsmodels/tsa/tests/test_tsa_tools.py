@@ -731,10 +731,23 @@ class TestDetrend:
         assert_array_almost_equal(tools.detrend(data, order=0), [-2, -1, 0, 1, 2])
 
     def test_detrend_negative_order(self):
-        # a negative order used to build an empty vander matrix and silently
-        # return the input unchanged
+        # a negative order used to build an empty vander matrix
         with pytest.raises(ValueError, match="non-negative"):
-            tools.detrend(self.data_1d, order=-1)
+            tools.detrend(self.data_1d, order=-2)
+
+    @pytest.mark.parametrize("pandas", [False, True])
+    @pytest.mark.parametrize("ndim, axis", [(1, 0), (2, 0), (2, 1)])
+    def test_detrend_order_minus_one(self, ndim, axis, pandas):
+        # a trend with no terms leaves the data as it is
+        x = np.array([[3.0, 1.0], [np.nan, 4.0], [1.0, 5.0]])
+        if ndim == 1:
+            x = x[:, 0]
+        if pandas:
+            x = pd.Series(x) if ndim == 1 else pd.DataFrame(x)
+        with pytest.warns(FutureWarning, match="order=-1 is deprecated"):
+            res = tools.detrend(x, order=-1, axis=axis)
+        assert type(res) is type(x)
+        assert_array_equal(np.asarray(res), np.asarray(x))
 
     def test_detrend_2d(self):
         data = self.data_2d
@@ -1456,3 +1469,13 @@ def test_add_lag_bool_float_col(col, use_pandas):
     else:
         with pytest.raises(TypeError, match="col can only be a label"):
             tools.add_lag(x, col, 2)
+
+
+def test_lagmat_bool_maxlag():
+    # statsmodels 0.15 rejected a bool maxlag, but used np.True_ as 1
+    x = np.arange(1.0, 6.0)
+    with pytest.warns(FutureWarning, match="maxlag of type bool"):
+        res = tools.lagmat(x, np.True_)
+    assert_allclose(res, tools.lagmat(x, 1), rtol=1e-15)
+    with pytest.raises(TypeError, match="maxlag must be integer_like"):
+        tools.lagmat(x, True)

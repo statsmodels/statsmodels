@@ -1,0 +1,8 @@
+- ``fit`` of :class:`~statsmodels.tsa.regime_switching.markov_regression.MarkovRegression`
+  and
+  :class:`~statsmodels.tsa.regime_switching.markov_autoregression.MarkovAutoregression`
+  without ``start_params`` also finds regimes that only last for one or two
+  periods, and no longer returns a solution with a lower log-likelihood than that
+  of the default start parameters after 20 EM iterations. Estimates change where
+  the log-likelihood is larger, and their regimes can be in another order.
+  :pr:`12828`
