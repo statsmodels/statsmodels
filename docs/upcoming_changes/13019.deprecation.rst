@@ -1,0 +1,4 @@
+- A value that is not a bool for ``is_sorted`` of ``fdrcorrection`` and
+  ``fdrcorrection_twostage``, or for the ``estimate_*`` flags of
+  ``NullDistribution``, is deprecated. It gives a FutureWarning and will raise
+  a TypeError in statsmodels 0.18. :pr:`13019`
