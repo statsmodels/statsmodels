@@ -2089,6 +2089,13 @@ def simulate_power_equivalence_oneway(
     trim_frac : float in [0, 0.5), optional
         Optional trimming for Anova with trimmed mean and winsorized
         variances, see `trim_frac` in `anova_oneway`.
+
+        .. versionchanged:: 0.16.0
+
+           With trimming, the test and `f_stat` use the number of observations
+           that remain, as `equivalence_oneway` does. All observations were
+           counted, which gave p-values that were too small.
+
     options_var : list of str, optional
         List of `use_var` options that are used in the loop over Monte
         Carlo replications. If None, then
@@ -2124,7 +2131,6 @@ def simulate_power_equivalence_oneway(
     else:
         stds = np.ones(len(means))
 
-    nobs_mean = nobs.mean()
     n_groups = len(nobs)
     res_mc = []
     f_mc = []
@@ -2148,17 +2154,19 @@ def simulate_power_equivalence_oneway(
             #                          welch_correction=welch)
             res0 = anova_oneway(samples, use_var=uv, trim_frac=trim_frac)
             f_stat = res0.statistic
+            # the observations that remain after trimming
+            nobs_t = res0.nobs_total
             res1 = equivalence_oneway_generic(
                 f_stat,
                 n_groups,
-                nobs.sum(),
+                nobs_t,
                 equiv_margin,
                 res0.df,
                 alpha=0.05,
                 margin_type=margin_type,
             )
             res_i.append(res1.pvalue)
-            es_wellek = f_stat * (n_groups - 1) / nobs_mean
+            es_wellek = f_stat * (n_groups - 1) / (nobs_t / n_groups)
             f_i.append(es_wellek)
             reject_i.append(res1.reject)
             other_i.extend([res1.crit_f, res1.crit_es, res1.power_zero])

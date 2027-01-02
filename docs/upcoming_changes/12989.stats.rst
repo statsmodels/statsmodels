@@ -1,0 +1,3 @@
+- ``simulate_power_equivalence_oneway`` with ``trim_frac > 0`` counts the
+  observations that remain after trimming, as ``equivalence_oneway`` does. The
+  simulated p-values were too small. :pr:`12989`
