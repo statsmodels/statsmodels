@@ -1,0 +1,2 @@
+- The docstrings of several functions in ``stats.proportion`` describe the
+  alternatives, methods and return values that the functions have. :pr:`12958`
