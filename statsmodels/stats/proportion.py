@@ -307,7 +307,7 @@ def proportion_confint(
     Returns
     -------
     ci_low, ci_upp : float, ndarray, Series or DataFrame
-        larger and smaller confidence level with coverage (approximately) 1-alpha.
+        lower and upper confidence limits with coverage (approximately) 1-alpha.
         When a pandas object is returned, then the index is taken from `count`.
         For DataFrames, columns are also taken from `count` when the output has
         the same number of columns. For one-sided intervals, the unbounded
@@ -1607,9 +1607,9 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
     """
     Perform a test that the probability of success is p
 
-    This is an exact, two-sided test of the null hypothesis
-    that the probability of success in a Bernoulli experiment
-    is `p`.
+    This is an exact test of the null hypothesis that the probability of
+    success in a Bernoulli experiment is `prop`, against a two-sided or a
+    one-sided alternative.
 
     Parameters
     ----------
@@ -2354,7 +2354,8 @@ def proportions_ztost(count, nobs, low, upp, prop_var="sample"):
         the number of trials or observations, with the same length as
         count.
     low, upp : float
-        equivalence interval low < prop1 - prop2 < upp
+        equivalence interval, low < prop < upp with one sample and
+        low < prop1 - prop2 < upp with two samples
     prop_var : str or float in (0, 1), optional
         prop_var determines which proportion is used for the calculation
         of the standard deviation of the proportion estimate
@@ -2640,9 +2641,8 @@ def proportions_chisquare_pairscontrol(
     Chisquare test of proportions for pairs of k samples compared to control
 
     Performs a chisquare test for proportions for pairwise comparisons with a
-    control (Dunnet's test). The control is assumed to be the first element
-    of ``count`` and ``nobs``. The alternative is two-sided, larger or
-    smaller.
+    control. The control is assumed to be the first element of ``count`` and
+    ``nobs``. The alternative is two-sided.
 
     Parameters
     ----------
@@ -2659,9 +2659,9 @@ def proportions_chisquare_pairscontrol(
         that is used as default in the results.
         It can be any method that is available in  ``multipletesting``.
         The default is Holm-Sidak 'hs'.
-    alternative : {'two-sided', 'smaller', 'larger'}, optional
-        alternative hypothesis, which can be two-sided or either one of the
-        one-sided tests.
+    alternative : {'two-sided'}, optional
+        alternative hypothesis, only the two-sided alternative is
+        implemented.
 
     Returns
     -------
@@ -2674,7 +2674,7 @@ def proportions_chisquare_pairscontrol(
     -----
     Yates continuity correction is not available.
 
-    ``value`` and ``alternative`` options are not yet implemented.
+    The ``value`` option and one-sided alternatives are not yet implemented.
 
     .. versionchanged:: 0.16.0
 
@@ -2769,6 +2769,7 @@ def confint_proportions_2indep(
         odds-ratio:
          - 'logit'
          - 'logit-adjusted' (default)
+         - 'logit-smoothed'
          - 'score'
 
         .. versionchanged:: 0.16.0
@@ -2827,6 +2828,9 @@ def confint_proportions_2indep(
 
     Status: experimental, API and defaults might still change.
         more ``methods`` will be added.
+
+    The "wald" and "agresti-caffo" limits of the difference are not truncated
+    to [-1, 1]. R's ``DescTools::BinomDiffCI`` truncates them.
 
     References
     ----------
@@ -3368,10 +3372,10 @@ def score_test_proportions_2indep(
         then equality of proportions under the Null is assumed,
         i.e., value=0 for 'diff' or value=1 for either rate or odds-ratio.
     compare : {"diff", "ratio", "odds-ratio", "or"}, optional
-        If compare is diff, then the confidence interval is for diff = p1 - p2.
-        If compare is ratio, then the confidence interval is for the risk ratio
+        If compare is diff, then the hypothesis test is for diff = p1 - p2.
+        If compare is ratio, then the hypothesis test is for the risk ratio
         defined by ratio = p1 / p2.
-        If compare is odds-ratio, then the confidence interval is for the
+        If compare is odds-ratio, then the hypothesis test is for the
         odds-ratio defined by or = p1 / (1 - p1) / (p2 / (1 - p2). "or" is
         an alias of "odds-ratio".
     alternative : {'two-sided', 'smaller', 'larger'}, optional
@@ -4344,7 +4348,10 @@ def power_proportions_2indep(
 
     The power is based on the normal distribution of the difference of the
     sample proportions, with the standard deviation ``std_null`` under the
-    null hypothesis and ``std_alt`` under the alternative.
+    null hypothesis and ``std_alt`` under the alternative. With
+    ``alternative="two-sided"`` the rejection regions of both tails are
+    included, as in R's ``power.prop.test`` with ``strict=TRUE``. By default,
+    R only includes one of them.
 
     If ``value`` is not zero, then ``std_null`` uses the proportions that
     maximize the likelihood under the constraint ``p1 - p2 = value`` when the
