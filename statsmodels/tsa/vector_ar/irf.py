@@ -140,6 +140,8 @@ class BaseIRAnalysis:
         # orthogonalized responses, and their P, inv(A) @ B, is not the
         # Cholesky factor that the orthogonalized covariances differentiate.
         svar = bool_like(svar, "svar", strict=True)
+        # only warns: the truth value that is used does not change
+        bool_like(orth, "orth")
         if svar and not self.svar:
             raise ValueError(
                 "svar=True requires the impulse response analysis of SVAR "
@@ -287,6 +289,7 @@ class BaseIRAnalysis:
             lower=False,
         )
 
+        plot_stderr = bool_like(plot_stderr, "plot_stderr")
         if not plot_stderr:
             stderr = None
         elif err_bands is not None:
@@ -476,6 +479,7 @@ class BaseIRAnalysis:
             # not available for a VECM, whose long-run effects can be infinite
             lr_effects = getattr(self, "lr_effects", None)
 
+        plot_stderr = bool_like(plot_stderr, "plot_stderr")
         if not plot_stderr:
             stderr = None
         elif err_bands is not None:

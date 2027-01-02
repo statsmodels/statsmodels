@@ -731,6 +731,19 @@ def test_svar_rank_condition():
         SVAR(y, svar_type="AB", A=A, B=B).fit(maxlags=1)
 
 
+@pytest.mark.parametrize("flag", ["override", "cum"])
+def test_svar_str_flags_deprecated(flag):
+    y = np.random.default_rng(871).standard_normal((100, 2))
+    model = SVAR(y, svar_type="A", A=np.array([[1, 0], ["E", 1]]))
+    if flag == "override":
+        with pytest.warns(FutureWarning, match="of type str is deprecated"):
+            model.fit(maxlags=1, override="False")
+    else:
+        res = model.fit(maxlags=1)
+        with pytest.warns(FutureWarning, match="of type str is deprecated"):
+            res.sirf_errband_mc(repl=3, steps=2, cum="False")
+
+
 def test_svar_override(capsys):
     data = _macro_data()
     res = SVAR(data, svar_type="AB", A=_UNIT_LOWER, B=_DIAG).fit(maxlags=3)
