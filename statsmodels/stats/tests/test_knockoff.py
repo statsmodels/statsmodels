@@ -238,6 +238,30 @@ def test_exog_one_dimensional():
 
 
 @pytest.mark.parametrize(
+    "tester",
+    [
+        kr.CorrelationEffects(),
+        kr.ForwardEffects(pursuit=False),
+        kr.ForwardEffects(pursuit=True),
+        kr.OLSEffects(),
+    ],
+)
+@pytest.mark.parametrize("container", [np.asarray, pd.DataFrame])
+def test_endog_column(tester, container):
+    # the statistics of a column endog were 2-d and threshold raised, or the
+    # statistics raised
+    rng = np.random.default_rng(2819)
+    x = rng.standard_normal((60, 5))
+    y = x[:, 0] * 2 + x[:, 1] + rng.standard_normal(60)
+    expected = RegressionFDR(y, x, tester, rng=3)
+    res = RegressionFDR(container(y[:, None]), x, tester, rng=3)
+    assert res.stats.shape == (5,)
+    assert_allclose(res.stats, expected.stats)
+    assert_allclose(res.fdr, expected.fdr)
+    assert res.threshold(0.5) == expected.threshold(0.5)
+
+
+@pytest.mark.parametrize(
     "kwargs, error, match",
     [
         ({"design_method": "equivariant"}, ValueError, "design_method must be"),
