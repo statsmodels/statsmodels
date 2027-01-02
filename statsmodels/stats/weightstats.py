@@ -37,7 +37,11 @@ import pandas as pd
 from statsmodels.stats._fast_dist import norm_cdf, norm_ppf, norm_sf, t_cdf, t_ppf, t_sf
 from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
 from statsmodels.tools._validation import array_like, match_by_labels, string_like
-from statsmodels.tools._validation.labels import _match_elementwise
+from statsmodels.tools._validation.labels import (
+    _PAIRED,
+    _inputs_paired,
+    _match_elementwise,
+)
 from statsmodels.tools._validation.validation import _check_complex, _to_float
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
@@ -105,6 +109,33 @@ def _match_weights(weights, data, names, func):
     return weights
 
 
+def _match_columns(columns, *values, names):
+    """
+    Pair hypothesized values with the columns of data by label or by position
+
+    `columns` are the columns of a DataFrame or None. A single value is used
+    for all columns, whatever its label. Returns the tuple of `values`.
+    """
+    if _PAIRED.get():
+        # the calling method has paired them
+        return values
+    matched = match_by_labels(
+        *(value if np.size(value) > 1 else None for value in values),
+        names=names,
+        reference=columns,
+        reference_name="the columns of the data",
+    ).arrays
+    return tuple(
+        value if match is None else match
+        for value, match in zip(values, matched, strict=True)
+    )
+
+
+def _columns(x1, x2):
+    """The columns of the first DataFrame of two samples, or None"""
+    return next((x.columns for x in (x1, x2) if isinstance(x, pd.DataFrame)), None)
+
+
 class DescrStatsW:
     """
     Descriptive statistics and tests with weights for case weights
@@ -140,6 +171,14 @@ class DescrStatsW:
 
     Notes
     -----
+    .. deprecated:: 0.16.0
+
+       Hypothesized values given to the tests as a Series are paired with the
+       columns of `data` by position, with a ``LabelMatchingWarning`` where
+       matching them by label would change the result. After statsmodels 0.18 is
+       released, they are matched by label, as now with the option
+       ``future.match_labels`` (see :ref:`labelled_inputs`).
+
     .. versionchanged:: 0.16.0
 
        Complex ``data`` or ``weights`` with a nonzero imaginary part is deprecated
@@ -630,6 +669,7 @@ class DescrStatsW:
            released.
         """
         value = _check_complex(value, "value")
+        (value,) = _match_columns(self._data_columns, value, names=["value"])
         alternative = _replace_alternative_alias(alternative)
         tstat = np.divide(np.subtract(self.mean, value), self.std_mean)
         dof = self.sum_weights - 1
@@ -687,13 +727,15 @@ class DescrStatsW:
         """
         low = _check_complex(low, "low")
         upp = _check_complex(upp, "upp")
+        low, upp = _match_columns(self._data_columns, low, upp, names=["low", "upp"])
         if np.any(np.asarray(low) >= np.asarray(upp)):
             # bounds may be vectorized per endpoint, so compare elementwise
             raise ValueError(
                 f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
             )
-        t1, pv1, df1 = self.ttest_mean(low, alternative="larger")
-        t2, pv2, df2 = self.ttest_mean(upp, alternative="smaller")
+        with _inputs_paired():
+            t1, pv1, df1 = self.ttest_mean(low, alternative="larger")
+            t2, pv2, df2 = self.ttest_mean(upp, alternative="smaller")
         return np.maximum(pv1, pv2), (t1, pv1, df1), (t2, pv2, df2)
 
     @_returns_python_scalars
@@ -762,6 +804,7 @@ class DescrStatsW:
         (2.581989, 0.009823)
         """
         value = _check_complex(value, "value")
+        (value,) = _match_columns(self._data_columns, value, names=["value"])
         alternative = _replace_alternative_alias(alternative)
         tstat = np.divide(np.subtract(self.mean, value), self.std_mean)
         # TODO: use outsourced
@@ -816,13 +859,15 @@ class DescrStatsW:
         """
         low = _check_complex(low, "low")
         upp = _check_complex(upp, "upp")
+        low, upp = _match_columns(self._data_columns, low, upp, names=["low", "upp"])
         if np.any(np.asarray(low) >= np.asarray(upp)):
             # bounds may be vectorized per endpoint, so compare elementwise
             raise ValueError(
                 f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
             )
-        t1, pv1 = self.ztest_mean(low, alternative="larger")
-        t2, pv2 = self.ztest_mean(upp, alternative="smaller")
+        with _inputs_paired():
+            t1, pv1 = self.ztest_mean(low, alternative="larger")
+            t2, pv2 = self.ztest_mean(upp, alternative="smaller")
         return np.maximum(pv1, pv2), (t1, pv1), (t2, pv2)
 
     def get_compare(self, other, weights=None):
@@ -1200,6 +1245,15 @@ class CompareMeans:
     The result for the statistical tests and the confidence interval are
     independent of the user specified ddof.
 
+    .. deprecated:: 0.16.0
+
+       Hypothesized values given to the tests as a Series are paired with the
+       columns of `d1` by position, with a ``LabelMatchingWarning`` where
+       matching them by label would change the result. After statsmodels 0.18 is
+       released, they are matched by label, as now with the option
+       ``future.match_labels`` (see :ref:`labelled_inputs`). The columns of `d1`
+       and `d2` are compared by position, whatever their labels.
+
     """
 
     def __init__(self, d1, d2):
@@ -1207,6 +1261,12 @@ class CompareMeans:
         self.d1 = d1
         self.d2 = d2
         # assume nobs is available
+
+    @property
+    def _columns(self):
+        """The labels of the compared columns, those of d1 if it has labels"""
+        columns = getattr(self.d1, "_data_columns", None)
+        return getattr(self.d2, "_data_columns", None) if columns is None else columns
 
     #        if not hasattr(self.d1, 'nobs'):
     #            d1.nobs1 = d1.sum_weights.astype(float)  # float just to make sure
@@ -1336,6 +1396,7 @@ class CompareMeans:
            statsmodels 0.18 is released.
         """
         value = _check_complex(value, "value")
+        (value,) = _match_columns(self._columns, value, names=["value"])
         value = array_like(value, "value", dtype=None, maxdim=1)
 
         d1 = self.d1
@@ -1501,6 +1562,7 @@ class CompareMeans:
            released.
         """
         value = _check_complex(value, "value")
+        (value,) = _match_columns(self._columns, value, names=["value"])
         d1 = self.d1
         d2 = self.d2
 
@@ -1556,6 +1618,7 @@ class CompareMeans:
            released.
         """
         value = _check_complex(value, "value")
+        (value,) = _match_columns(self._columns, value, names=["value"])
         d1 = self.d1
         d2 = self.d2
 
@@ -1730,13 +1793,15 @@ class CompareMeans:
         """
         low = _check_complex(low, "low")
         upp = _check_complex(upp, "upp")
+        low, upp = _match_columns(self._columns, low, upp, names=["low", "upp"])
         if np.any(np.asarray(low) >= np.asarray(upp)):
             # bounds may be vectorized per endpoint, so compare elementwise
             raise ValueError(
                 f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
             )
-        tt1 = self.ttest_ind(alternative="larger", usevar=usevar, value=low)
-        tt2 = self.ttest_ind(alternative="smaller", usevar=usevar, value=upp)
+        with _inputs_paired():
+            tt1 = self.ttest_ind(alternative="larger", usevar=usevar, value=low)
+            tt2 = self.ttest_ind(alternative="smaller", usevar=usevar, value=upp)
         # TODO: remove tuple return, use same as for function tost_ind
         return np.maximum(tt1[1], tt2[1]), (tt1, tt2)
 
@@ -1773,13 +1838,15 @@ class CompareMeans:
         """
         low = _check_complex(low, "low")
         upp = _check_complex(upp, "upp")
+        low, upp = _match_columns(self._columns, low, upp, names=["low", "upp"])
         if np.any(np.asarray(low) >= np.asarray(upp)):
             # bounds may be vectorized per endpoint, so compare elementwise
             raise ValueError(
                 f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
             )
-        tt1 = self.ztest_ind(alternative="larger", usevar=usevar, value=low)
-        tt2 = self.ztest_ind(alternative="smaller", usevar=usevar, value=upp)
+        with _inputs_paired():
+            tt1 = self.ztest_ind(alternative="larger", usevar=usevar, value=low)
+            tt2 = self.ztest_ind(alternative="smaller", usevar=usevar, value=upp)
         return np.maximum(tt1[1], tt2[1]), tt1, tt2
 
     # tost.__doc__ = tost_ind.__doc__
@@ -1957,6 +2024,8 @@ def ttost_ind(
             x1 = transform(x1)
             x2 = transform(x2)
         else:
+            # the columns are lost below
+            low, upp = _match_columns(_columns(x1, x2), low, upp, names=["low", "upp"])
             # for transforms like rankdata that will need both datasets
             # concatenate works for stacking 1d and 2d arrays
             xx = transform(np.concatenate((x1, x2), 0))
@@ -2034,6 +2103,7 @@ def ttost_paired(x1, x2, low, upp, transform=None, weights=None):
     """
     low = _check_complex(low, "low")
     upp = _check_complex(upp, "upp")
+    low, upp = _match_columns(_columns(x1, x2), low, upp, names=["low", "upp"])
     if np.any(np.asarray(low) >= np.asarray(upp)):
         # bounds may be vectorized per endpoint, so compare elementwise
         raise ValueError(
@@ -2134,6 +2204,7 @@ def ztest(
        released.
     """
     value = _check_complex(value, "value")
+    (value,) = _match_columns(_columns(x1, x2), value, names=["value"])
     # TODO: this should delegate to CompareMeans like ttest_ind
     #       However that does not implement ddof
 
@@ -2248,6 +2319,7 @@ def zconfint(
     """
     value = _check_complex(value, "value")
     alpha = _check_complex(alpha, "alpha")
+    (value,) = _match_columns(_columns(x1, x2), value, names=["value"])
     # usevar is not used, always pooled
     # mostly duplicate code from ztest
 
@@ -2329,17 +2401,19 @@ def ztost(x1, low, upp, x2=None, usevar="pooled", ddof=1.0):
     """
     low = _check_complex(low, "low")
     upp = _check_complex(upp, "upp")
+    low, upp = _match_columns(_columns(x1, x2), low, upp, names=["low", "upp"])
     if np.any(np.asarray(low) >= np.asarray(upp)):
         # bounds may be vectorized per endpoint, so compare elementwise
         raise ValueError(
             f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
         )
-    tt1 = ztest(
-        x1, x2, alternative="larger", usevar=usevar, value=low, ddof=ddof
-    )
-    tt2 = ztest(
-        x1, x2, alternative="smaller", usevar=usevar, value=upp, ddof=ddof
-    )
+    with _inputs_paired():
+        tt1 = ztest(
+            x1, x2, alternative="larger", usevar=usevar, value=low, ddof=ddof
+        )
+        tt2 = ztest(
+            x1, x2, alternative="smaller", usevar=usevar, value=upp, ddof=ddof
+        )
     return (
         np.maximum(tt1[1], tt2[1]),
         tt1,

@@ -1,0 +1,6 @@
+- The tests of ``DescrStatsW`` and ``CompareMeans``, and ``ttest_ind``,
+  ``ttost_ind``, ``ttost_paired``, ``ztest``, ``zconfint`` and ``ztost``, pair
+  hypothesized values in a Series with the columns of a DataFrame by position,
+  with a ``LabelMatchingWarning`` where matching by label would change the
+  result. They are matched by label with the option ``future.match_labels``,
+  and by default after 0.18 is released. :pr:`12979`
