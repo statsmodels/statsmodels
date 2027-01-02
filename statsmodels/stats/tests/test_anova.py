@@ -931,6 +931,28 @@ def test_type1_aliased_term(redundant, first, test):
     assert table.loc[alias, ["mean_sq", test, f"PR(>{test})"]].isna().all()
 
 
+@pytest.mark.parametrize("factors", [("B", "A"), ("A", "B")])
+def test_type1_interaction_order(factors):
+    # the formulaic engine raised for the interaction of factors that are not
+    # in alphabetical order
+    rng = np.random.default_rng(1)
+    data = pd.DataFrame(
+        {
+            "A": np.tile(["a1", "a2"], 12),
+            "B": np.repeat(["b1", "b2", "b3"], 8),
+            "y": rng.standard_normal(24),
+        }
+    )
+    first, second = (f"C({name}, Sum)" for name in factors)
+    res = ols(f"y ~ {first} * {second}", data=data).fit()
+    table = anova_lm(res, typ=1)
+    assert list(table.index) == [first, second, f"{first}:{second}", "Residual"]
+    # the design is balanced, so that the Type I and II tables agree
+    expected = anova_lm(res, typ=2)
+    np.testing.assert_allclose(table["sum_sq"], expected["sum_sq"], rtol=1e-10)
+    np.testing.assert_allclose(table["df"], expected["df"], rtol=1e-12)
+
+
 def test_type1_rank_zero():
     data = nested_data(label_within=False)
     data["zero"] = 0.0
