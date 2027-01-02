@@ -1,0 +1,2 @@
+- The FEVD of reordered VAR results labels the variables in the new order.
+  :pr:`13182`

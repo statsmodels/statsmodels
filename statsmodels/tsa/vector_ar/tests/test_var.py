@@ -3258,6 +3258,21 @@ def test_forecast_cov_invalid_method(bivariate_var_result):
         bivariate_var_result.forecast_cov(3, method="bad")
 
 
+@pytest.mark.thread_unsafe(reason="uses matplotlib")
+@pytest.mark.matplotlib
+def test_reorder_fevd_names(close_figures):
+    # The FEVD of reordered results is that of a fit to the columns in the new
+    # order, and so are the names of its variables
+    data = pd.DataFrame(get_macrodata())
+    order = ["realinv", "realgdp", "realcons"]
+    reordered = VAR(data).fit(2).reorder(order).fevd(5)
+    refit = VAR(data[order]).fit(2).fevd(5)
+    assert list(reordered.names) == order
+    assert_allclose(reordered.decomp, refit.decomp, rtol=1e-10, atol=1e-14)
+    titles = [ax.get_title() for ax in reordered.plot().axes]
+    assert titles == order
+
+
 def test_reorder_by_position():
     data = get_macrodata()
     res = VAR(data).fit(maxlags=2)
