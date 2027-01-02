@@ -1,0 +1,3 @@
+- ``GLM.get_distribution`` with ``scale=None``, the default, estimates the
+  scale at ``params``. It raised a ``TypeError`` for the ``Gamma``,
+  ``Gaussian`` and ``InverseGaussian`` families. :pr:`13058`
