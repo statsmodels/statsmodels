@@ -526,3 +526,20 @@ def test_no_interp2d():
     lf = TableDist(alpha, size, crit)
     assert_almost_equal(lf.crit(0.15, 5), lf.crit3(0.15, 5), decimal=3)
     assert 0 < lf.prob(0.30, 5) < 1
+
+
+def test_tabledist_rejects_invalid_grids():
+    with pytest.raises(ValueError, match="alpha must contain only finite"):
+        TableDist([0.01, np.nan, 0.1], [10, 20], [[1, 2, 3], [1, 2, 3]])
+    with pytest.raises(ValueError, match="size must contain only finite"):
+        TableDist([0.01, 0.1], [10, np.inf], [[1, 2], [1, 2]])
+    with pytest.raises(ValueError, match="at least two"):
+        TableDist([0.05], [1.0], [[1.0]])
+
+
+def test_tabledist_crit3_singleton_grid():
+    table = object.__new__(TableDist)
+    table.alpha = np.array([0.05])
+    table.size = np.array([1.0])
+    table.crit_table = np.array([[1.0]])
+    assert table.crit3(0.05, 1.0) == 1.0
