@@ -2363,6 +2363,22 @@ def _granger_wald_ols(y, lags, caused, causing):
 
 
 @pytest.mark.parametrize(
+    "method, args",
+    [
+        ("test_causality", ([0, 1],)),
+        ("test_causality", ([], 0)),
+        ("test_causality", (0, [])),
+        ("test_inst_causality", ([0, 1],)),
+        ("test_inst_causality", ([],)),
+    ],
+)
+def test_causality_without_restrictions_raises(bivariate_var_result, method, args):
+    # A test of no restrictions has no distribution
+    with pytest.raises(ValueError, match="contain"):
+        getattr(bivariate_var_result, method)(*args)
+
+
+@pytest.mark.parametrize(
     "caused, caused_ind, causing_ind",
     [
         (0, [0], [1, 2]),
