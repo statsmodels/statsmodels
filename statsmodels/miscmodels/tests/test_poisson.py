@@ -262,6 +262,31 @@ def test_poisson_offset_gmle_loglike(offset_kind):
         assert_allclose(mod.loglike(params), mod_gmle.loglike(params), rtol=1e-13)
 
 
+@pytest.mark.parametrize(
+    "model_class", [PoissonGMLE, PoissonOffsetGMLE, PoissonZiGMLE]
+)
+def test_poisson_gmle_large_counts(model_class):
+    # the factorial of counts above 170 overflows, so the loglike was -inf
+    rng = np.random.default_rng(72813)
+    exog = np.column_stack([np.ones(20), rng.standard_normal(20)])
+    endog = rng.poisson(np.exp(exog @ [5.0, 0.3])).astype(float)
+    endog[:3] = [171.0, 500.0, 0.0]
+    params = np.array([5.0, 0.3])
+    mean = np.exp(exog @ params)
+    # reference: scipy.stats.poisson, which works in logs
+    expected = stats.poisson.logpmf(endog, mean)
+    model = model_class(endog, exog)
+    if model_class is PoissonZiGMLE:
+        # the excess zero probability is 1 / (1 + exp(zi))
+        prob_infl = 1 / (1 + np.exp(1.0))
+        expected = expected + np.log1p(-prob_infl)
+        expected[endog == 0] = np.log(
+            prob_infl + (1 - prob_infl) * np.exp(-mean[endog == 0])
+        )
+        params = np.append(params, 1.0)
+    assert_allclose(model.loglikeobs(params), expected, rtol=1e-12)
+
+
 def _zero_inflated_poisson_data(rng, nobs, beta, zi, offset=None):
     exog = sm.add_constant(rng.standard_normal((nobs, len(beta) - 1)), prepend=False)
     linpred = exog @ beta if offset is None else offset + exog @ beta
