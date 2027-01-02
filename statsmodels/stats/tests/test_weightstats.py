@@ -1110,6 +1110,45 @@ class TestZTest:
             assert_allclose(ci, tc_conf_int, rtol=1e-10)
 
 
+def test_quantile_boolean_data():
+    # boolean data are 0 and 1. The midpoint of the two values was stored in a
+    # boolean array, so the median was True. Expected values are those of R 4.6.2
+    # quantile(c(0, 0, 1, 1), c(0.25, 0.5, 0.75), type=2)
+    data = np.array([False, False, True, True])
+    probs = [0.25, 0.5, 0.75]
+    result = DescrStatsW(data).quantile(probs, return_pandas=False)
+    assert_allclose(result, [0, 0.5, 1], rtol=1e-15)
+    result = DescrStatsW(list(data)).quantile(probs)
+    assert_allclose(result, [0, 0.5, 1], rtol=1e-15)
+
+
+@pytest.mark.parametrize("flag_dtype", ["bool", "boolean"])
+@pytest.mark.parametrize("y_dtype", ["float32", "float64", "int64", "Float64"])
+def test_descrstatsw_boolean_column(y_dtype, flag_dtype):
+    # a boolean column next to a numeric column gave an object array
+    flag = [False, True, False, True, True]
+    frame = pd.DataFrame({"y": [1, 2, 3, 4, 7], "flag": flag})
+    frame = frame.astype({"y": y_dtype, "flag": flag_dtype})
+    expected = DescrStatsW(
+        np.array([[1, 0], [2, 1], [3, 0], [4, 1], [7, 1]], dtype=float)
+    )
+    result = DescrStatsW(frame)
+    assert_allclose(result.mean, expected.mean, rtol=1e-15)
+    assert_allclose(result.std, expected.std, rtol=1e-15)
+    assert_allclose(result.cov, expected.cov, rtol=1e-15)
+    # statistic, p-value and degrees of freedom have different shapes
+    pairs = [
+        (result.ttest_mean(1), expected.ttest_mean(1)),
+        (
+            ttest_ind(frame, frame.iloc[1:]),
+            ttest_ind(expected.data, expected.data[1:]),
+        ),
+    ]
+    for res, exp in pairs:
+        for value, value_exp in zip(res, exp, strict=True):
+            assert_allclose(value, value_exp, rtol=1e-14)
+
+
 def test_weightstats_len_1():
     x1 = [1]
     w1 = [1]

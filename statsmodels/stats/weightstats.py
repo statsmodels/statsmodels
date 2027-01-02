@@ -146,6 +146,12 @@ class DescrStatsW:
        and gives a ``FutureWarning``. It will raise a ``TypeError`` after
        statsmodels 0.18 is released.
 
+    .. versionchanged:: 0.16.0
+
+       Boolean ``data`` are used as 0 and 1. The median of ``[False, True]``
+       was True and is 0.5, and a DataFrame with boolean and numeric columns
+       raised a ``TypeError`` in most statistics.
+
     Examples
     --------
 
@@ -196,6 +202,10 @@ class DescrStatsW:
     def __init__(self, data, weights=None, ddof=0):
 
         self.data = array_like(data, "data", dtype=None, allow_complex=False)
+        if self.data.dtype.kind in "bO":
+            # compute with 0 and 1. Boolean columns next to numeric columns
+            # give an object array
+            self.data = array_like(data, "data", allow_complex=False)
         weights = _match_weights(
             weights, data, ["data.index", "weights"], "DescrStatsW"
         )
