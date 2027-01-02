@@ -1588,9 +1588,19 @@ def test_poisson_2indep(
 
             bp = r_d / (1 + r_d)
             y_total = y1 + y2
+            # binom_test rejects nobs 0 or nan and a nan prop, here two zero
+            # counts or a missing value, that give nan or, one-sided without
+            # events, 1
+            observed = (y_total > 0) & ~np.isnan(bp)
             pvalue = proportion.binom_test(
-                y1, y_total, prop=bp, alternative=alternative
+                np.where(observed, y1, 0)[()],
+                np.where(observed, y_total, 1)[()],
+                prop=np.where(observed, bp, 0.5)[()],
+                alternative=alternative,
             )
+            one_sided = alternative != "two-sided"
+            no_events = (y_total == 0) & ~np.isnan(bp) & one_sided
+            pvalue = np.where(observed, pvalue, np.where(no_events, 1, np.nan))[()]
             if method == "cond-midp":
                 # not inplace in case we still want binom pvalue
                 pvalue = pvalue - 0.5 * stats.binom.pmf(y1, y_total, bp)
@@ -2351,6 +2361,12 @@ def nonequivalence_poisson_2indep(
         raise ValueError(
             "the equivalence interval must satisfy low <= upp, got "
             f"low={margins[0]}, upp={margins[1]}"
+        )
+    no_events = np.equal(count1, 0) & np.equal(count2, 0)
+    if method == "exact-cond" and np.any(no_events):
+        # both one-sided p-values are 1, twice the smaller one would be 2
+        raise ValueError(
+            "method 'exact-cond' needs a positive count1 or count2, both are zero"
         )
     # the one-sided tests at the margins, with pandas margins as pandas
     # objects, so that their results have the types of test_poisson_2indep

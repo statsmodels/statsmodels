@@ -2388,6 +2388,70 @@ def test_poisson_2indep_other_functions_zero_counts_valid(compare):
 
 
 @pytest.mark.parametrize(
+    "method, alternative, expected",
+    [
+        ("exact-cond", "two-sided", np.nan),
+        ("exact-cond", "larger", 1.0),
+        ("exact-cond", "smaller", 1.0),
+        ("cond-midp", "two-sided", np.nan),
+        ("cond-midp", "larger", 0.5),
+        ("cond-midp", "smaller", 0.5),
+    ],
+)
+@pytest.mark.parametrize("count1, count2", [(0, 0), (np.nan, 2)])
+def test_poisson_2indep_exact_cond_without_events(
+    count1, count2, method, alternative, expected
+):
+    # Without any event the conditional distribution has the single outcome
+    # 0, the values are those of statsmodels 0.15.0. A missing count gives nan.
+    if np.isnan(count1):
+        expected = np.nan
+    kwds = {"method": method, "alternative": alternative}
+    res = smr.test_poisson_2indep(count1, 20, count2, 30, **kwds)
+    assert_allclose(res.pvalue, expected, rtol=1e-15)
+    assert_equal(res.statistic, np.nan)
+
+    # the other elements of an array are not changed
+    res = smr.test_poisson_2indep(
+        np.array([count1, 3]), 20, np.array([count2, 5]), 30, **kwds
+    )
+    single = smr.test_poisson_2indep(3, 20, 5, 30, **kwds)
+    assert_allclose(res.pvalue, [expected, single.pvalue], rtol=1e-13)
+
+
+@pytest.mark.parametrize("method", ["exact-cond", "cond-midp"])
+@pytest.mark.parametrize("name", ["exposure1", "exposure2", "value"])
+def test_poisson_2indep_exact_cond_missing_value(name, method):
+    # a missing exposure or value raised "p must be in range [0,1]", 0.15.0
+    # returned a nan p-value
+    kwds = {"exposure1": 20.0, "exposure2": 30.0, "value": 1.0}
+    complete = smr.test_poisson_2indep(3, count2=5, method=method, **kwds)
+    kwds[name] = np.array([np.nan, kwds[name]])
+    res = smr.test_poisson_2indep(3, count2=5, method=method, **kwds)
+    assert_allclose(res.pvalue, [np.nan, complete.pvalue], rtol=1e-13)
+
+    kwds[name] = np.nan
+    res = smr.test_poisson_2indep(3, count2=5, method=method, **kwds)
+    assert_equal(res.pvalue, np.nan)
+
+
+@pytest.mark.parametrize("method, tost", [("exact-cond", 1), ("cond-midp", 0.5)])
+def test_poisson_2indep_exact_cond_interval_without_events(method, tost):
+    # used to raise because the binomial test needs at least one trial
+    res = smr.tost_poisson_2indep(0, 20, 0, 30, 0.8, 1.25, method=method)
+    assert_allclose(res.pvalue, tost, rtol=1e-15)
+
+
+def test_nonequivalence_exact_cond_without_events():
+    # twice the smaller one-sided p-value: 1 for cond-midp, for exact-cond it
+    # would be 2, which still raises
+    res = nonequivalence_poisson_2indep(0, 20, 0, 30, 0.8, 1.25, method="cond-midp")
+    assert_allclose(res.pvalue, 1, rtol=1e-15)
+    with pytest.raises(ValueError, match="both are zero"):
+        nonequivalence_poisson_2indep(0, 20, 0, 30, 0.8, 1.25, method="exact-cond")
+
+
+@pytest.mark.parametrize(
     "count1, exposure1, count2, exposure2, prop_low, prop_upp",
     [
         (0, 20, 5, 30, 0.0, 0.434482464783175),
