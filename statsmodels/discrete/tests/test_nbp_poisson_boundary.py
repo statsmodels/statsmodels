@@ -40,6 +40,7 @@ from statsmodels.discrete.truncated_model import (
     TruncatedLFPoisson,
 )
 from statsmodels.stats.sandwich_covariance import cov_cluster
+from statsmodels.tools.numdiff import approx_fprime
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, HessianInversionWarning
 from statsmodels.tools.tools import add_constant
 
@@ -1225,3 +1226,34 @@ def test_get_margeff_poisson_limit(model_class, kwds, at):
     marg, expected = res.get_margeff(at=at), limit.get_margeff(at=at)
     assert_allclose(marg.margeff, expected.margeff, rtol=1e-4)
     assert_allclose(marg.margeff_se, expected.margeff_se, rtol=1e-3)
+
+
+@pytest.mark.parametrize("model_class, kwds, Q", NB_PROB_CASES)
+@pytest.mark.parametrize("alpha", [1e-3, 0.3])
+@pytest.mark.parametrize("average", [False, True])
+def test_get_prediction_prob_se_small_alpha(model_class, kwds, Q, alpha, average):
+    # The complex step derivative dropped the imaginary part where the pmf
+    # comes from the expansion, so all standard errors were zero.
+    endog, exog = _poisson_limit_data(1, False)
+    model = model_class(endog, exog, **kwds)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", category=ConvergenceWarning)
+        res = model.fit(
+            start_params=[0.5, 0.3, alpha], method="bfgs", maxiter=0, disp=0
+        )
+    y_values = np.arange(3)
+    exog_new = exog[:4]
+
+    def prob(params):
+        values = model.predict(
+            params, exog=exog_new, which="prob", y_values=y_values
+        )
+        return (values.mean(0) if average else values).ravel()
+
+    jac = approx_fprime(res.params, prob, centered=True)
+    expected = np.sqrt(np.einsum("ij,jk,ik->i", jac, res.cov_params(), jac))
+    assert np.all(expected > 1e-4)
+    pred = res.get_prediction(
+        exog_new, which="prob", y_values=y_values, average=average
+    )
+    assert_allclose(np.asarray(pred.se).ravel(), expected, rtol=1e-5)

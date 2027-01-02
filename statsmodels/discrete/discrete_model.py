@@ -4573,15 +4573,17 @@ def _nbinom_pmf(y_values, mu, alpha, Q):
     small, so its pmf puts all mass at zero. Where ``alpha`` is small enough
     for ``_nbinom_poisson_expansion``, the log pmf comes from that expansion.
     """
+    # mu and alpha are complex in the complex step derivatives of the
+    # standard errors of predictions
     y_values, mu = np.broadcast_arrays(
-        np.asarray(y_values, dtype=float), np.asarray(mu, dtype=float)
+        np.asarray(y_values, dtype=float), np.asarray(mu)
     )
     shape = mu.shape
     y_flat, mu_flat = y_values.ravel(), mu.ravel()
     mask, expansion = _nbinom_poisson_expansion(
         y_flat, mu_flat, alpha, Q, deriv=0
     )
-    logpmf = np.empty(mu_flat.shape, dtype=float)
+    logpmf = np.empty(mu_flat.shape, dtype=np.result_type(mu_flat, alpha, float))
     logpmf[mask] = expansion[0]
     if not mask.all():
         size = mu_flat[~mask] ** Q / alpha
