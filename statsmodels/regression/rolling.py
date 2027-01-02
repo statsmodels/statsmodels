@@ -155,7 +155,15 @@ weights : array_like, optional
     A 1d array of weights.  If you supply 1/W then the variables are
     pre-multiplied by 1/sqrt(W).  If no weights are supplied the
     default value is 1 and WLS results are the same as OLS. Observations
-    with a nan weight are treated as missing.
+    with a nan weight are treated as missing. The index of a Series is
+    matched to that of a pandas ``endog``, see :ref:`labelled_inputs`.
+
+    .. deprecated:: 0.16.0
+
+       A Series with the labels of ``endog`` in another order is used by
+       position, with a ``LabelMatchingWarning``. After statsmodels 0.18 is
+       released, it is matched by label, as now with the option
+       ``future.match_labels``.
 """
 
 _missing_param_doc = """\
@@ -263,6 +271,11 @@ class RollingWLS:
         nobs = self._y.shape[0]
         self._x = array_like(exog, "endog", ndim=2, shape=(nobs, None))
         window = int_like(window, "window", optional=True)
+        from statsmodels.base.data import _match_extra_rows
+
+        weights = _match_extra_rows(
+            type(self).__name__, endog, {"weights": weights}
+        )["weights"]
         weights = array_like(weights, "weights", optional=True, shape=(nobs,))
         self._window = window if window is not None else self._y.shape[0]
         self._weights = np.ones(nobs) if weights is None else weights
