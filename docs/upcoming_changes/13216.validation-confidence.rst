@@ -1,0 +1,3 @@
+- The confidence intervals and ``summary`` of ``VECMResults`` raise for
+  ``alpha`` outside [0, 1], and ``test_whiteness`` for such a ``signif``. The
+  intervals were nan. ``alpha`` equal to 0 or 1 is deprecated. :pr:`13216`

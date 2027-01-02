@@ -3340,6 +3340,42 @@ def test_irf_plot_cum_effects(simulated_vecm, close_figures, orth, stderr_type):
         assert_allclose(ax.lines[0].get_ydata(), expected, rtol=1e-12)
 
 
+@pytest.fixture(scope="module")
+def coli_results():
+    # a model with terms inside and outside the cointegration relation
+    rng = np.random.default_rng(47192)
+    endog = np.cumsum(rng.standard_normal((80, 2)), axis=0)
+    return VECM(endog, k_ar_diff=1, coint_rank=1, deterministic="coli").fit()
+
+
+@pytest.mark.parametrize("alpha", [5, -0.1, np.nan])
+def test_conf_int_alpha_out_of_range(coli_results, alpha):
+    # the intervals were nan
+    names = ["alpha", "beta", "gamma", "det_coef", "det_coef_coint"]
+    for name in names:
+        with pytest.raises(ValueError, match="alpha must be in the range"):
+            getattr(coli_results, f"conf_int_{name}")(alpha)
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        coli_results.summary(alpha=alpha)
+
+
+# 0 * inf for the fixed coefficients of beta at alpha=0
+@pytest.mark.filterwarnings("ignore:invalid value encountered:RuntimeWarning")
+@pytest.mark.parametrize("alpha", [0, 1])
+def test_conf_int_alpha_limits_deprecated_vecm(coli_results, alpha):
+    names = ["alpha", "beta", "gamma", "det_coef", "det_coef_coint"]
+    for name in names:
+        with pytest.warns(FutureWarning, match="alpha equal to 0 or 1"):
+            getattr(coli_results, f"conf_int_{name}")(alpha)
+
+
+@pytest.mark.parametrize("signif", [5, -0.1, np.nan])
+def test_whiteness_signif_out_of_range(coli_results, signif):
+    # the critical value was nan, and 5 concluded "reject"
+    with pytest.raises(ValueError, match="signif must be in the range"):
+        coli_results.test_whiteness(6, signif=signif)
+
+
 @pytest.mark.parametrize("k_ar_diff, coint_rank", [(3, 0), (0, 2), (3, 1), (3, 2)])
 def test_whiteness_nonpositive_df_raises(k_ar_diff, coint_rank):
     # A chi2 test needs df > 0. Without the check the p-value is nan and the
