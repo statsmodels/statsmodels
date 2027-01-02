@@ -1,0 +1,3 @@
+- Corrected the docstrings of ``confint_poisson``, ``test_poisson``,
+  ``confint_quantile_poisson``, ``confint_poisson_2indep``,
+  ``power_negbin_ratio_2indep`` and ``PowerEquivalenceResult``. :pr:`12973`
