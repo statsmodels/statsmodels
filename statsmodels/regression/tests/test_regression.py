@@ -5800,3 +5800,59 @@ def test_compare_f_test_same_model():
     assert np.isnan(f_value)
     assert np.isnan(p_value)
     assert df_diff == 0
+
+
+@pytest.fixture(scope="module")
+def panel():
+    # 8 units with 5 periods each, stacked by unit
+    rng = np.random.default_rng(7123)
+    exog = add_constant(rng.standard_normal(40))
+    endog = exog[:, 1] + rng.standard_normal(40)
+    unit = np.repeat(np.arange(8), 5)
+    time = np.tile(np.arange(5), 8)
+    return endog, exog, unit, time
+
+
+def test_gls_sigma_not_symmetric():
+    # only the lower triangle was used: an upper triangular sigma gave the
+    # OLS estimates
+    rng = np.random.default_rng(7124)
+    exog = add_constant(rng.standard_normal(20))
+    endog = rng.standard_normal(20)
+    sigma = toeplitz(0.5 ** np.arange(20))
+    for bad in (np.triu(sigma), np.tril(sigma)):
+        with pytest.raises(ValueError, match="sigma must be symmetric"):
+            GLS(endog, exog, sigma=bad)
+    # asymmetry from rounding is accepted
+    rounded = sigma * (1 + 1e-12 * rng.standard_normal((20, 20)))
+    assert_allclose(
+        GLS(endog, exog, sigma=rounded).fit().params,
+        GLS(endog, exog, sigma=sigma).fit().params,
+        rtol=1e-8,
+    )
+
+
+@pytest.mark.parametrize("model", [OLS, WLS, GLS])
+@pytest.mark.parametrize(
+    "kwds, match",
+    [
+        ({"alpha": -1.0, "L1_wt": 0}, "alpha"),
+        ({"alpha": [0.1, -0.1]}, "alpha"),
+        ({"alpha": 0.1, "L1_wt": 2}, "L1_wt"),
+        ({"alpha": 0.1, "L1_wt": -0.5}, "L1_wt"),
+    ],
+)
+def test_fit_regularized_penalty_range(panel, model, kwds, match):
+    endog, exog = panel[:2]
+    with pytest.raises(ValueError, match=match):
+        model(endog, exog).fit_regularized(**kwds)
+
+
+def test_ols_predict_offset_column(panel):
+    # a column vector gave an array with nobs columns
+    endog, exog = panel[:2]
+    model = OLS(endog, exog)
+    offset = np.ones((40, 1))
+    for column in (offset, pd.DataFrame(offset)):
+        with pytest.raises(ValueError, match="offset must be a scalar or 1-d"):
+            model.predict([0.0, 1.0], exog, offset=column)
