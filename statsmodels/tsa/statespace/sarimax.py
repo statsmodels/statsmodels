@@ -29,7 +29,7 @@ from statsmodels.tsa.arima.specification import SARIMAXSpecification
 from statsmodels.tsa.tsatools import lagmat
 
 from .initialization import Initialization
-from .mlemodel import MLEModel, MLEResults, MLEResultsWrapper
+from .mlemodel import MLEModel, MLEResults, MLEResultsWrapper, _warn_missing_drop
 from .tools import (
     companion_matrix,
     constrain_stationary_univariate,
@@ -219,8 +219,14 @@ class SARIMAX(MLEModel):
 
            `freq` is used by the model. Before, it was ignored.
     missing : {'none', 'drop', 'raise'}, optional
-        If 'none', no nan checking is done. If 'drop', any observations with
-        nans are dropped. If 'raise', an error is raised. Default is 'none'.
+        If 'none', no nan checking is done: a nan in `endog` is treated as a
+        missing observation and a nan in `exog` raises an error. If 'raise',
+        a nan in either raises an error. Default is 'none'.
+
+        .. deprecated:: 0.16.0
+
+           'drop' has no effect and gives a FutureWarning. It will raise a
+           ValueError after statsmodels 0.18 is released.
     validate_specification : bool, optional
         Whether or not to validate the model specification. Default is True.
     validate_exog : bool, optional
@@ -474,6 +480,12 @@ class SARIMAX(MLEModel):
                  trend_offset=1, use_exact_diffuse=False, dates=None,
                  freq=None, missing="none", validate_specification=True,
                  validate_exog=True, **kwargs):
+
+        if missing == "drop":
+            _warn_missing_drop()
+            # The specification would drop the rows from its copy of the data,
+            # which the model does not do
+            missing = "none"
 
         self._spec = SARIMAXSpecification(
             endog, exog=exog, order=order, seasonal_order=seasonal_order,
