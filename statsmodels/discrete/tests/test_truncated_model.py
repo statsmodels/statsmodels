@@ -795,6 +795,20 @@ def test_summary_after_remove_data(fit_func):
     assert isinstance(res.summary(), Summary)
 
 
+@pytest.mark.parametrize(
+    "which",
+    ["mean", "mean-main", "linear", "mean-nonzero", "prob-zero", "prob-main",
+     "prob-trunc", "var"],
+)
+def test_hurdle_predict_after_remove_data(which):
+    # predict used the shape of the exog that remove_data removes
+    res = _fit_hurdle_count_for_summary()
+    exog = res.model.exog[:5].copy()
+    expected = res.predict(exog, which=which)
+    res.remove_data()
+    assert_allclose(res.predict(exog, which=which), expected, rtol=1e-13)
+
+
 @pytest.mark.parametrize("truncation", [0, 2])
 @pytest.mark.parametrize("p", [1, 2])
 def test_truncated_gp_predict_prob(p, truncation):

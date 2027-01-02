@@ -1609,6 +1609,32 @@ def test_summary_after_remove_data(fit_func):
     assert isinstance(res.summary(), Summary)
 
 
+@pytest.mark.parametrize(
+    "which",
+    ["mean", "mean-main", "linear", "mean-nonzero", "prob-zero", "prob-main",
+     "var"],
+)
+@pytest.mark.parametrize(
+    "fit_func",
+    [
+        _fit_zero_inflated_poisson_for_summary,
+        _fit_zero_inflated_negative_binomial_for_summary,
+    ],
+    ids=["ZeroInflatedPoisson", "ZeroInflatedNegativeBinomialP"],
+)
+def test_zi_predict_after_remove_data(fit_func, which):
+    # predict used the shape of the exog that remove_data removes
+    res = fit_func()
+    exog = res.model.exog[:5].copy()
+    exog_infl = None
+    if not res.model._no_exog_infl:
+        exog_infl = res.model.exog_infl[:5].copy()
+    expected = res.predict(exog, exog_infl=exog_infl, which=which)
+    res.remove_data()
+    actual = res.predict(exog, exog_infl=exog_infl, which=which)
+    assert_allclose(actual, expected, rtol=1e-13)
+
+
 def test_llnull_zinbp_singular_null_hessian():
     # The null model of a zero-inflated model has a constant in the inflation
     # model. With these data the inflation probability of the null model

@@ -160,6 +160,16 @@ def test_no_print(capsys, fix_df):
     assert captured.out == ""
 
 
+def test_predict_after_remove_data():
+    # predict used the shape of the exog that remove_data removes
+    exog = add_constant(mm.CRSP)
+    res = TLinearModel(mm.m_marietta, exog).fit(method="bfgs", disp=False)
+    new = exog[:5].copy()
+    expected = res.predict(new)
+    res.remove_data()
+    assert_allclose(res.predict(new), expected, rtol=1e-13)
+
+
 class TestTModel(CheckTLinearModelMixin):
 
     @classmethod

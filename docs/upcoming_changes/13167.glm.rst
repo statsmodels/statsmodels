@@ -1,0 +1,2 @@
+- ``predict`` with new ``exog`` works after ``remove_data`` for the
+  zero-inflated models, ``HurdleCountModel`` and ``TLinearModel``. :pr:`13167`
