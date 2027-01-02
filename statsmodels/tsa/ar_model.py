@@ -694,7 +694,8 @@ class AutoReg(tsa_model.TimeSeriesModel):
         # _x is missing hold_back observations, which is why
         # it is shifted by this amount. start <= nobs + hold_back, so the
         # slice is empty when the prediction starts out of sample.
-        is_loc = slice(start - hold_back, end + 1 - hold_back)
+        # The stop is 0 if end is before the first observation that is used
+        is_loc = slice(start - hold_back, max(end + 1 - hold_back, 0))
         x = self._x[is_loc]
         if exog is not None:
             x = x.copy()
@@ -784,8 +785,9 @@ class AutoReg(tsa_model.TimeSeriesModel):
         adj = max(0, hold_back - start)
         start += adj
         if start <= nobs:
-            # Use existing regressors
-            is_loc = slice(start - hold_back, end + 1 - hold_back)
+            # Use existing regressors. The stop is 0 if end is before the
+            # first observation that is used
+            is_loc = slice(start - hold_back, max(end + 1 - hold_back, 0))
             x = self._x[is_loc]
             if exog is not None:
                 exog_a = np.asarray(exog)

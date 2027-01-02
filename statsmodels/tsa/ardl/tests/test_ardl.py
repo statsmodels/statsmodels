@@ -9,7 +9,7 @@ import warnings
 import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
-from pandas.testing import assert_index_equal
+from pandas.testing import assert_index_equal, assert_series_equal
 import pytest
 from scipy import stats
 
@@ -589,6 +589,19 @@ def test_prediction_oos_start(index_type, dynamic, start):
             model.predict(
                 [1, 0.5, -0.25], index[start], index[end], dynamic=index[start - 1]
             )
+
+
+@pytest.mark.parametrize("dynamic", [False, True])
+@pytest.mark.parametrize("start, end", [(0, 0), (0, 2), (1, 3), (3, 4)])
+def test_predict_end_before_hold_back(start, end, dynamic):
+    rng = np.random.default_rng(0)
+    x = pd.DataFrame(rng.standard_normal((40, 2)), columns=["a", "b"])
+    y = pd.Series(rng.standard_normal(40).cumsum(), name="y")
+    res = ARDL(y, 5, x, 1).fit()
+    expected = pd.Series(np.nan, index=y.index[start : end + 1])
+    pred = res.predict(start, end, dynamic=dynamic)
+    # The positional index of the prediction is int32 on 32-bit platforms
+    assert_series_equal(pred, expected, check_names=False, check_index_type=False)
 
 
 @pytest.mark.parametrize("causal", [False, True])

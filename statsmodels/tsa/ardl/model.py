@@ -800,7 +800,10 @@ class ARDL(AutoReg):
 
         if (end + 1) < self.endog.shape[0] and exog is None and fixed is None:
             adjusted_start = max(start - self._hold_back, 0)
-            return pad_x(self._x[adjusted_start : end + 1 - self._hold_back], pad)
+            adjusted_end = max(end + 1 - self._hold_back, 0)
+            # pad covers rows before hold_back, also those after end
+            x_in = self._x[adjusted_start:adjusted_end]
+            return pad_x(x_in, pad)[: end + 1 - start]
 
         # If anything changed, rebuild x array
         exog = self.data.exog if exog is None else np.asarray(exog)
