@@ -1,0 +1,3 @@
+- ``fittedvalues`` of the zero-inflated and hurdle results is the linear
+  predictor of the count model. The coefficients of the inflation or zero model
+  were used. :pr:`13164`

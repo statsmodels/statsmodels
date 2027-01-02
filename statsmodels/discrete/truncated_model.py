@@ -1937,6 +1937,22 @@ class HurdleCountResults(_AlphaBoundaryResultsMixin, CountResults):
         self.df_resid = self.model.endog.shape[0] - len(self.params)
 
     @cache_readonly
+    def fittedvalues(self):
+        """
+        Linear predictor XB of the count model.
+
+        Offset and exposure are not included.
+
+        .. versionchanged:: 0.16.0
+
+           The coefficients of the count model are used. Before, the first
+           coefficients were used, which belong to the zero model.
+        """
+        k_zero = self.model._k_zero
+        k_exog = self.model.exog.shape[1]
+        return np.dot(self.model.exog, self.params[k_zero:k_zero + k_exog])
+
+    @cache_readonly
     def llnull(self):
         return (self.results_zero._results.llnull +
                 self.results_count._results.llnull)

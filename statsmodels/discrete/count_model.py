@@ -1384,6 +1384,22 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
 
 class ZeroInflatedResults(CountResults):
 
+    @cache_readonly
+    def fittedvalues(self):
+        """
+        Linear predictor XB of the count model.
+
+        Offset and exposure are not included.
+
+        .. versionchanged:: 0.16.0
+
+           The coefficients of the count model are used. Before, the first
+           coefficients were used, which belong to the inflation model.
+        """
+        k_inflate = self.model.k_inflate
+        k_exog = self.model.exog.shape[1]
+        return np.dot(self.model.exog, self.params[k_inflate:k_inflate + k_exog])
+
     def get_prediction(self, exog=None, exog_infl=None, exposure=None,
                        offset=None, which="mean", average=False,
                        agg_weights=None, y_values=None,
