@@ -1393,6 +1393,11 @@ def test_poisson_2indep(
        'exact-cond' for zero counts. A zero ``count2`` gives an infinite
        ``ratio`` without a ``RuntimeWarning``.
 
+       With ``compare="diff"`` and a zero count, rounding could give a negative
+       constrained rate or discriminant. The p-value was nan for some ``value``,
+       with the e-tests, and with 'score' if ``value`` was minus the pooled
+       rate.
+
     Parameters
     ----------
     count1 : int or array_like
@@ -1793,6 +1798,9 @@ def etest_poisson_2indep(
        Complex ``count1``, ``exposure1``, ``count2``, ``exposure2`` and ``value`` with a
        nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
        raise a ``TypeError`` after statsmodels 0.18 is released.
+
+       With ``compare="diff"`` a zero count with some ``value`` gave a nan
+       p-value, rounding gave a negative constrained rate.
 
     Parameters
     ----------
