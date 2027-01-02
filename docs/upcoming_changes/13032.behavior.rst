@@ -1,0 +1,3 @@
+- ``breaks_hansen`` uses the whitened data of ``WLS``, ``GLS`` and ``GLSAR``
+  results. The weights were ignored, so the statistic changes for these
+  results. :pr:`13032`
