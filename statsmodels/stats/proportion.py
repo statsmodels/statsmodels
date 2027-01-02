@@ -4087,6 +4087,11 @@ def tost_proportions_2indep(
 
     .. versionchanged:: 0.16.0
 
+       ``method`` of the result is the method that was used, and ``compare`` is
+       "odds-ratio" for "or". ``method`` was None for the default method.
+
+    .. versionchanged:: 0.16.0
+
        Complex ``count1``, ``nobs1``, ``count2``, ``nobs2``, ``low`` and ``upp`` with a
        nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
        raise a ``TypeError`` after statsmodels 0.18 is released.
@@ -4141,8 +4146,9 @@ def tost_proportions_2indep(
     res = TostProportionsResult(
         statistic=statistic,
         pvalue=pvalue,
-        compare=compare,
-        method=method,
+        # the normalized names, e.g. of the default method
+        compare=tt1.compare,
+        method=tt1.method,
         results_larger=tt1,
         results_smaller=tt2,
         title="Equivalence test for 2 independent proportions",
