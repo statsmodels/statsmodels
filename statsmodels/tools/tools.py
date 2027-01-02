@@ -308,6 +308,11 @@ def _pinv_extended_scaled(x):
     scale = np.where(scale > 0, scale, 1.0)
     scale = np.outer(scale, scale)
     pinv, singular_values = pinv_extended(x / scale)
+    # The pseudo-inverse is zero for a variable with a zero row and column. The
+    # SVD leaves rounding errors there, which can be a negative variance
+    empty = ~(x.any(axis=0) | x.any(axis=1))
+    pinv[empty] = 0
+    pinv[:, empty] = 0
     return pinv / scale, singular_values
 
 

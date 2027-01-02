@@ -1713,3 +1713,19 @@ def test_cov_params_not_psd_scale_free(units, rho, desired):
     cov = np.outer(units, units) * corr
     results = SimpleNamespace(cov_params_default=cov, fixed_params=[])
     assert tools._cov_params_not_psd(results) is desired
+
+
+def test_solve_discrete_lyapunov_small_complex_step():
+    # A complex step that is far below the rounding error of the real part, for
+    # a matrix with complex eigenvalues
+    a = np.array([[0.5, -0.3, 0.1], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+    da = np.array([[1.0, 0.5, -0.5], [0.0, 0.2, 0.0], [0.0, 0.0, 0.1]])
+    q = np.diag([1.0, 0.0, 0.0])
+    step = 1e-20
+
+    actual = tools.solve_discrete_lyapunov(a + 1j * step * da, q, complex_step=True)
+    x = solve_discrete_lyapunov(a, q)
+    # The derivative of x = a x a' + q with respect to the step
+    dx = solve_discrete_lyapunov(a, da @ x @ a.T + a @ x @ da.T)
+    assert_allclose(actual.real, x, rtol=1e-12)
+    assert_allclose(actual.imag / step, dx, rtol=1e-9)

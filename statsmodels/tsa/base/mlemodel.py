@@ -536,7 +536,9 @@ class _MLEResultsBase(tsbase.TimeSeriesModelResults):
         """
         (array) The z-statistics for the coefficients
         """
-        return self.params / self.bse
+        # A parameter without information has a standard error of zero
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return self.params / self.bse
 
     def _cov_params_approx(self, approx_complex_step=True, approx_centered=False):
         evaluated_hessian = self.nobs_effective * self.model.hessian(
@@ -558,7 +560,8 @@ class _MLEResultsBase(tsbase.TimeSeriesModelResults):
         self.model.update(self.params, transformed=True, includes_fixed=True)
         if self._rank is None:
             self._rank = rank
-        return -neg_cov
+        # 0 - neg_cov, so that a standard error of zero is not -0
+        return 0.0 - neg_cov
 
     @cache_readonly
     def cov_params_approx(self):
