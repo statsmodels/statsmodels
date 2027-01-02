@@ -414,20 +414,22 @@ def cov_hc3(results):
 
 def _hessian_inv(results):
     """
-    Inverse Hessian of a model, without a dispersion parameter held at 0
+    Inverse Hessian of a model, without parameters that are held fixed
 
     Parameters
     ----------
     results : result instance
         A results instance without wrapper. If its model defines
         ``_alpha_index``, the positions of the parameters that must not be
-        negative, those that are exactly 0 are on the bound.
+        negative, those that are exactly 0 are on the bound. The parameters
+        that a penalized fit set to 0 or left on their bound, as recorded in
+        ``mle_retvals``, are held fixed too.
 
     Returns
     -------
     ndarray (k_params, k_params)
-        The inverse of the Hessian of the parameters that are not on the
-        bound. The rows and columns of the others are nan.
+        The inverse of the Hessian of the parameters that are not held fixed.
+        The rows and columns of the others are nan.
     """
     params = np.asarray(results.params)
     hessian = np.asarray(results.model.hessian(results.params))
@@ -435,6 +437,9 @@ def _hessian_inv(results):
     if hasattr(results.model, "_alpha_index"):
         index = results.model._alpha_index()
         fixed[index] = params[index] == 0
+    retvals = getattr(results, "mle_retvals", None)
+    if isinstance(retvals, dict) and "trimmed" in retvals:
+        fixed |= retvals["trimmed"] | retvals.get("at_bound", False)
     if not fixed.any():
         return np.linalg.inv(hessian)
 

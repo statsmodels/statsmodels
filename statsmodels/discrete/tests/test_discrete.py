@@ -6692,6 +6692,98 @@ def test_cov_params_func_l1_raises_on_nonfinite_hessian():
         mod.cov_params_func_l1(_SingularHessianModel(), xopt, retvals)
 
 
+def _l1_sandwich_reference(score_obs, neg_hessian, cov_type, cov_kwds):
+    # sandwich covariance of a model, H^-1 S H^-1, from its scores and Hessian
+    if cov_type == "HC0":
+        meat = score_obs.T @ score_obs
+    elif cov_type == "cluster":
+        groups = cov_kwds["groups"]
+        sums = np.stack([score_obs[groups == g].sum(0) for g in np.unique(groups)])
+        meat = sums.T @ sums
+    else:
+        # Newey-West with Bartlett kernel
+        meat = score_obs.T @ score_obs
+        maxlags = cov_kwds["maxlags"]
+        for lag in range(1, maxlags + 1):
+            cross = score_obs[lag:].T @ score_obs[:-lag]
+            meat += (1 - lag / (maxlags + 1)) * (cross + cross.T)
+    bread = np.linalg.inv(neg_hessian)
+    return bread @ meat @ bread
+
+
+@pytest.mark.parametrize(
+    "cov_type, cov_kwds",
+    [
+        ("HC0", None),
+        ("cluster", {"groups": np.arange(300) % 20, "use_correction": False}),
+        ("HAC", {"maxlags": 3}),
+    ],
+    ids=["hc0", "cluster", "hac"],
+)
+@pytest.mark.parametrize("model_class", [Logit, Poisson, MNLogit])
+def test_fit_regularized_robust_cov_trimmed(model_class, cov_type, cov_kwds):
+    # The robust covariance of an l1 fit is the sandwich of the parameters
+    # that are not trimmed to 0, and nan for the trimmed ones. It was computed
+    # from the Hessian and the scores of all parameters.
+    rng = np.random.default_rng(20270102)
+    nobs = 300
+    exog = np.column_stack([np.ones(nobs), rng.standard_normal((nobs, 3))])
+    linpred = exog @ [0.3, 0.9, 0, 0]
+    if model_class is Poisson:
+        endog = rng.poisson(np.exp(linpred))
+    elif model_class is Logit:
+        endog = rng.binomial(1, 1 / (1 + np.exp(-linpred)))
+    else:
+        utility = np.column_stack([np.zeros(nobs), linpred, -linpred])
+        endog = np.argmax(utility + rng.gumbel(size=utility.shape), axis=1)
+
+    alpha = np.array([0, 2.0, 30, 30])
+    if model_class is MNLogit:
+        alpha = np.column_stack([alpha, alpha])
+    res = model_class(endog, exog).fit_regularized(
+        alpha=alpha, disp=0, cov_type=cov_type, cov_kwds=cov_kwds
+    )
+    free = ~np.asarray(res.trimmed).ravel("F")
+    assert 0 < free.sum() < free.size
+
+    params = np.asarray(res.params)
+    if model_class is MNLogit:
+        # scores and Hessian in the order of the parameters, by equation
+        prob = np.exp(np.column_stack([np.zeros(nobs), exog @ params]))
+        prob = (prob / prob.sum(1, keepdims=True))[:, 1:]
+        resid = (endog[:, None] == [1, 2]) - prob
+        score_obs = np.column_stack([resid[:, [j]] * exog for j in range(2)])
+        neg_hessian = np.block(
+            [
+                [
+                    (exog.T * (prob[:, j] * ((j == k) - prob[:, k]))) @ exog
+                    for k in range(2)
+                ]
+                for j in range(2)
+            ]
+        )
+    else:
+        if model_class is Poisson:
+            mean = np.exp(exog @ params)
+            var = mean
+        else:
+            mean = 1 / (1 + np.exp(-exog @ params))
+            var = mean * (1 - mean)
+        score_obs = exog * (endog - mean)[:, None]
+        neg_hessian = (exog.T * var) @ exog
+
+    expected = _l1_sandwich_reference(
+        score_obs[:, free], neg_hessian[free][:, free], cov_type, cov_kwds
+    )
+    cov = np.asarray(res.cov_params())
+    assert res.cov_type == cov_type
+    assert_allclose(cov[free][:, free], expected, rtol=1e-8)
+    assert np.isnan(cov[~free]).all()
+    assert_allclose(
+        np.asarray(res.bse).ravel("F")[free], np.sqrt(np.diag(expected)), rtol=1e-8
+    )
+
+
 def test_logit_family_is_binomial():
     rng = np.random.RandomState(998)
     n = 50
