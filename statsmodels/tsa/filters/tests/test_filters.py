@@ -1258,6 +1258,27 @@ def test_convolution_filter_2d_x_matches_columns(kind, nlags, nsides):
     assert_allclose(res_df.to_numpy(), res, rtol=1e-12)
 
 
+@pytest.mark.parametrize("nsides", [1, 2])
+@pytest.mark.parametrize(
+    "shape, filt_shape",
+    [((4,), (9,)), ((1,), (3,)), ((2, 1), (3, 1)), ((2, 2), (3, 2))],
+)
+def test_convolution_filter_x_shorter_than_filt(shape, filt_shape, nsides):
+    x = np.ones(shape)
+    filt = np.ones(filt_shape)
+    with pytest.raises(ValueError, match="at least as many observations"):
+        convolution_filter(x, filt, nsides=nsides)
+
+
+@pytest.mark.parametrize("nsides", [1, 2])
+def test_convolution_filter_x_as_long_as_filt(nsides):
+    # one value can be computed
+    res = convolution_filter([1.0, 2.0, 3.0], [4.0, 5.0, 6.0], nsides=nsides)
+    expected = np.full(3, np.nan)
+    expected[nsides * -1 + 3] = 3 * 4 + 2 * 5 + 1 * 6
+    assert_allclose(res, expected, rtol=1e-15)
+
+
 @pytest.mark.parametrize("mode", ["full", "same", "valid"])
 def test_fftconvolve3_modes(mode):
     # GH: fftconvolve3 raised AttributeError on numpy >= 1.24 (np.complex)

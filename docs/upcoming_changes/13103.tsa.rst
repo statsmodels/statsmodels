@@ -1,0 +1,3 @@
+- ``convolution_filter`` raises a ``ValueError`` if ``x`` has fewer
+  observations than ``filt`` has coefficients. It returned an array longer than
+  ``x``. :pr:`13103`
