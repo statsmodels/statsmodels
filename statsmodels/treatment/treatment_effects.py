@@ -42,7 +42,7 @@ from statsmodels.base.gmm import GMM
 from statsmodels.regression.linear_model import WLS
 from statsmodels.stats.contrast import ContrastResults
 from statsmodels.tools._decorators import _returns_python_scalars
-from statsmodels.tools._validation import array_like
+from statsmodels.tools._validation import array_like, is_default_index
 from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.docstring import indent
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
@@ -69,6 +69,35 @@ def _mom_olsex(params, model):
     resid = model.endog - fitted
     mom = resid[:, None] * exog
     return mom
+
+
+def _check_select_rows(model, res_select):
+    """
+    Raise if the selection model has the rows of the outcome model reordered
+
+    The propensity scores and the moment conditions of the selection model are
+    paired with the rows of the outcome model by position.
+
+    Parameters
+    ----------
+    model : instance of a model class
+        The outcome model.
+    res_select : results instance
+        The results of the selection model.
+    """
+    data = getattr(getattr(res_select, "model", None), "data", None)
+    labels = getattr(model.data, "row_labels", None)
+    other = getattr(data, "row_labels", None)
+    if labels is None or other is None or len(labels) != len(other):
+        return
+    if is_default_index(labels) or is_default_index(other) or labels.equals(other):
+        return
+    if labels.is_unique and other.is_unique and other.isin(labels).all():
+        raise ValueError(
+            "the rows of the selection model have the labels of the rows of the "
+            "outcome model in another order, but are paired with them by "
+            "position. Fit results_select on the rows in the order of model."
+        )
 
 
 @_returns_python_scalars
@@ -632,7 +661,14 @@ class TreatmentEffect:
            a ``ValueError`` in statsmodels 0.18.
     results_select : results instance, optional
         The results instance for the treatment or selection model. It is
-        required by all methods except ``ra``.
+        required by all methods except ``ra``. The selection model has to be
+        fit on the rows of `model`, in the same order.
+
+        .. versionchanged:: 0.16.0
+
+           A ValueError is raised if the row labels of the selection model are
+           those of `model` in another order. The rows were paired by position
+           and the estimates were wrong.
     _cov_type : str, optional
         Internal keyword. The keyword does not affect GMMResults which always
         corresponds to HC0 standard errors.
@@ -700,6 +736,7 @@ class TreatmentEffect:
             self.results_select = results_select
             # the results without the wrapper predict arrays
             results = getattr(results_select, "_results", results_select)
+            _check_select_rows(model, results)
             self.prob_select = np.clip(np.asarray(results.predict()), *ps_bounds)
 
         self.model_pool = model

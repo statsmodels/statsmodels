@@ -652,6 +652,30 @@ def test_treatment_minus_one_one_deprecated():
             teff.ra(effect_group=effect_group, return_results=False)
 
 
+def test_selection_model_rows_reordered():
+    # a selection model fit on the rows in another order was paired with the
+    # outcome model by position, without a warning
+    rng = np.random.default_rng(11)
+    x = rng.standard_normal(100)
+    index = [f"r{i}" for i in range(100)]
+    df = pd.DataFrame({"const": 1.0, "x": x}, index=index)
+    df["t"] = (rng.uniform(size=100) < 1 / (1 + np.exp(-x))).astype(int)
+    df["y"] = df["t"] + x + rng.standard_normal(100)
+    mod = OLS(df["y"], df[["const", "x"]])
+
+    def select(data):
+        return Logit(data["t"], data[["const", "x"]]).fit(disp=0)
+
+    with pytest.raises(ValueError, match="another order"):
+        TreatmentEffect(mod, df["t"], select(df.iloc[rng.permutation(100)]))
+    expected = TreatmentEffect(mod, df["t"], select(df)).ipw(return_results=False)
+    # a default index and arrays are paired by position, as before
+    res_arrays = Logit(df["t"].to_numpy(), df[["const", "x"]].to_numpy()).fit(disp=0)
+    for res_select in [select(df.reset_index(drop=True)), res_arrays]:
+        teff = TreatmentEffect(mod, df["t"], res_select)
+        assert_allclose(teff.ipw(return_results=False), expected, rtol=1e-10)
+
+
 @pytest.mark.parametrize(
     "bounds",
     [(0, 0.5), (0.5, 1), (0.6, 0.4), (0.3, 0.3), (-0.1, 0.9), (0.1, 1.5),

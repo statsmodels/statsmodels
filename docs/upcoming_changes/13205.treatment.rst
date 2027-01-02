@@ -1,0 +1,3 @@
+- ``TreatmentEffect`` raises a ``ValueError`` if the selection model was fit on
+  the rows of the outcome model in another order. The rows were paired by
+  position and the estimates were wrong. :pr:`13205`
