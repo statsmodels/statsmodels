@@ -1,0 +1,2 @@
+- ``combine_effects`` with ``method_re`` "dl" or "chi2" and an unknown keyword
+  gives a ``FutureWarning`` and will raise in 0.18. :pr:`13075`
