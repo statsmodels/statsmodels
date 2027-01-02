@@ -28,6 +28,7 @@ from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
+    bool_like,
     int_like,
     match_by_labels,
     string_like,
@@ -702,6 +703,12 @@ def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
         that additionally reports the degrees of freedom and the name of
         the distribution used to compute the p-value.
 
+        .. deprecated:: 0.16.0
+
+           A value that is not a bool, such as "False", which counts as True,
+           gives a ``FutureWarning`` and will raise a ``TypeError`` in
+           statsmodels 0.18.
+
     Returns
     -------
     chisq : float or ndarray
@@ -735,6 +742,7 @@ def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
 
     '''
 
+    return_basic = bool_like(return_basic, "return_basic")
     # a 1-d input is paired with the last axis of a 2-d one by broadcasting
     f_obs, f_exp = _match_bins(f_obs, f_exp, ["f_obs", "f_exp"], "chisquare")
     f_obs = array_like(f_obs, "f_obs", dtype=np.floating)
@@ -861,6 +869,12 @@ def chisquare_effectsize(probs0, probs1, correction=None, cohen=True, axis=0):
         If True, then the square root is returned as in the definition of the
         effect size by Cohen (1977), If False, then the original effect size
         is returned.
+
+        .. deprecated:: 0.16.0
+
+           A value that is not a bool, such as "False", which counts as True,
+           gives a ``FutureWarning`` and will raise a ``TypeError`` in
+           statsmodels 0.18.
     axis : int or None, optional
         If the probability arrays broadcast to more than 1 dimension, then
         this is the axis over which the sums are taken. If None, the sums
@@ -919,6 +933,7 @@ def chisquare_effectsize(probs0, probs1, correction=None, cohen=True, axis=0):
         diff = ((probs1 - probs0) / probs0).sum(axis)
         d2 = np.maximum((d2 * nobs - diff - df) / (nobs - 1.), 0)
 
+    cohen = bool_like(cohen, "cohen")
     if cohen:
         return np.sqrt(d2)
     else:
