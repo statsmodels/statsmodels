@@ -617,7 +617,14 @@ def anova_lm(*args, **kwargs):
     Parameters
     ----------
     *args : fitted linear model results instance
-        One or more fitted linear models
+        One or more fitted linear models. Models that are compared must be
+        fitted to the same observations.
+
+        .. versionchanged:: 0.16.0
+
+           Models with different numbers of observations raise a ValueError.
+           They were compared, for example after missing values in a regressor
+           dropped observations of one model only.
     scale : float or None, optional
         Estimate of variance for the tests of model comparisons. If None, it
         is estimated from the largest model. Default is None. Not used for
@@ -820,6 +827,12 @@ def anova_lm(*args, **kwargs):
     if typ not in [1, "I"]:
         raise ValueError(
             f"Multiple models only supported for type I. Got type {typ!s}"
+        )
+    # the comparison of residual sums of squares needs the same observations
+    if len({len(m.model.endog) for m in args}) > 1:
+        raise ValueError(
+            "All models must be fitted to the same observations. Missing values "
+            "in a regressor drop observations."
         )
     # model comparisons are Type I tables, which do not use robust
     _check_robust(kwargs.get("robust", None), 1)

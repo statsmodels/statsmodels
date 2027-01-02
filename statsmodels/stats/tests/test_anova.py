@@ -622,6 +622,25 @@ def test_anova_lm_model_order_error():
         anova_lm(model_large, model_small)
 
 
+def test_anova_lm_compare_different_nobs():
+    # the models were compared although one dropped observations
+    data = kidney_table.astype(float)
+    data["x"] = data["ID"].where(data["ID"] > 3)
+    small = ols("Days ~ C(Duration)", data).fit()
+    large = ols("Days ~ C(Duration) + x", data).fit()
+    with pytest.raises(ValueError, match="same observations"):
+        anova_lm(small, large)
+
+
+def test_anova_lm_compare_restriction_in_response():
+    # the response differs, but the restricted model is nested in the large one
+    data = kidney_table.astype(float)
+    large = ols("Days ~ Weight", data).fit()
+    table = anova_lm(ols("I(Days - Weight) ~ 1", data).fit(), large)
+    expected = large.f_test("Weight = 1")
+    np.testing.assert_allclose(table["F"].iloc[1], expected.fvalue, rtol=1e-9)
+
+
 def test_anova_lm_model_order_correct():
     # Correct order should not raise and should produce a real p-value.
     rs = np.random.RandomState(42)
