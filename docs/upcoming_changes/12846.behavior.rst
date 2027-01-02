@@ -1,0 +1,4 @@
+- ``GEE.qic`` and ``GEEResults.qic`` use the case ``weights`` of the model in
+  the quasi-likelihood and in the penalty. They were ignored, so that the QIC
+  of a weighted fit differed from the QIC of the same data with each
+  observation repeated according to its weight. :pr:`12846`
