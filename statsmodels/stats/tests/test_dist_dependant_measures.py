@@ -313,6 +313,21 @@ class TestDistDependenceMeasures:
         assert np.isnan(stats.dvar_x)
         assert_almost_equal(stats.dvar_y, 4.7199304, 6)
 
+    @pytest.mark.parametrize("method", ["auto", "emp", "asym"])
+    @pytest.mark.parametrize("bad", [np.nan, np.inf])
+    def test_missing_values_test_nan(self, method, bad):
+        # The permutation p-value of a nan statistic was 1 / (B + 1), its
+        # smallest value
+        x = np.arange(1.0, 21.0)
+        y = x + np.log(x)
+        x[3] = bad
+        with np.errstate(invalid="ignore"):
+            statistic, pval, _ = ddm.distance_covariance_test(
+                x, y, method=method, rng=4112
+            )
+        assert np.isnan(statistic)
+        assert np.isnan(pval)
+
     def test_statistics_for_1d_input(self):
         x = np.array(range(1, 21), dtype=float)
         y = x + np.log(x)

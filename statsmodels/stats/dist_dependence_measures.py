@@ -299,6 +299,9 @@ def _empirical_pvalue(x, y, B, n, stats, rng):
     n_extreme = np.count_nonzero(empirical_dist >= stats.test_statistic)
     pval = np.float64((1 + n_extreme) / (1 + B))
     test_statistic = stats.test_statistic
+    if np.isnan(test_statistic):
+        # no permutation is counted against nan, which is not evidence
+        pval = np.float64(np.nan)
 
     return test_statistic, pval
 
