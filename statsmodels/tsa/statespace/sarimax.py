@@ -429,7 +429,11 @@ class SARIMAX(MLEModel):
        without the trend, and `fit` measures the trend parameters that the
        optimizer works with from the trend of the data. Before, fits of data
        with a mean far from zero could stop short of the maximum of the
-       likelihood. Estimates change.
+       likelihood. Estimates change. Other starting parameters are used if the
+       loglikelihood is higher at them: if the autoregressive estimates are
+       just outside the stationary region, these estimates moved into it
+       instead of zeros, and otherwise, with a constant as the only trend,
+       those computed from the data without removing it.
 
     Detailed information about state space models can be found in [1]_. Some
     specific references are:
@@ -1172,9 +1176,15 @@ class SARIMAX(MLEModel):
         return (params_trend, params_ar, params_ma,
                 params_variance)
 
-    def _start_regression(self):
+    def _start_regression(self, detrend=True):
         """
         Least squares estimate of the regression and trend effects
+
+        Parameters
+        ----------
+        detrend : bool, optional
+            If False, only the effect of `exog` is removed, and the trend
+            coefficients are zero.
 
         Returns
         -------
@@ -1220,6 +1230,12 @@ class SARIMAX(MLEModel):
 
         # Regression and trend effects via OLS
         trend = trend_data[:, : self._k_trend]
+        if not detrend:
+            exog_coefs = np.zeros(0)
+            if exog is not None:
+                exog_coefs = np.linalg.pinv(exog).dot(endog)
+                endog = endog - exog.dot(exog_coefs)
+            return endog, trend, np.zeros(self._k_trend), exog_coefs
         regressors = trend if exog is None else np.c_[trend, exog]
         coefs = np.linalg.pinv(regressors).dot(endog)
         if (self._k_trend and self._k_exog
@@ -1234,7 +1250,58 @@ class SARIMAX(MLEModel):
     @property
     def start_params(self):
         """Starting parameters for maximum likelihood estimation"""
-        endog, trend, trend_coefs, params_exog = self._start_regression()
+        params, messages, ar_root = self._start_values()
+        # Removing the trend first does not suit all data, for example a
+        # stochastic trend, whose autoregressive estimates are then often just
+        # outside the stationary region. Compare with a second set of values
+        other = None
+        if self._k_trend > 0 and ar_root is not None:
+            if ar_root < 1.05:
+                other = self._start_values(ar_root=ar_root)
+        elif self._k_trend == 1 and self.polynomial_trend[0]:
+            other = self._start_values(detrend=False)
+        if (other is not None
+                and self._start_loglike(other[0]) > self._start_loglike(params)):
+            params, messages = other[:2]
+        for message in messages:
+            warn(message, EstimationWarning,
+                 stacklevel=_stacklevel_outside_statsmodels())
+        return params
+
+    def _start_loglike(self, params):
+        """Loglikelihood at starting parameters"""
+        # fit only takes the free parameters from the starting parameters
+        includes_fixed = not self._has_fixed_params
+        if not includes_fixed:
+            params = params[self._free_params_index]
+        return self.loglike(params, includes_fixed=includes_fixed)
+
+    def _start_values(self, detrend=True, ar_root=None):
+        """
+        Starting parameters from conditional sum of squares estimates
+
+        Parameters
+        ----------
+        detrend : bool, optional
+            Whether to remove the trend from the data before estimating.
+        ar_root : float, optional
+            Largest modulus of the inverse roots of the autoregressive
+            estimates, if these are not stationary. If given, they are moved
+            into the stationary region instead of being replaced by zeros.
+
+        Returns
+        -------
+        params : ndarray
+            The starting parameters.
+        messages : list of str
+            The warnings that apply to `params`.
+        ar_root : float or None
+            Largest modulus of the inverse roots of autoregressive estimates
+            that were replaced by zeros, None if there are none.
+        """
+        messages = []
+        rejected_root = None
+        endog, trend, trend_coefs, params_exog = self._start_regression(detrend)
         if self.state_regression:
             params_exog = []
 
@@ -1254,10 +1321,21 @@ class SARIMAX(MLEModel):
             not is_invertible(np.r_[1, -params_ar])
         )
         if invalid_ar:
-            warn("Non-stationary starting autoregressive parameters"
-                 " found. Using zeros as starting parameters.",
-                 EstimationWarning, stacklevel=_stacklevel_outside_statsmodels())
-            params_ar *= 0
+            if ar_root is None:
+                messages.append(
+                    "Non-stationary starting autoregressive parameters"
+                    " found. Using zeros as starting parameters.")
+                lags = self.polynomial_ar.nonzero()[0]
+                polynomial = np.zeros(len(self.polynomial_ar))
+                polynomial[lags] = np.r_[1, -params_ar]
+                rejected_root = np.max(np.abs(np.roots(polynomial)))
+                params_ar *= 0
+            else:
+                # Scale the inverse roots so that the largest is 0.99
+                lags = self.polynomial_ar.nonzero()[0][1:]
+                params_ar = params_ar * (0.99 / ar_root) ** lags
+                # The correction of the trend belongs to the unscaled values
+                params_trend = np.asarray(params_trend) * 0
             # The MA estimates belong to the rejected AR estimates, and with
             # them alone the start values can be far from the data
             if self._k_trend:
@@ -1271,9 +1349,8 @@ class SARIMAX(MLEModel):
             not is_invertible(np.r_[1, params_ma])
         )
         if invalid_ma:
-            warn("Non-invertible starting MA parameters found."
-                 " Using zeros as starting parameters.",
-                 EstimationWarning, stacklevel=_stacklevel_outside_statsmodels())
+            messages.append("Non-invertible starting MA parameters found."
+                            " Using zeros as starting parameters.")
             params_ma *= 0
 
         # Seasonal Parameters
@@ -1291,9 +1368,8 @@ class SARIMAX(MLEModel):
             not is_invertible(np.r_[1, -params_seasonal_ar])
         )
         if invalid_seasonal_ar:
-            warn("Non-stationary starting seasonal autoregressive"
-                 " Using zeros as starting parameters.",
-                 EstimationWarning, stacklevel=_stacklevel_outside_statsmodels())
+            messages.append("Non-stationary starting seasonal autoregressive"
+                            " Using zeros as starting parameters.")
             params_seasonal_ar *= 0
 
         # If we have estimated non-invertible start parameters but enforce
@@ -1304,14 +1380,13 @@ class SARIMAX(MLEModel):
             not is_invertible(np.r_[1, params_seasonal_ma])
         )
         if invalid_seasonal_ma:
-            warn("Non-invertible starting seasonal moving average"
-                 " Using zeros as starting parameters.",
-                 EstimationWarning, stacklevel=_stacklevel_outside_statsmodels())
+            messages.append("Non-invertible starting seasonal moving average"
+                            " Using zeros as starting parameters.")
             params_seasonal_ma *= 0
 
         # The trend parameters are the intercept of the difference equation:
         # add the AR polynomial applied to the trend of the data
-        if self._k_trend > 0:
+        if self._k_trend > 0 and detrend:
             polynomial = np.ones(1)
             for lags, estimates in (
                 (self.polynomial_ar, params_ar),
@@ -1361,7 +1436,7 @@ class SARIMAX(MLEModel):
             params_variance = []
 
         # Combine all parameters
-        return np.r_[
+        params = np.r_[
             params_trend,
             params_exog,
             params_ar,
@@ -1372,6 +1447,7 @@ class SARIMAX(MLEModel):
             params_measurement_variance,
             params_variance
         ]
+        return params, messages, rejected_root
 
     def _ar_sum(self, params):
         """phi(1) * Phi(1), from all of the transformed parameters"""

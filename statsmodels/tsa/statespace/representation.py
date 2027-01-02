@@ -34,15 +34,22 @@ _EXPLOSIVE_MESSAGE = (
 )
 
 
-def _explosive_stationary_modulus(initialization, initial_state_cov, transition):
+def _explosive_stationary_modulus(
+    initialization, initial_state_cov, transition, unit_root=False
+):
     # For an explosive transition matrix, the discrete Lyapunov equation of the
     # stationary initial state covariance has a solution, but it is not a
     # covariance matrix if the shocks reach the explosive states. Returns the
     # largest modulus of the eigenvalues of the transition matrix of the first
     # block of states with stationary initialization whose solution has a
     # negative eigenvalue and whose transition matrix is explosive, or None.
+    # With unit_root=True, a transition matrix with a unit root to numerical
+    # precision is included: a solution with a negative eigenvalue is then
+    # rounding error, even if all of the variances are positive.
     cov = np.asarray(initial_state_cov)
     eps = np.finfo(float).eps
+    # The smallest squared modulus that counts
+    bound = 1 - eps**0.25 if unit_root else 1 + eps**0.25
     for index in initialization._stationary_blocks():
         if len(index) == cov.shape[0]:
             block_cov = np.real(cov)
@@ -63,20 +70,23 @@ def _explosive_stationary_modulus(initialization, initial_state_cov, transition)
             continue
         # The product of the largest eigenvalue of the transition matrix and
         # its conjugate must exceed 1 by more than the tolerance of the unit
-        # root check, which covers moduli closer to 1 if a variance is negative
+        # root check, which covers moduli closer to 1 if a variance is negative,
+        # or differ from 1 by less than it with unit_root=True
         block = np.real(np.asarray(transition)[np.ix_(index, index)])
         modulus = np.max(np.abs(np.linalg.eigvals(block)))
-        if modulus**2 > 1 + eps**0.25:
+        if modulus**2 > bound:
             return modulus
     return None
 
 
-def _check_explosive_stationary(initialization, initial_state_cov, transition):
+def _check_explosive_stationary(
+    initialization, initial_state_cov, transition, unit_root=False
+):
     # A simulation cannot draw the initial state from the stationary
     # initialization of an explosive transition matrix, which is not a
     # distribution
     modulus = _explosive_stationary_modulus(
-        initialization, initial_state_cov, transition
+        initialization, initial_state_cov, transition, unit_root=unit_root
     )
     if modulus is not None:
         raise _StationaryInitializationError(
@@ -1394,12 +1404,16 @@ class Representation:
         # Raises for the stationary initialization of an explosive transition
         # matrix, whose Lyapunov solution is not a covariance matrix, after
         # the state has been initialized. MLEModel.loglike turns this into
-        # -inf, as at a unit root; filtering does not raise.
+        # -inf, as at a unit root; filtering does not raise. Close to a unit
+        # root the computed solution can have a negative eigenvalue with
+        # positive variances, which the initialization does not catch, and the
+        # loglikelihood computed from it can be far above the true value.
         prefix = self.prefix
         _check_explosive_stationary(
             self.initialization,
             self._statespaces[prefix].initial_state_cov,
             self._representations[prefix]["transition"][..., 0],
+            unit_root=True,
         )
 
 

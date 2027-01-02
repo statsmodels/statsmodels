@@ -4487,6 +4487,82 @@ def test_start_params_trend_collinear_exog():
     assert_allclose(start_params[1], endog.mean(), rtol=1e-12)
 
 
+@pytest.mark.parametrize(
+    "name, units, order, desired",
+    [
+        # The detrended autoregressive estimates are just outside the
+        # stationary region. fit raised, stopped far below the maximum, or
+        # ended at a unit root with a loglikelihood far above the true one
+        ("realdpi", "level", (2, 0, 0), -1139.8311),
+        ("cpi", "level", (2, 0, 2), -244.6337),
+        # The start values from the detrended data lead to a local maximum,
+        # with an MA coefficient of -1
+        ("realcons", "log", (2, 1, 1), -197.1600),
+    ],
+)
+def test_fit_trend_stochastic(name, units, order, desired):
+    # The desired values are those of statsmodels 0.15.0, and are the
+    # loglikelihood at its estimates computed in high precision
+    endog = macrodata.load_pandas().data[name].to_numpy()
+    if units == "log":
+        endog = 100 * np.log(endog)
+    mod = sarimax.SARIMAX(endog, order=order, trend="c")
+
+    res = mod.fit(disp=False)
+
+    # atol: the local maxima and the failures differ by several units
+    assert_allclose(res.llf, desired, rtol=0, atol=0.01)
+
+
+def test_start_params_trend_near_unit_root():
+    # The autoregressive estimates of the detrended data are just outside the
+    # stationary region. They are moved into it, not replaced by zeros
+    endog = macrodata.load_pandas().data["realdpi"].to_numpy()
+    mod = sarimax.SARIMAX(endog, order=(2, 0, 0), trend="c")
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", EstimationWarning)
+        start_params = mod.start_params
+
+    roots = np.roots(np.r_[1, -start_params[1:3]])
+    assert_allclose(np.max(np.abs(roots)), 0.99, rtol=1e-10)
+    # With zeros it was -232296
+    assert mod.loglike(start_params) > -1500
+
+
+def test_start_params_trend_fixed():
+    endog = macrodata.load_pandas().data["realdpi"].to_numpy()
+    mod = sarimax.SARIMAX(endog, order=(2, 0, 0), trend="c")
+
+    with mod.fix_params({"sigma2": 4234.0}):
+        res = mod.fit(disp=False)
+
+    assert res.llf > -1139.84
+
+    # Start values are compared with the fixed parameters at their values. With
+    # no autoregression, the constant of the moved estimates is far too small
+    with mod.fix_params({"ar.L1": 0.0, "ar.L2": 0.0}):
+        with pytest.warns(EstimationWarning, match="autoregressive"):
+            start_params = mod.start_params
+
+    assert_allclose(start_params[0], endog.mean(), rtol=0.01)
+
+
+def test_loglike_near_unit_root():
+    # The computed covariance of the initial state has positive variances and
+    # a negative eigenvalue here. The loglikelihood from it was -26, far above
+    # the maximum of -1139.83, and fits could end here. Its value is -7.35e7
+    endog = macrodata.load_pandas().data["realdpi"].to_numpy()
+    mod = sarimax.SARIMAX(endog, order=(2, 0, 0), trend="c")
+
+    llf = mod.loglike(
+        [-2581.752629830018, -2.7938528601723078e-08, 0.9999999720614712,
+         3244827.470506901]
+    )
+
+    assert llf < -1139.84
+
+
 def test_fit_constant_restores_parameterization():
     # The parameterization that `fit` uses is not kept, also if it fails
     rng = np.random.default_rng(911)
