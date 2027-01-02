@@ -64,6 +64,20 @@ def test_arma_acovf():
     assert_allclose(rep1, rep2)
 
 
+@pytest.mark.parametrize("ar0,ma0", [(1.0, 2.0), (2.0, 1.0), (4.0, -3.0)])
+def test_arma_acovf_white_noise_leading_coefficients(ar0, ma0):
+    # ar0 * y_t = ma0 * e_t is white noise with variance (ma0 / ar0)**2 * sigma2
+    sigma2 = 1.5
+    expected = [(ma0 / ar0) ** 2 * sigma2, 0.0, 0.0]
+    assert_allclose(arma_acovf([ar0], [ma0], 3, sigma2), expected, rtol=1e-15)
+    process = ArmaProcess([ar0], [ma0])
+    assert_allclose(process.acovf(1), [(ma0 / ar0) ** 2], rtol=1e-15)
+    # the same process written with a lag that has the coefficient zero
+    assert_allclose(
+        arma_acovf([ar0], [ma0, 0.0], 3, sigma2), expected, rtol=1e-15
+    )
+
+
 def test_arma_acovf_persistent():
     # Test arma_acovf in case where there is a near-unit root.
     # .999 is high enough to trigger the "while ir[-1] > 5*1e-5:" clause,

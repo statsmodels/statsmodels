@@ -250,6 +250,13 @@ def arma_acovf(ar, ma, nobs=10, sigma2=1, dtype=None):
     arma_acf : Autocorrelation function for ARMA processes.
     acovf : Sample autocovariance estimation.
 
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       When neither polynomial has a lag, the leading coefficients ``ar[0]``
+       and ``ma[0]`` are used. The variance was ``sigma2`` whatever they were.
+
     References
     ----------
     .. [1] Brockwell, Peter J., and Richard A. Davis. 2009. Time Series:
@@ -272,7 +279,8 @@ def arma_acovf(ar, ma, nobs=10, sigma2=1, dtype=None):
     # Short-circuit for trivial corner-case
     if p == q == 0:
         out = np.zeros(nobs, dtype=dtype)
-        out[0] = sigma2
+        # ravel for the deprecated 2-D input
+        out[0] = sigma2 * (np.ravel(ma)[0] / np.ravel(ar)[0]) ** 2
         return out
     elif p > 0 and np.max(np.abs(np.roots(ar))) >= 1:
         raise ValueError(NONSTATIONARY_ERROR)
