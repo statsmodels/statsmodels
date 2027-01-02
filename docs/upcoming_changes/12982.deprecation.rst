@@ -1,0 +1,4 @@
+- ``proportion_confint`` with an array ``alpha`` and an array or pandas
+  ``count`` or ``nobs`` is deprecated. It gives a ``FutureWarning`` and will
+  raise a ``ValueError`` in statsmodels 0.18. Call it once for each ``alpha``.
+  :pr:`12982`
