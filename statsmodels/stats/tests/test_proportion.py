@@ -979,6 +979,22 @@ def test_power_ztost_prop():
         assert_almost_equal(np.maximum(power, 0), res_power, decimal=4)
 
 
+@pytest.mark.parametrize(
+    "kwds", [{"dist": "binom"}, {"continuity": 1}, {"continuity": (0.5, 1)}]
+)
+@pytest.mark.parametrize("upp, nobs, p_alt", [(0.1, 20, 0.02), (0.3, 5, 0.5)])
+def test_power_ztost_prop_zero_margin_empty_region(upp, nobs, p_alt, kwds):
+    # With low=0, the upper critical value is negative and no count rejects.
+    # It was rounded toward zero, so that a count of 0 was in the region.
+    assert smprop.binom_tost(0, nobs, 0, upp)[0] > 0.05
+    with pytest.warns(HypothesisTestWarning, match="no overlap"):
+        power, limits = smprop.power_ztost_prop(
+            0, upp, nobs, p_alt, nested_limits=False, **kwds
+        )
+    assert power == 0
+    assert limits[1] < 0
+
+
 @pytest.mark.parametrize("p_alt", [-0.1, 1.1])
 def test_power_ztost_prop_p_alt_invalid(p_alt):
     with pytest.raises(ValueError, match="p_alt must be in the range"):

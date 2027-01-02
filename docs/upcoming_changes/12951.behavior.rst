@@ -1,0 +1,2 @@
+- ``power_ztost_prop`` with ``low=0`` returns zero power for an empty rejection
+  region. The power was the probability of a count of 0. :pr:`12951`
