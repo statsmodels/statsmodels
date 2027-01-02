@@ -1,0 +1,5 @@
+- ``Mediation.fit`` simulates the mediator with the same random numbers with
+  and without the exposure. They were independent, which made the intervals of
+  the mediated effects, the total effect and the proportion mediated too wide
+  and their p-values too large, without limit if one unit of the exposure is
+  small relative to its spread. Results with a fixed seed change. :pr:`12720`

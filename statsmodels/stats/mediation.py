@@ -16,6 +16,7 @@ mediator, the results should be similar or identical to the earlier
 Baron-Kenny approach.
 """
 
+import copy
 import inspect
 
 import numpy as np
@@ -391,6 +392,14 @@ class Mediation:
                 and variance components of a MixedLM. The bootstrap of a
                 PHReg or GEE model without weights no longer raises a
                 ``TypeError``.
+
+            .. versionchanged:: 0.16.0
+
+                The mediator is simulated with the same random numbers with
+                and without the exposure. Before, they were independent, which
+                made the intervals of the mediated effects, the total effect
+                and the proportion mediated too wide and the p-values too
+                large.
         n_rep : int, optional
             The number of simulation replications.
         rng : int, array_like of int, numpy.random.Generator, numpy.random.RandomState, optional
@@ -468,14 +477,23 @@ class Mediation:
             predicted_outcomes = [[None, None], [None, None]]
             for tm in 0, 1:
                 mex = self._get_mediator_exog(tm)
+                if tm == 0:
+                    # Both values of the exposure use the same random numbers.
+                    # Independent draws add noise to the mediated effect that
+                    # does not vanish with more observations or replications.
+                    quantiles = rng.uniform(size=mex.shape[0])
+                    rng_copy = copy.deepcopy(rng)
                 kwargs = {"exog": mex}
                 if dist_scale and hasattr(mediator_result, "scale"):
                     kwargs["scale"] = mediator_result.scale
                 gen = self.mediator_model.get_distribution(mediation_params, **kwargs)
-                try:
-                    potential_mediator = gen.rvs(mex.shape[0], rng=rng)
-                except TypeError:
-                    potential_mediator = gen.rvs(mex.shape[0], random_state=rng)
+                if hasattr(gen, "ppf"):
+                    potential_mediator = gen.ppf(quantiles)
+                else:
+                    # the distributions of MixedLM and PHReg only have rvs
+                    potential_mediator = gen.rvs(
+                        mex.shape[0], rng=rng_copy if tm == 0 else rng
+                    )
 
                 for te in 0, 1:
                     oex = self._get_outcome_exog(te, potential_mediator)
