@@ -4954,6 +4954,60 @@ def test_information_is_expected_hessian(family, draw, canonical):
         assert not np.allclose(info, observed, rtol=1e-3)
 
 
+@pytest.mark.parametrize("x_out, y_out", [(40.0, 1.0), (40.0, 0.0), (-45.0, 1.0)])
+def test_hessian_logit_saturated_probability(x_out, y_out):
+    # The logit link is canonical, so the observed Hessian is -X'WX with the
+    # variances of the binomial as weights, also when a fitted probability
+    # rounds to 1, where it was nan, or is below eps, where it was of the order
+    # of 1e11 with the wrong sign.
+    exog = sm.add_constant([-2.0, -1.0, 0.0, 1.0, 2.0, x_out])
+    endog = np.array([0.0, 0.0, 1.0, 0.0, 1.0, y_out])
+    mod = GLM(endog, exog, family=sm.families.Binomial())
+    params = np.array([0.0, 1.0])
+    linpred = exog @ params
+    weights = special.expit(linpred) * special.expit(-linpred)
+    # atol: the off-diagonals are zero by symmetry, up to the clipped weight,
+    # eps, of the last observation times x_out
+    assert_allclose(
+        mod.hessian(params), -(exog.T * weights) @ exog, rtol=1e-10, atol=1e-11
+    )
+
+
+@pytest.mark.parametrize("method", ["newton", "bfgs", "lbfgs", "ncg"])
+def test_logit_saturated_probability_fit(method):
+    # The fitted probability of the last observation rounds to 1. The standard
+    # errors of the scipy optimizers were nan. Reference values from R 4.6.2:
+    # summary(glm(y ~ x, family = binomial))$coefficients[, 2]
+    bse_r = [1.1786756669533465, 0.9748524376379553]
+    exog = sm.add_constant([-2.0, -1.0, 0.0, 1.0, 2.0, 40.0])
+    endog = np.array([0.0, 0.0, 1.0, 0.0, 1.0, 1.0])
+    mod = GLM(endog, exog, family=sm.families.Binomial())
+    res = mod.fit(method=method, disp=False)
+    assert_allclose(res.fittedvalues[-1], 1, rtol=1e-15)
+    assert_allclose(res.bse, bse_r, rtol=1e-4)
+
+
+def test_logit_saturated_probability_influence():
+    # get_hat_matrix_diag and get_influence raised "SVD did not converge".
+    # Reference values from R 4.6.2: hatvalues(res) and cooks.distance(res)
+    hat_r = [
+        3.539049612336735e-01, 3.920488257351498e-01, 3.157134297441576e-01,
+        3.907495632630050e-01, 5.475832200236829e-01, 3.318115945256916e-13,
+    ]
+    cooks_r = [
+        2.56862896727e-02, 9.56260232403e-02, 6.28373536247e-01,
+        8.40256250288e-01, 2.81606048551e-01,
+    ]
+    exog = sm.add_constant([-2.0, -1.0, 0.0, 1.0, 2.0, 40.0])
+    endog = np.array([0.0, 0.0, 1.0, 0.0, 1.0, 1.0])
+    res = GLM(endog, exog, family=sm.families.Binomial()).fit(tol=1e-12)
+    assert_allclose(res.get_hat_matrix_diag(), hat_r, rtol=1e-6)
+    # Cook's distance of the saturated observation is zero up to rounding
+    cooks = res.get_influence().cooks_distance[0]
+    assert_allclose(cooks[:-1], cooks_r, rtol=1e-6)
+    assert_allclose(cooks[-1], 0, atol=1e-20)
+
+
 def _gamma_log_r_model():
     # Data of the reference values from R in the tests below:
     # set.seed(10498); n <- 20

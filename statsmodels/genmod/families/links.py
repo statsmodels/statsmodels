@@ -292,7 +292,16 @@ class Logit(Link):
         -------
         g''(z) : ndarray
             The value of the second derivative of the logit function
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           `p` is clipped to (eps, 1 - eps), as in ``deriv``. A `p` of 0 or 1
+           gave an infinite value, and the observed Hessian of a ``GLM`` with
+           such a fitted probability was nan.
         """
+        p = self._clean(p)
         v = p * (1 - p)
         return (2 * p - 1) / v**2
 
