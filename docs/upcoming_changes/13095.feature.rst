@@ -1,0 +1,6 @@
+- ``statsmodels.formula.api`` has the count models ``generalizedpoisson``,
+  ``negativebinomialp``, ``zeroinflatedpoisson``,
+  ``zeroinflatedgeneralizedpoisson``, ``zeroinflatednegativebinomialp``,
+  ``truncatedlfpoisson``, ``truncatedlfgeneralizedpoisson``,
+  ``truncatedlfnegativebinomialp`` and ``hurdlecountmodel``.
+  :issue:`7734`, :pr:`13095`
