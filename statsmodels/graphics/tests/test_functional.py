@@ -590,6 +590,16 @@ def _hdr_one_component_by_grid(curves, kernel_rng):
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
+@pytest.mark.parametrize("old, new", [("seed", "rng"), ("kernel_seed", "kernel_rng")])
+def test_hdr_deprecated_keyword_points_at_caller(old, new, close_figures):
+    match = f"the '{old}' keyword is deprecated, use '{new}' instead"
+    with pytest.warns(FutureWarning, match=match) as record:
+        hdrboxplot(data, ncomp=1, use_brute=True, n_jobs=1, **{old: 1234567})
+    assert record[0].filename == __file__
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
 def test_hdr_brute_one_process(close_figures):
     # use_brute with n_jobs=1 computes the band curves without a worker
     # process. With one component, the curves are known on a fine grid.
