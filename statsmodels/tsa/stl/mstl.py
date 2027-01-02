@@ -79,6 +79,11 @@ class MSTL:
         The lambda parameter for the Box-Cox transform to be applied to `endog`
         prior to decomposition. If None, no transform is applied. If "auto", a
         value will be estimated that maximizes the log-likelihood function.
+
+        .. versionchanged:: 0.16.0
+
+           A value of 0 takes the log of `endog`. It did not transform
+           `endog`.
     iterate : int, optional
         Number of iterations to use to refine the seasonal component.
     stl_kwargs : dict, optional
@@ -188,7 +193,7 @@ class MSTL:
         if self.lmbda == "auto":
             y, lmbda = boxcox(self._y, lmbda=None)
             self.est_lmbda = lmbda
-        elif self.lmbda:
+        elif self.lmbda is not None and self.lmbda is not False:
             y = boxcox(self._y, lmbda=self.lmbda)
         else:
             y = self._y
