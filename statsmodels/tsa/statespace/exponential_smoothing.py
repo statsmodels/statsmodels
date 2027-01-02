@@ -130,7 +130,7 @@ class ExponentialSmoothing(MLEModel):
 
     When the initial state is estimated (`initialization_method='estimated'`),
     there are only `n_seasons - 1` parameters, because the seasonal factors are
-    normalized to sum to one. The three parameters that are estimated
+    normalized to sum to zero. The three parameters that are estimated
     correspond to the lags "L0", "L1", and "L2" seasonal factors as of time
     t=0 (alternatively, the lags "L1", "L2", and "L3" as of time t=1).
 
@@ -806,8 +806,29 @@ class ExponentialSmoothingResults(MLEResults):
             if model._index_dates and model._index_freq is not None:
                 self.initial_state.index = model._index.shift(-1)[:1]
 
-    @Appender(MLEResults.summary.__doc__)
     def summary(self, alpha=.05, start=None):
+        """
+        Summarize the results
+
+        Parameters
+        ----------
+        alpha : float, optional
+            Significance level for the confidence intervals of the
+            parameters. Default is 0.05.
+        start : int, optional
+            The first observation of the sample that the summary reports.
+            Default is 0.
+
+        Returns
+        -------
+        Summary
+            The summary tables, which can be printed or converted to various
+            output formats.
+
+        See Also
+        --------
+        statsmodels.iolib.summary.Summary
+        """
         specification = ["A"]
         if self.model.trend and self.model.damped_trend:
             specification.append("Ad")

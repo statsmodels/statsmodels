@@ -251,6 +251,10 @@ class ExponentialSmoothing(TimeSeriesModel):
         default, the estimates, the bounds and the values in
         :meth:`fix_params` must satisfy this limit. If False,
         ``smoothing_trend`` can be any value between 0 and 1. See Notes.
+        Values passed to :meth:`fit` are used as given, without this limit
+        and without the limit of ``smoothing_seasonal`` by
+        ``1 - smoothing_level``, and do not restrict the estimates of the
+        other parameters.
 
         .. versionadded:: 0.16.0
 
@@ -285,6 +289,11 @@ class ExponentialSmoothing(TimeSeriesModel):
     ``smoothing_level`` and ``smoothing_trend``. If the estimates satisfy
     ``smoothing_trend = smoothing_level``, the limit is binding, and a model
     with ``restrict_trend=False`` can have a smaller sum of squared errors.
+
+    An additive seasonal component is updated as in the ETS models, from the
+    observation less the level and trend of the previous period.
+    ``stats::HoltWinters`` in R uses the level of the same period, so that its
+    ``gamma`` is ``smoothing_seasonal / (1 - smoothing_level)``.
 
     See the notebook `Exponential Smoothing
     <../examples/notebooks/generated/exponential_smoothing.html>`__
@@ -655,11 +664,13 @@ class ExponentialSmoothing(TimeSeriesModel):
         start : int, str, or datetime, optional
             Zero-indexed observation number at which to start forecasting, ie.,
             the first forecast is start. Can also be a date string to
-            parse or a datetime type.
+            parse or a datetime type. Default is the first observation after
+            the sample.
         end : int, str, or datetime, optional
             Zero-indexed observation number at which to end forecasting, ie.,
             the last forecast is end. Can also be a date string to
-            parse or a datetime type.
+            parse or a datetime type. Default is the last observation in the
+            sample, or `start` if `start` is after it.
 
         Returns
         -------
