@@ -1,0 +1,3 @@
+- ``MixedLMResults`` has ``rsquared_marginal`` and ``rsquared_conditional``,
+  the R-squared of Nakagawa and Schielzeth for the fixed effects alone and with
+  the random effects. :issue:`7984`, :pr:`12904`
