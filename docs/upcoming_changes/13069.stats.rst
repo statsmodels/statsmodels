@@ -1,0 +1,2 @@
+- ``sign_test`` with ``mu0`` of shape (nobs, 1) uses one value for each
+  observation. It compared every observation with every value. :pr:`13069`

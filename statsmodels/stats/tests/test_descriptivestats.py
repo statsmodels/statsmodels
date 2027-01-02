@@ -64,6 +64,31 @@ def test_sign_test_2d():
             sign_test(samp, mu0=6.5)
 
 
+@pytest.mark.parametrize(
+    "convert_mu0",
+    [lambda m: m[:, None], lambda m: pd.DataFrame(m[:, None])],
+    ids=["column", "frame"],
+)
+@pytest.mark.parametrize(
+    "convert_samp",
+    [lambda x: x, lambda x: x[:, None], lambda x: pd.DataFrame(x[:, None])],
+    ids=["1d", "column", "frame"],
+)
+def test_sign_test_column_mu0(convert_samp, convert_mu0):
+    # A column of mu0 has one value for each observation. It was broadcast to
+    # an nobs by nobs comparison.
+    rng = np.random.default_rng(5121)
+    x = rng.standard_normal(30)
+    mu0 = x + rng.standard_normal(30) + 0.5
+    expected = sign_test(x - mu0)
+    assert_equal(sign_test(convert_samp(x), mu0=convert_mu0(mu0)), expected)
+
+
+def test_sign_test_column_mu0_wrong_length():
+    with pytest.raises(ValueError, match="broadcast"):
+        sign_test(np.arange(5.0), mu0=np.ones((3, 1)))
+
+
 def test_sign_test():
     x = [7.8, 6.6, 6.5, 7.4, 7.3, 7.0, 6.4, 7.1, 6.7, 7.6, 6.8]
     M, p = sign_test(x, mu0=6.5)
