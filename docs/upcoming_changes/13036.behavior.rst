@@ -1,0 +1,2 @@
+- Influence measures of an observation with leverage one are nan. They were
+  ratios of rounding errors, and could empty the influence plot. :pr:`13036`
