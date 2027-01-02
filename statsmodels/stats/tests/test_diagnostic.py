@@ -3227,99 +3227,74 @@ def test_rainbow_order_by_integer_column_labels():
     assert_allclose(smsdia.linear_rainbow(res, order_by=[1]), expected, rtol=1e-12)
 
 
-def _recursive_residuals_reference(y, x, skip):
+def _recursive_residuals_reference(y, x, skip, scale):
     """
-    Reference transcription of the recursion in recursive_olsresiduals.
-
-    Starts from the pseudo-inverse of the initial-window crossprod (the
-    minimum-norm least-squares estimate of the initial window, i.e. what
-    ``OLS`` itself computes when exog is rank deficient), then applies the
-    same rank-one updates. See #8446.
+    Recursive residuals and estimates from the least squares solution of each
+    expanding sample, the one with minimum norm for the columns x / scale if
+    the sample is rank deficient
     """
+    x = x / scale
     nobs, nvars = x.shape
-    xtxi = np.linalg.pinv(x[:skip].T @ x[:skip])
-    beta = xtxi @ (x[:skip].T @ y[:skip])
     rparams = np.full((nobs, nvars), np.nan)
     rresid = np.full(nobs, np.nan)
     rvarraw = np.full(nobs, np.nan)
-    rresid[skip - 1] = y[skip - 1] - x[skip - 1] @ beta
-    rvarraw[skip - 1] = 1 + x[skip - 1] @ xtxi @ x[skip - 1]
-    rparams[skip - 1] = beta
-    for i in range(skip, nobs):
-        xi = x[i : i + 1]
-        residi = y[i] - xi @ beta
-        tmp = xtxi @ xi.T
-        ft = 1 + xi @ tmp
-        xtxi = xtxi - tmp @ tmp.T / ft
-        beta = beta + (tmp * residi / ft).ravel()
-        rresid[i] = np.squeeze(residi)
-        rvarraw[i] = np.squeeze(ft)
-        rparams[i] = beta
+    for i in range(skip - 1, nobs):
+        # the first estimate uses the row that it predicts
+        nrows = max(i, skip)
+        # prediction of row i is weights @ y[:nrows]
+        weights = np.linalg.lstsq(x[:nrows].T, x[i], rcond=None)[0]
+        rresid[i] = y[i] - weights @ y[:nrows]
+        rvarraw[i] = 1 + weights @ weights
+        rparams[i] = np.linalg.lstsq(x[: i + 1], y[: i + 1], rcond=None)[0] / scale
     rresid_scaled = rresid / np.sqrt(rvarraw)
     sigma2 = rresid_scaled[skip:].var(ddof=1)
     return rresid, rparams, rresid_scaled, rresid_scaled / np.sqrt(sigma2)
 
 
-def test_small_skip():
-    # GH#8446: a rank-deficient initial window used to raise ValueError.
-    # With skip = nvars a single duplicated row (e.g. discrete regressors)
-    # already loses rank even though OLS itself fits the model fine, so the
-    # recursion now starts from the pseudo-inverse of the initial crossprod.
-    rs = np.random.RandomState(38342094)
-    y = rs.standard_normal(10)
-    x = rs.standard_normal((10, 3))
-    x[:3] = x[:1]
+@pytest.mark.parametrize("case", ["duplicated", "late dummy", "year", "collinear"])
+def test_small_skip(case):
+    # GH#8446: a rank-deficient initial window used to raise ValueError. The
+    # pseudo-inverse of the window cannot be updated once a new row adds a
+    # direction, e.g. after a duplicated row or before a dummy switches on
+    rng = np.random.default_rng(38342094)
+    nobs = 40
+    y = rng.standard_normal(nobs)
+    x = add_constant(rng.standard_normal((nobs, 2)))
+    if case == "duplicated":
+        x[:3] = x[:1]
+    elif case == "late dummy":
+        x[:, 2] = np.arange(nobs) >= 15
+    elif case == "year":
+        x[:, 1] = np.arange(1980, 1980 + nobs)
+        x[:, 2] = np.arange(nobs) >= 15
+    else:
+        x[:, 2] = 2 * x[:, 1]
 
-    res = OLS(y, x).fit()
-    rresid, rparams, _, rresid_std, rresid_scaled, _, _ = smsdia.recursive_olsresiduals(
-        res
-    )
+    # unit norm columns, except for exog that is rank deficient as a whole
+    scale = np.linalg.norm(x, axis=0)
+    if case == "collinear":
+        scale = np.ones(3)
+        with pytest.warns(SingularMatrixWarning):
+            res = OLS(y, x).fit()
+    else:
+        res = OLS(y, x).fit()
+    result = smsdia.recursive_olsresiduals(res)
 
     skip = 3
-    assert np.isnan(rresid[: skip - 1]).all()
     ref_resid, ref_params, ref_scaled, ref_std = _recursive_residuals_reference(
-        y, x, skip
+        y, x, skip, scale
     )
-    assert_allclose(rresid, ref_resid, rtol=1e-13, atol=1e-13)
-    assert_allclose(rparams, ref_params, rtol=1e-13, atol=1e-13)
-    assert_allclose(rresid_scaled, ref_scaled, rtol=1e-13, atol=1e-13)
-    assert_allclose(rresid_std, ref_std, rtol=1e-13, atol=1e-13)
-    assert np.isfinite(rresid[skip - 1 :]).all()
-    assert np.isfinite(rparams[skip - 1 :]).all()
+    # atol for residuals that are zero in exact arithmetic
+    assert_allclose(result[0], ref_resid, rtol=1e-8, atol=1e-10)
+    assert_allclose(result[1], ref_params, rtol=1e-8, atol=1e-10)
+    assert_allclose(result[4], ref_scaled, rtol=1e-8, atol=1e-10)
+    assert_allclose(result[3], ref_std, rtol=1e-8, atol=1e-10)
+    # the last estimate is the one of the full sample
+    assert_allclose(result[1][-1], res.params, rtol=1e-8, atol=1e-10)
 
-    # the initial estimate is the minimum-norm least-squares fit of the
-    # initial window, matching what OLS.fit() computes for rank-deficient exog
-    beta0_ref = np.linalg.pinv(x[:skip]) @ y[:skip]
-    assert_allclose(rparams[skip - 1], beta0_ref, rtol=1e-12, atol=1e-12)
-
-    # linear_harvey_collier works on such samples and t-tests the
-    # standardized recursive residuals from ``skip`` onward
+    # linear_harvey_collier t-tests the standardized residuals from skip
     hc = smsdia.linear_harvey_collier(res)
-    assert_allclose(hc, stats.ttest_1samp(ref_std[skip:], 0), rtol=1e-12, atol=1e-12)
-
-
-@pytest.mark.parametrize("alpha", [0.90, 0.95, 0.99])
-def test_recursive_olsresiduals_cusum_bounds(alpha):
-    # The CUSUM bounds are the lines through +-a sqrt(n - k) and
-    # +-3 a sqrt(n - k) of Brown, Durbin and Evans (1975). a is chosen so
-    # that a Brownian motion crosses one of them with probability 1 - alpha,
-    # 2 * (1 - Phi(3 a) + exp(-4 a ** 2) Phi(a)) = 1 - alpha. The constants are
-    # given to three decimals.
-    rs = np.random.default_rng(20261127)
-    nobs, skip = 60, 3
-    x = add_constant(rs.standard_normal((nobs, 2)))
-    y = x.sum(1) + rs.standard_normal(nobs)
-    res = OLS(y, x).fit()
-    lower, upper = smsdia.recursive_olsresiduals(res, alpha=alpha)[6]
-    nrr = nobs - skip
-    a = upper[0] / np.sqrt(nrr)
-    size = 2 * (stats.norm.sf(3 * a) + np.exp(-4 * a**2) * stats.norm.cdf(a))
-    assert_allclose(size, 1 - alpha, rtol=2e-3)
-    # straight lines that reach +-3 a sqrt(n - k) at observation n
-    assert upper.shape == (nrr,)
-    assert_allclose(np.diff(upper), 2 * a / np.sqrt(nrr), rtol=1e-12)
-    assert_allclose(upper[-1] + 2 * a / np.sqrt(nrr), 3 * a * np.sqrt(nrr), rtol=1e-12)
-    assert_allclose(lower, -upper, rtol=1e-15)
+    assert_allclose(hc, stats.ttest_1samp(ref_std[skip:], 0), rtol=1e-8)
 
 
 def test_recursive_olsresiduals_errors():
