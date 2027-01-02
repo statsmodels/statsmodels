@@ -709,6 +709,10 @@ class ConditionalPoisson(_ConditionalModel):
     ----------
     endog : array_like
         The response variable
+
+        .. versionchanged:: 0.16.0
+
+           Negative values raise a ValueError. The results were meaningless.
     exog : array_like
         The covariates
     groups : array_like
@@ -743,6 +747,9 @@ class ConditionalPoisson(_ConditionalModel):
 
     def __init__(self, endog, exog, missing="none", **kwargs):
         super().__init__(endog, exog, missing=missing, **kwargs)
+        # complex endog is deprecated and only warns until 0.18
+        if np.isrealobj(self.endog) and np.any(self.endog < 0):
+            raise ValueError("endog must be counts, it has negative values")
         # Given its total, the counts of a group are multinomial. This is the
         # logarithm of the multinomial coefficients, summed over the groups.
         self._log_coef = sum(
@@ -948,6 +955,17 @@ class ConditionalMNLogit(_ConditionalModel):
         The dependent variable, must be integer-valued, coded
         0, 1, ..., c-1, where c is the number of response
         categories.
+
+        .. versionchanged:: 0.16.0
+
+           Codes that are not integers raise a ValueError. Their fractions were
+           discarded.
+
+        .. versionchanged:: 0.16.0
+
+           A code from 0 to the largest value of endog without an observation
+           in a group with more than one category raises a ValueError. The
+           coefficients were not identified, for example with codes 1, 2, 3.
     exog : array_like
         The independent variables.
     groups : array_like
@@ -995,7 +1013,11 @@ class ConditionalMNLogit(_ConditionalModel):
         super().__init__(endog, exog, missing=missing, **kwargs)
 
         # endog must be integers
-        self.endog = self.endog.astype(int)
+        codes = self.endog.astype(int)
+        # complex endog is deprecated and only warns until 0.18
+        if np.isrealobj(self.endog) and np.any(codes != self.endog):
+            raise ValueError("endog must be coded as 0, 1, ..., k - 1")
+        self.endog = codes
 
         self.k_cat = int(self.endog.max()) + 1
         self.df_model = (self.k_cat - 1) * self.exog.shape[1]
@@ -1015,6 +1037,19 @@ class ConditionalMNLogit(_ConditionalModel):
         if self.endog.min() < 0:
             msg = "endog may not contain negative values"
             raise ValueError(msg)
+
+        # The coefficients of a category that is not in a group of the
+        # likelihood are not identified, and with codes such as 1, 2, 3 the
+        # reference category is such a category
+        if self._n_groups:
+            observed = np.unique(np.concatenate(self._endog_grp).astype(int))
+            if not np.array_equal(observed, np.arange(self.k_cat)):
+                missing_codes = np.setdiff1d(np.arange(self.k_cat), observed)
+                raise ValueError(
+                    "endog must be coded as 0, 1, ..., k - 1 and every code "
+                    "must be in a group with more than one category. There is "
+                    f"no such observation of {missing_codes.tolist()}."
+                )
 
         grx = collections.defaultdict(list)
         for k, v in enumerate(self.groups):
