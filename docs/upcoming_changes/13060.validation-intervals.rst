@@ -1,0 +1,3 @@
+- ``GLM.fit`` raises a ``ValueError`` for an ``optim_hessian`` other than "oim"
+  or "eim". It used the observed Hessian. ``optim_hessian=None`` no longer
+  raises with a method other than IRLS. :pr:`13060`
