@@ -1,0 +1,2 @@
+- With ``remove_bias=True``, ``resid``, ``sse``, the information criteria and
+  ``simulate`` of Holt-Winters results include the correction. :pr:`13149`
