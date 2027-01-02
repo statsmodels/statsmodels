@@ -2162,7 +2162,7 @@ def proportions_ztest(count, nobs, value=None, alternative="two-sided", prop_var
         each independent sample
     nobs : {int, array_like}
         the number of trials or observations, with the same length as
-        count.
+        count. A single ``count`` or ``nobs`` is used for both samples.
     value : float or array_like, optional
         This is the value of the null hypothesis equal to the proportion in the
         case of a one sample test. In the case of a two-sample test, the
@@ -2222,6 +2222,11 @@ def proportions_ztest(count, nobs, value=None, alternative="two-sided", prop_var
 
     .. versionchanged:: 0.16.0
 
+       A single ``count`` with two ``nobs`` is the count of both samples also
+       in the pooled proportion, which only included it once before.
+
+    .. versionchanged:: 0.16.0
+
        The two-sample test with a nonzero ``value`` uses the variances of the
        two samples. It used the variance of the pooled samples, which is only
        valid if the proportions are equal under the null hypothesis.
@@ -2252,6 +2257,9 @@ def proportions_ztest(count, nobs, value=None, alternative="two-sided", prop_var
 
     if nobs.size == 1:
         nobs = nobs * np.ones_like(count)
+    if count.size == 1:
+        # the pooled proportion sums the counts of all samples
+        count = count * np.ones_like(nobs)
 
     if not np.all(np.isfinite(count)):
         # NaN and inf pass the sign comparisons below and come back as NaN
