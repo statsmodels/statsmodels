@@ -1,0 +1,3 @@
+- ``OLSInfluence.cov_ratio`` was wrong for results with a robust ``cov_type``
+  and for designs with redundant columns. It is nan for an observation with
+  leverage one, which had 0 or rounding noise. :pr:`13034`
