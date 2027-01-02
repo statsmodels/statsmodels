@@ -1221,6 +1221,14 @@ class MixedLM(base.LikelihoodModel):
            structured array raised an AttributeError with
            ``re_formula="1"``, `vc_formula` or ``missing="drop"``.
 
+        .. deprecated:: 0.16.0
+
+           A Series passed as `groups` is paired with the rows of `data` by
+           position, with a ``LabelMatchingWarning`` where matching by label
+           would change the result. After statsmodels 0.18 is released, it is
+           matched by label, as now with the option ``future.match_labels``,
+           see :ref:`labelled_inputs`.
+
         If the variance component is intended to produce random
         intercepts for disjoint subsets of a group, specified by
         string labels or a categorical data value, always use '0 +' in
@@ -1295,6 +1303,12 @@ class MixedLM(base.LikelihoodModel):
             group_name = groups
             groups = np.asarray(data[groups])
         else:
+            from statsmodels.base.data import _match_extra_rows
+
+            # a Series is matched to the index of data before it is converted
+            groups = _match_extra_rows(
+                f"{cls.__name__}.from_formula", data, {"groups": groups}
+            )["groups"]
             groups = np.asarray(groups)
         # Checked here since missing="drop" and vc_formula use groups below
         array_like(groups, "groups", dtype=None, ndim=1, shape=(data.shape[0],))
