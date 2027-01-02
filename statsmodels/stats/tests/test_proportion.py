@@ -2103,6 +2103,21 @@ def test_equivalence_2indep():
         )
         assert_allclose(res.pvalue[0], alpha, atol=1e-10)
 
+@pytest.mark.parametrize(
+    "kwds, method, compare",
+    [
+        ({}, "agresti-caffo", "diff"),
+        ({"compare": "ratio"}, "log-adjusted", "ratio"),
+        ({"compare": "or"}, "logit-adjusted", "odds-ratio"),
+        ({"method": "agr"}, "agresti-caffo", "diff"),
+    ],
+)
+def test_tost_2indep_result_method(kwds, method, compare):
+    low, upp = (-0.5, 0.5) if compare == "diff" else (0.5, 2)
+    res = smprop.tost_proportions_2indep(7, 34, 1, 34, low, upp, **kwds)
+    assert res.method == method
+    assert res.compare == compare
+
 
 @pytest.mark.parametrize("correction", [True, False])
 @pytest.mark.parametrize(
