@@ -1,0 +1,3 @@
+- ``CalendarTimeTrend`` and ``CalendarFourier`` with a multiple of a frequency,
+  such as ``"2W"`` or ``"15min"``, use periods of that length. The trend was
+  not linear in time and the Fourier cycle was too short. :pr:`13080`

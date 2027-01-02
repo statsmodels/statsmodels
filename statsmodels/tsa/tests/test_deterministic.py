@@ -699,6 +699,56 @@ def test_calendar_time_trend():
     assert list(terms.columns) == cols
 
 
+@pytest.mark.parametrize(
+    "freq, origin, length, index_freq",
+    [
+        ("2D", "1970-01-01", "2D", "12h"),
+        # Weeks start on Monday, and 1969-12-29 is in week 1
+        ("2W", "1969-12-22", "14D", "D"),
+        ("15min", "1970-01-01", "15min", "5min"),
+        ("6h", "1970-01-01", "6h", "h"),
+    ],
+)
+def test_calendar_terms_of_a_fixed_length_multiple(freq, origin, length, index_freq):
+    # The periods of n periods of the base freq were taken to start at each of
+    # these, so that the trend was not linear and the cycles were too short
+    index = pd.date_range("2000-01-05", periods=40, freq=index_freq)
+    position = (index - pd.Timestamp(origin)) / pd.Timedelta(length)
+    position = position.to_numpy()
+    trend = CalendarTimeTrend(freq, constant=False, order=1)
+    np.testing.assert_allclose(trend.in_sample(index)["trend"], position + 1)
+    based = CalendarTimeTrend(freq, constant=False, order=1, base_period=index[0])
+    np.testing.assert_allclose(
+        based.in_sample(index)["trend"], position - np.floor(position[0]) + 1
+    )
+    fourier = CalendarFourier(freq, 1)
+    angle = 2 * np.pi * (position % 1)
+    expected = np.column_stack([np.sin(angle), np.cos(angle)])
+    # atol: values that are zero up to rounding
+    np.testing.assert_allclose(fourier.in_sample(index), expected, atol=1e-10)
+    oos = fourier.out_of_sample(8, index[:32])
+    np.testing.assert_allclose(oos, expected[32:], atol=1e-10)
+
+
+@pytest.mark.parametrize("freq", ["2ME", "2QE", "2YE"])
+def test_calendar_trend_of_a_multiple_counts_its_periods(freq):
+    index = pd.date_range("2000-01-31", periods=8, freq=freq)
+    trend = CalendarTimeTrend(freq, constant=False, order=1)
+    values = trend.in_sample(index)["trend"]
+    # atol: the fraction of a period at the end of its first month depends on
+    # the lengths of the months
+    np.testing.assert_allclose(np.diff(values), 1, atol=0.05)
+
+
+def test_calendar_terms_of_two_months():
+    # Periods of two months from January 1970: Jan-Feb, Mar-Apr, ...
+    index = pd.DatetimeIndex(["2000-01-01", "2000-02-15", "2000-03-01"])
+    ratio = np.array([0, 45 / 60, 0])
+    number = np.array([180, 180, 181])
+    trend = CalendarTimeTrend("2ME", constant=False, order=1).in_sample(index)
+    np.testing.assert_allclose(trend["trend"], number + 1 + ratio, rtol=1e-12)
+
+
 def test_calendar_seasonal_period_w():
     period = "W"
     index = pd.date_range("2000-01-03", freq="h", periods=600)

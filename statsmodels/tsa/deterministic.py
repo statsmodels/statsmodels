@@ -693,15 +693,30 @@ class CalendarDeterministicTerm(DeterministicTerm, ABC):
         """The frequency of the deterministic terms"""
         return self._freq.freqstr
 
+    def _locate(
+        self, index: pd.DatetimeIndex
+    ) -> tuple[np.ndarray, pd.PeriodIndex]:
+        """
+        The number of the period of freq that holds each timestamp, and the
+        first period of the base frequency in it
+
+        A multiple of a frequency, such as "2W", has periods of n periods of
+        the base frequency, counted from the origin of the periods.
+        """
+        n = self._period_freq.n
+        periods = index.to_period(self._period_freq.base)
+        ordinals = periods.asi8
+        return ordinals // n, periods - ordinals % n
+
     def _compute_ratio(
         self, index: pd.DatetimeIndex | pd.PeriodIndex
     ) -> np.ndarray:
         if isinstance(index, pd.PeriodIndex):
             index = index.to_timestamp()
-        delta = index - index.to_period(self._period_freq).to_timestamp()
-        pi = index.to_period(self._period_freq)
-        gap = (pi + 1).to_timestamp() - pi.to_timestamp()
-        return delta.to_numpy() / gap.to_numpy()
+        first = self._locate(index)[1]
+        start = first.to_timestamp()
+        gap = (first + self._period_freq.n).to_timestamp() - start
+        return (index - start).to_numpy() / gap.to_numpy()
 
     def _check_index_type(
         self,
@@ -741,14 +756,20 @@ class CalendarFourier(CalendarDeterministicTerm, FourierDeterministicTerm):
         periods, for example "D", "W", "ME", "QE" or "YE", or a
         start-anchored frequency ("MS", "QS-m", "YS-m", "BMS", "BQS-m" or
         "BYS-m"), which is mapped to the end-anchored frequency with the same
-        periods (see ``map_start_anchored``).
+        periods (see ``map_start_anchored``). The periods of a multiple of a
+        frequency, such as "2W" or "15min", have that length and are counted
+        from the origin of pandas periods.
 
         .. versionchanged:: 0.16.0
 
            A frequency that pandas does not support for periods raises a
            ``ValueError``. Before, an error, usually an ``AttributeError``, was
            raised when the terms were computed. Start-anchored frequencies are
-           mapped to end-anchored ones.
+           mapped to end-anchored ones. The terms of a multiple of a
+           frequency have the cycle of that length. They were computed from
+           periods that started at each period of the base frequency, so that
+           the cycle of "2D" restarted every day, and the terms of "15min"
+           were constant for an index with a freq of 5 minutes.
     order : int
         The number of Fourier components to include.
     map_start_anchored : bool, optional
@@ -1044,14 +1065,19 @@ class CalendarTimeTrend(CalendarDeterministicTerm, TimeTrendDeterministicTerm):
         periods, for example "D", "W", "ME", "QE" or "YE", or a
         start-anchored frequency ("MS", "QS-m", "YS-m", "BMS", "BQS-m" or
         "BYS-m"), which is mapped to the end-anchored frequency with the same
-        periods (see ``map_start_anchored``).
+        periods (see ``map_start_anchored``). The periods of a multiple of a
+        frequency, such as "2W" or "15min", have that length and are counted
+        from the origin of pandas periods.
 
         .. versionchanged:: 0.16.0
 
            A frequency that pandas does not support for periods raises a
            ``ValueError``. Before, an error, usually an ``AttributeError``, was
            raised when the terms were computed. Start-anchored frequencies are
-           mapped to end-anchored ones.
+           mapped to end-anchored ones. The trend of a multiple of a frequency
+           counts periods of that length. It counted periods of the base
+           frequency and was not linear in time, for example it rose by 1/14
+           a day and then by 4/7 once a week for "2W".
     constant : bool, optional
         Flag indicating whether a constant should be included.
     order : int, optional
@@ -1153,7 +1179,7 @@ class CalendarTimeTrend(CalendarDeterministicTerm, TimeTrendDeterministicTerm):
         self._ref_i8 = 0
         if base_period is not None:
             pr = pd.period_range(base_period, periods=1, freq=self._period_freq)
-            self._ref_i8 = pr.asi8[0]
+            self._ref_i8 = pr.asi8[0] // self._period_freq.n
         self._base_period = None if base_period is None else str(base_period)
 
     @property
@@ -1230,8 +1256,7 @@ class CalendarTimeTrend(CalendarDeterministicTerm, TimeTrendDeterministicTerm):
         timestamps = index
         if isinstance(index, pd.PeriodIndex):
             timestamps = index.to_timestamp()
-        index_i8 = timestamps.to_period(self._period_freq).asi8
-        index_i8 = index_i8 - self._ref_i8 + 1
+        index_i8 = self._locate(timestamps)[0] - self._ref_i8 + 1
         time = index_i8.astype(np.double) + ratio
         time = time[:, None]
         terms = self._get_terms(time)
