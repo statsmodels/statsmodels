@@ -5792,6 +5792,72 @@ def test_fvalue_zero_mse_resid():
         assert np.isnan(res.f_pvalue)
 
 
+@pytest.fixture(scope="module")
+def stacked_panel():
+    # 8 units with 5 periods each, stacked by unit
+    rng = np.random.default_rng(7123)
+    exog = add_constant(rng.standard_normal(40))
+    endog = exog[:, 1] + rng.standard_normal(40)
+    unit = np.repeat(np.arange(8), 5)
+    time = np.tile(np.arange(5), 8)
+    return endog, exog, unit, time
+
+
+@pytest.mark.parametrize(
+    "missing",
+    [
+        np.r_[np.nan, np.arange(39) // 5],
+        np.r_[np.datetime64("NaT"), np.full(39, np.datetime64("2020-01-01"))],
+    ],
+    ids=["nan", "NaT"],
+)
+@pytest.mark.parametrize(
+    "cov_type, key",
+    [
+        ("cluster", "groups"),
+        ("two-way", "groups"),
+        ("hac-panel", "groups"),
+        ("hac-panel", "time"),
+        ("hac-groupsum", "groups"),
+    ],
+)
+def test_cov_kwds_missing_labels(stacked_panel, cov_type, key, missing):
+    # missing labels were one cluster or unit
+    endog, exog, unit, time = stacked_panel
+    if cov_type == "two-way":
+        cov_type = "cluster"
+        missing = np.column_stack([unit.astype(missing.dtype), missing])
+    cov_kwds = {key: missing}
+    if cov_type.startswith("hac"):
+        cov_kwds["maxlags"] = 0
+    if cov_type == "hac-groupsum":
+        cov_kwds["time"] = time
+    with pytest.raises(ValueError, match="contains missing values"):
+        OLS(endog, exog).fit(cov_type=cov_type, cov_kwds=cov_kwds)
+
+
+@pytest.mark.parametrize("key", ["groups", "time"])
+def test_hac_panel_stacked_by_period(stacked_panel, key):
+    # all rows were one unit with time, and each row was a unit with groups
+    endog, exog, unit, time = stacked_panel
+    order = np.lexsort((unit, time))
+    labels = {"groups": unit, "time": time}[key]
+    cov_kwds = {key: labels[order], "maxlags": 0}
+    model = OLS(endog[order], exog[order])
+    with pytest.raises(ValueError, match="Sort the data by unit"):
+        model.fit(cov_type="hac-panel", cov_kwds=cov_kwds)
+
+
+def test_hac_panel_units_not_in_blocks(stacked_panel):
+    # each block was a unit
+    endog, exog, unit, _ = stacked_panel
+    model = OLS(endog, exog)
+    shuffled = np.random.default_rng(7125).permutation(unit)
+    for groups in (shuffled, unit % 4):
+        with pytest.raises(ValueError, match="not in one block"):
+            model.fit(cov_type="hac-panel", cov_kwds={"groups": groups, "maxlags": 1})
+
+
 def test_compare_f_test_same_model():
     x = np.random.default_rng(0).normal(size=(20, 2))
     res = OLS(x[:, 0], x[:, 1]).fit()
