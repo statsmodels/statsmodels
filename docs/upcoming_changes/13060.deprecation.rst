@@ -1,0 +1,3 @@
+- Keyword arguments that ``GLM.fit`` does not use with IRLS, for example a
+  misspelled option, give a ``FutureWarning``. They will raise a ``TypeError``
+  after statsmodels 0.18 is released. :pr:`13060`
