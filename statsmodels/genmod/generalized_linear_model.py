@@ -362,15 +362,15 @@ class GLM(base.LikelihoodModel):
     +---------------+----------------------------------+
     | Residual Type | Applicable weights               |
     +===============+==================================+
-    | Anscombe      | ``var_weights``                  |
+    | Anscombe      | ``var_weights`` and ``n_trials`` |
     +---------------+----------------------------------+
-    | Deviance      | ``var_weights``                  |
+    | Deviance      | ``var_weights`` and ``n_trials`` |
     +---------------+----------------------------------+
     | Pearson       | ``var_weights`` and ``n_trials`` |
     +---------------+----------------------------------+
-    | Reponse       | ``n_trials``                     |
+    | Response      | ``n_trials``                     |
     +---------------+----------------------------------+
-    | Working       | ``n_trials``                     |
+    | Working       | none                             |
     +---------------+----------------------------------+
 
     A ``DomainWarning`` is issued if ``endog`` is outside of the support of the
@@ -2322,7 +2322,9 @@ class GLM(base.LikelihoodModel):
                The refit results use the names of pandas data, as those of
                ``fit`` do. Before, they were not wrapped.
         opt_method : str, optional
-            The method used for numerical optimization.
+            The method of ``scipy.optimize.minimize`` used for the ridge fit,
+            ``method="elastic_net"`` with ``L1_wt=0``.  The other fits ignore
+            it.
         **kwargs
             Additional keyword arguments used when fitting the model.
 
@@ -2973,7 +2975,10 @@ class GLMResults(base.LikelihoodModelResults):
     def resid_response(self):
         """
         Response residuals.  The response residuals are defined as
-        `endog` - `fittedvalues`
+        `n_trials` * (`endog` - `mu`), where `n_trials` is the number of trials
+        for the Binomial family and 1 for other families.  For the Binomial
+        family `endog` is the proportion of successes, so the residuals are
+        those of the counts of successes.
         """
         return self._n_trials * (self._endog - self.mu)
 
@@ -3015,8 +3020,8 @@ class GLMResults(base.LikelihoodModelResults):
     def resid_anscombe(self):
         """
         Anscombe residuals.  See sm.families.family for distribution-
-        specific Anscombe residuals. Currently, the unscaled residuals are
-        provided. In a future version, the scaled residuals will be provided.
+        specific Anscombe residuals.  These are the scaled residuals,
+        ``resid_anscombe_scaled``.
         """
         return self.resid_anscombe_scaled
 
@@ -3857,8 +3862,9 @@ class GLMResults(base.LikelihoodModelResults):
             for now.
         count : bool, optional
             If False, treats count variables (if present) as continuous.  This
-            is the default.  Else if True, the marginal effect is the
-            change in probabilities when each observation is increased by one.
+            is the default.  Else if True, the marginal effect of a count
+            variable is half the change of the prediction (of its log for
+            "eyex" and "eydx") between one below and one above its value.
 
         Returns
         -------
