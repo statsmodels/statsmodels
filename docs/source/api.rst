@@ -274,6 +274,15 @@ details.
    ~statsmodels.formula.api.mnlogit
    ~statsmodels.formula.api.poisson
    ~statsmodels.formula.api.negativebinomial
+   ~statsmodels.formula.api.generalizedpoisson
+   ~statsmodels.formula.api.negativebinomialp
+   ~statsmodels.formula.api.zeroinflatedpoisson
+   ~statsmodels.formula.api.zeroinflatedgeneralizedpoisson
+   ~statsmodels.formula.api.zeroinflatednegativebinomialp
+   ~statsmodels.formula.api.truncatedlfpoisson
+   ~statsmodels.formula.api.truncatedlfgeneralizedpoisson
+   ~statsmodels.formula.api.truncatedlfnegativebinomialp
+   ~statsmodels.formula.api.hurdlecountmodel
    ~statsmodels.formula.api.quantreg
    ~statsmodels.formula.api.phreg
    ~statsmodels.formula.api.glmgam
