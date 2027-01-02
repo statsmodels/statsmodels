@@ -37,6 +37,30 @@ def _maxabs(x):
     return np.abs(x).max()
 
 
+def _pinv_scaled(a):
+    """
+    Pseudo-inverse of the covariance of moment conditions, or of its inverse
+
+    The matrix is scaled to unit diagonal first, so that the directions that
+    are dropped as singular do not depend on the units of the moment
+    conditions.
+
+    Parameters
+    ----------
+    a : array_like
+        A square matrix.
+
+    Returns
+    -------
+    ndarray
+        The pseudo-inverse of `a`.
+    """
+    scale = np.sqrt(np.abs(np.diag(a)))
+    scale[scale == 0] = 1
+    outer = np.outer(scale, scale)
+    return np.linalg.pinv(a / outer) / outer
+
+
 def _warn_not_converged(flag, params, optim_method, optim_args, score, args):
     """
     Issue a ConvergenceWarning if a GMM optimization did not converge
@@ -403,6 +427,15 @@ class GMM(Model):
         The same options as for weight matrix also apply to the calculation of
         the estimate of the covariance matrix of the parameter estimates.
 
+        .. versionchanged:: 0.16.0
+
+           The weight matrices do not depend on the units of the moment
+           conditions. With instruments of very different magnitude, for
+           example an income and its square, directions were dropped from the
+           weight matrix and the estimates were wrong. With redundant
+           instruments, for example a constant and dummies for all categories,
+           the standard errors were wrong or a ``LinAlgError`` was raised.
+
         """
         # TODO: add check for correct wargs keys
         #       currently a misspelled key is not detected,
@@ -420,7 +453,7 @@ class GMM(Model):
 
         if maxiter in {0, "cue"}:
             if inv_weights is not None:
-                weights = np.linalg.pinv(inv_weights)
+                weights = _pinv_scaled(inv_weights)
             else:
                 # let start_weights handle the inv=False for maxiter=0
                 weights = self.start_weights(inv=False)
@@ -455,7 +488,7 @@ class GMM(Model):
                 wargs=wargs,
                 params=params,
             )
-            weights = np.linalg.pinv(inv_weights)
+            weights = _pinv_scaled(inv_weights)
 
         # TODO: use Bunch instead ?
         options_other = {
@@ -710,7 +743,7 @@ class GMM(Model):
         inv_weights = self.calc_weightmatrix(
             moms, weights_method=weights_method, wargs=wargs, params=params
         )
-        weights = np.linalg.pinv(inv_weights)
+        weights = _pinv_scaled(inv_weights)
         return np.dot(np.dot(moms.mean(0), weights), moms.mean(0))
 
     def fititer(
@@ -773,7 +806,7 @@ class GMM(Model):
         winv_new = w
         for it in range(maxiter):
             winv = winv_new
-            w = np.linalg.pinv(winv)
+            w = _pinv_scaled(winv)
             # this is still calling function not method
             #            resgmm = fitgmm(momcond, (), start, weights=winv, fixed=None,
             #                            weightsoptimal=False)
@@ -1225,7 +1258,7 @@ class GMMResults(LikelihoodModelResults):
 
         if use_weights:
             # the weight matrix is the inverse of the covariance of moments
-            omegahat = np.linalg.pinv(weights)
+            omegahat = _pinv_scaled(weights)
         else:
             omegahat = self.model.calc_weightmatrix(
                 moms, weights_method=weights_method, wargs=wargs, params=self.params
@@ -1240,7 +1273,7 @@ class GMMResults(LikelihoodModelResults):
         elif has_optimal_weights:
             # TOD0 make has_optimal_weights depend on convergence or iter >2
             cov = np.linalg.inv(
-                np.dot(gradmoms.T, np.dot(np.linalg.inv(omegahat), gradmoms))
+                np.dot(gradmoms.T, np.dot(_pinv_scaled(omegahat), gradmoms))
             )
         else:
             gw = np.dot(gradmoms.T, weights)
