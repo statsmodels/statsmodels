@@ -138,6 +138,60 @@ def _get_epsilon(x, s, epsilon, n):
     return np.asarray(h)
 
 
+def _loglike_epsilon(params, s, loglike, *exog):
+    """
+    Stepsizes of numerical derivatives of a log-likelihood for large exog
+
+    The default stepsize, ``EPS**(1/s) * max(|x|, 0.1)``, does not depend on
+    the units of the data. It is far too large for the coefficient of a
+    regressor with large values, which is small.
+
+    Parameters
+    ----------
+    params : array_like
+        Parameters at which the derivative is evaluated. They do not need to
+        correspond to the columns of exog.
+    s : int
+        Scale exponent of the default stepsize, see `_get_epsilon`.
+    loglike : callable
+        The log-likelihood, `loglike(params)` returns a scalar.
+    *exog : ndarray or None
+        The explanatory variables of the model, observations in rows.
+
+    Returns
+    -------
+    None or ndarray
+        None if no value of exog is larger than 100 in absolute value, then the
+        default stepsize is used. Otherwise the default stepsize, reduced for
+        each parameter for which it changes the log-likelihood too much.
+    """
+    if all(x is None or np.max(np.abs(x), initial=0) <= 100 for x in exog):
+        return None
+    k_params = len(params)
+    nobs = len(exog[0])
+    # The second difference with the step of approx_hess divided by nobs
+    # measures the change of the linear predictor, in any units of exog. It
+    # is one-sided, so that positive parameters do not become negative.
+    step = _get_epsilon(params, 4, None, k_params)
+    factor = np.ones(k_params)
+    llf = loglike(params)
+    for i in range(k_params):
+        ei = np.zeros(k_params)
+        shrink = 1.0
+        for _ in range(10):
+            ei[i] = shrink * step[i]
+            with np.errstate(all="ignore"):
+                diff = loglike(params + 2 * ei) - 2 * loglike(params + ei) + llf
+                change = np.abs(diff) / nobs
+            if change <= 1e-6:
+                factor[i] = shrink
+                break
+            # aim at a change of 1e-8, the step can be so large that the
+            # change is not finite
+            shrink *= max(np.sqrt(1e-8 / change), 1e-3) if change < np.inf else 1e-3
+    return factor * _get_epsilon(params, s, None, k_params)
+
+
 def approx_fprime(x, f, epsilon=None, args=(), kwargs=None, centered=False):
     """
     Gradient of function, or Jacobian if function f returns 1d array

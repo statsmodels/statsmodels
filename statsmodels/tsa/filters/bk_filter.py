@@ -6,6 +6,7 @@ from statsmodels.tools._validation import (
     array_like,
     float_like,
     int_like,
+    is_bool_like,
 )
 
 
@@ -94,9 +95,13 @@ def bkfilter(x, low=6, high=32, K=12):
     # Lancosz Sigma Factors np.sinc(2*j/(2.*K+1))
     pw = PandasWrapper(x)
     x = array_like(x, "x", maxdim=2)
+    # A bool is not a period: True taken as 1.0 gave meaningless cycles
+    for name, value in (("low", low), ("high", high)):
+        if is_bool_like(np.squeeze(value), strict=True):
+            raise TypeError(f"{name} must be a period of oscillation, not a bool")
     low = float_like(low, "low")
     high = float_like(high, "high")
-    K = int_like(K, "K")
+    K = int_like(K, "K", bool_deprecated=True)
     if not 0 < low < high:
         raise ValueError(
             f"the period band must satisfy 0 < low < high, got low={low} and "

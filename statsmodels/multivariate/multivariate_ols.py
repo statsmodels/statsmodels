@@ -11,6 +11,7 @@ from numpy.linalg import eigvals, inv, matrix_rank, pinv, solve, svd
 import pandas as pd
 from scipy import stats
 
+from statsmodels._options import get_option
 from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 from statsmodels.base.data import PandasData
 from statsmodels.base.model import LikelihoodModelResults, Model
@@ -217,8 +218,8 @@ def multivariate_stats(eigenvals,
     """
     v = df_resid
     # unsigned ranks wrap around in p - q
-    p = int_like(r_err_sscp, "r_err_sscp")
-    q = int_like(r_contrast, "r_contrast")
+    p = int_like(r_err_sscp, "r_err_sscp", bool_deprecated=True)
+    q = int_like(r_contrast, "r_contrast", bool_deprecated=True)
     s = np.min([p, q])
     ind = eigenvals > tolerance
     # n_e = ind.sum()
@@ -321,7 +322,8 @@ def _summary_table(table):
     """
     table = table.copy()
     for col in ("Num DF", "Den DF"):
-        values = table[col].to_numpy()
+        # object columns in results pickled by statsmodels 0.15
+        values = table[col].to_numpy(dtype=np.float64)
         rounded = np.round(values)
         # Some degrees of freedom that are integers, such as the Den DF of the
         # Hotelling-Lawley trace, are computed with a rounding error
@@ -337,6 +339,27 @@ def _summary_table(table):
     return table
 
 
+def _rank_any_units(matrix):
+    """
+    Rank of a covariance or cross-products matrix, for any units
+
+    Parameters
+    ----------
+    matrix : ndarray
+        A symmetric positive semidefinite matrix.
+
+    Returns
+    -------
+    int
+        The rank of `matrix` after its rows and columns are divided by the
+        square roots of its diagonal elements. The rank of `matrix` itself is
+        too small if its variables are in very different units.
+    """
+    scale = np.sqrt(np.abs(np.diag(matrix)))
+    scale = np.where(scale > 0, scale, 1.0)
+    return matrix_rank(matrix / np.outer(scale, scale))
+
+
 def _multivariate_ols_test(hypotheses, fit_results, exog_names, endog_names):
     def fn(L, M, C):
         # .. [1] https://support.sas.com/documentation/cdl/en/statug/63033
@@ -349,7 +372,7 @@ def _multivariate_ols_test(hypotheses, fit_results, exog_names, endog_names):
         # H = t1'L(X'X)^L't1
 
         t2 = L.dot(inv_cov).dot(L.T)
-        q = matrix_rank(t2)
+        q = _rank_any_units(t2)
         H = t1.T.dot(inv(t2)).dot(t1)
 
         # E = M'(Y'Y - B'(X'X)B)M
@@ -472,7 +495,7 @@ def _multivariate_test(hypotheses, exog_names, endog_names, fn):
                              f"number of columns! {M.shape[1]:d}!={C.shape[1]:d}")
         E, H, q, df_resid = fn(L, M, C)
         EH = np.add(E, H)
-        p = matrix_rank(EH)
+        p = _rank_any_units(EH)
 
         # eigenvalues of inv(E + H)H
         eigv2 = np.sort(eigvals(solve(EH, H)))
@@ -944,6 +967,14 @@ class MultivariateLSResults(LikelihoodModelResults):
         where `params` is the regression coefficient matrix for the
         linear model y = x * params, `L` is the contrast matrix, `M` is the
         dependent variable transform matrix and C is the constant matrix.
+
+        .. versionchanged:: 0.16.0
+
+           The degrees of freedom do not depend on the units of the variables.
+           Before, variables in very different units, for example GDP in
+           dollars and an interest rate, could be counted as linearly
+           dependent, which changed the degrees of freedom, F values and
+           p-values.
         """
         k_xvar = len(self.model.exog_names)
         if hypotheses is None:
@@ -1024,19 +1055,29 @@ class MultivariateLSResults(LikelihoodModelResults):
         ndarray or DataFrame
             The predictions, with shape (nobs, k_endog). A DataFrame if exog
             is a pandas object or the formula is applied to it, with the row
-            labels of exog, or if exog is None and the model was fit with
-            pandas data, with the row labels of the data. Its columns are the
+            labels of exog. If exog is None, the model was fit with pandas
+            data and the option ``future.pandas_predict`` is True, it is a
+            DataFrame with the row labels of the data. Its columns are the
             endog names if the model was fit with ``use_endog_names=True``,
             and 0, 1, ..., k_endog - 1 otherwise.
 
             .. versionchanged:: 0.16.0
 
                The columns can be the endog names, see ``use_endog_names``
-               of ``MultivariateLS.fit``. The predictions for the data of
-               the model are a DataFrame if the data are pandas objects.
+               of ``MultivariateLS.fit``. With the option
+               ``future.pandas_predict``, and in statsmodels 0.18, the
+               predictions for the data of the model are a DataFrame if the
+               data are pandas objects.
+
+            .. deprecated:: 0.16.0
+
+               An ndarray for the data of a model with pandas data gives a
+               ``FutureWarning``.
         """
         pred = super().predict(exog, transform, *args, **kwargs)
-        if exog is None:
+        # without the option, the wrapper of the results warns that the
+        # predictions for the data of the model will be labelled
+        if exog is None and get_option("future.pandas_predict"):
             pred = self.model.data.attach_in_sample(pred)
         if isinstance(pred, pd.DataFrame):
             if self._use_endog_names:

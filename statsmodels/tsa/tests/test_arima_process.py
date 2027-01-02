@@ -500,9 +500,44 @@ class TestArmaProcess:
         for value in (7, np.int64(7), 7.0):
             res = np.asarray(getattr(process, method)(value, **kwargs))
             assert_allclose(res, default, rtol=1e-15)
-        for value in (7.5, True):
+        # A float that is not an integer is a frequency in periodogram, see
+        # test_periodogram_frequencies_as_nobs
+        if method != "periodogram":
             with pytest.raises(TypeError, match="must be integer_like"):
-                getattr(process, method)(value, **kwargs)
+                getattr(process, method)(7.5, **kwargs)
+        if method not in self.BOOL_LAGS_METHODS:
+            with pytest.raises(TypeError, match="must be integer_like"):
+                getattr(process, method)(True, **kwargs)
+
+    # These used True as 1 in statsmodels 0.15
+    BOOL_LAGS_METHODS = ["acf", "acovf", "periodogram"]
+
+    @pytest.mark.parametrize("method", BOOL_LAGS_METHODS)
+    def test_lags_true_deprecated(self, method):
+        process = ArmaProcess.from_coeffs([0.6], [0.3], nobs=7)
+        kwargs = {"normalization": "2pi"} if method == "periodogram" else {}
+        func = getattr(process, method)
+        with pytest.warns(FutureWarning, match="of type bool is deprecated"):
+            res = func(True, **kwargs)
+        assert_allclose(res, func(1, **kwargs), rtol=1e-14)
+
+    @pytest.mark.parametrize(
+        "method, value",
+        [
+            # False selected nobs in statsmodels 0.15
+            ("acf", False),
+            ("acf", np.False_),
+            ("acovf", False),
+            ("acovf", np.False_),
+            ("periodogram", False),
+            # np.True_ was a frequency
+            ("periodogram", np.True_),
+        ],
+    )
+    def test_lags_bool_raises(self, method, value):
+        process = ArmaProcess.from_coeffs([0.6], [0.3], nobs=7)
+        with pytest.raises(TypeError, match="must be integer_like"):
+            getattr(process, method)(value)
 
     def test_lags_one(self):
         # One value, against the closed forms of an ARMA(1, 1) with unit
@@ -910,6 +945,33 @@ def test_lag_polynomial_identities():
     assert_allclose(process.ma, [1.0, 0.2], rtol=1e-15)
     assert process.isstationary
     assert process.isinvertible
+
+
+@pytest.mark.parametrize(
+    "frequencies",
+    [[0.5, 1.0], (0.0, 0.5, 3.0), 3.5, np.float64(0.25)],
+    ids=["list", "tuple", "float", "float64"],
+)
+def test_periodogram_frequencies_as_nobs(frequencies):
+    # nobs was passed to freqz, which computes at the given frequencies
+    phi, theta = 0.5, 0.4
+    process = ArmaProcess([1.0, -phi], [1.0, theta])
+    with pytest.warns(FutureWarning, match="Passing frequencies as nobs"):
+        freq, sd = process.periodogram(frequencies, normalization="2pi")
+    w = np.atleast_1d(frequencies)
+    num = 1 + 2 * theta * np.cos(w) + theta**2
+    den = 1 - 2 * phi * np.cos(w) + phi**2
+    assert_allclose(freq, w, rtol=1e-15)
+    assert_allclose(sd, num / den / (2 * np.pi), rtol=1e-12)
+
+
+@pytest.mark.parametrize("frequencies", [[], [0.5, np.nan], np.nan, np.array([0.5])])
+def test_periodogram_nobs_not_frequencies(frequencies):
+    # These did not give the periodogram at the requested frequencies, or
+    # raised
+    process = ArmaProcess([1.0, -0.5], [1.0, 0.4])
+    with pytest.raises(TypeError, match="nobs must be integer_like"):
+        process.periodogram(frequencies, normalization="2pi")
 
 
 def test_arma_periodogram_closed_form():
@@ -1583,3 +1645,11 @@ def test_arma_periodogram_worN_int_like(worN, freq):
     poly = np.polynomial.polynomial.polyval
     expected = np.abs(poly(z, ma)) ** 2 / np.abs(poly(z, ar)) ** 2 / (2 * np.pi)
     assert_allclose(sd, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("value", [True, np.True_])
+def test_arma_acovf_nobs_bool_deprecated(value):
+    # A bool is still one observation
+    with pytest.warns(FutureWarning, match="of type bool is deprecated"):
+        acovf = arma_acovf([1, -0.5], [1, 0.4], nobs=value)
+    assert_allclose(acovf, arma_acovf([1, -0.5], [1, 0.4], nobs=1), rtol=1e-14)

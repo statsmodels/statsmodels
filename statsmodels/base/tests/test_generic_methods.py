@@ -1107,6 +1107,55 @@ def test_conf_int_alpha_validation():
     assert np.isfinite(res.conf_int()).all()
 
 
+def _ols_alpha_results():
+    rng = np.random.default_rng(5821)
+    exog = sm.add_constant(rng.standard_normal(60))
+    return sm.OLS(exog.sum(1) + rng.standard_normal(60), exog).fit()
+
+
+@pytest.mark.parametrize("alpha", [0, 1])
+def test_conf_int_alpha_limits_deprecated(alpha):
+    res = _ols_alpha_results()
+    limits = np.array([res.params, res.params]).T
+    if alpha == 0:
+        limits = np.array([[-np.inf, np.inf]] * 2)
+    with pytest.warns(FutureWarning, match="alpha equal to 0 or 1"):
+        ci = res.conf_int(alpha=alpha)
+    assert_allclose(ci, limits, rtol=1e-12)
+
+
+def test_conf_int_alpha_array_deprecated():
+    res = _ols_alpha_results()
+    expected = np.vstack((res.conf_int(alpha=0.05)[0], res.conf_int(alpha=0.2)[1]))
+    with pytest.warns(FutureWarning, match="An array alpha"):
+        ci = res.conf_int(alpha=np.array([0.05, 0.2]))
+    assert_allclose(ci, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "alpha",
+    [np.array([0.0, 0.1]), np.array([0.05, 95.0]), np.array([[0.05], [0.1]])],
+    ids=["zero", "above_one", "column"],
+)
+def test_conf_int_alpha_array_invalid(alpha):
+    res = _ols_alpha_results()
+    with pytest.raises(TypeError, match="alpha must be"):
+        res.conf_int(alpha=alpha)
+
+
+@pytest.mark.parametrize("alpha", [0, 1])
+def test_conf_int_alpha_limits_zero_se(alpha):
+    # a constrained parameter has no standard error, 0 * inf is nan
+    rng = np.random.default_rng(5821)
+    exog = sm.add_constant(rng.standard_normal((60, 2)))
+    endog = rng.poisson(np.exp(exog @ [0.5, 0.4, 0.0]))
+    model = sm.GLM(endog, exog, family=sm.families.Poisson())
+    res = model.fit_constrained("x2 = 0")
+    assert res.bse[-1] == 0
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        res.conf_int(alpha=alpha)
+
+
 @pytest.mark.parametrize("use_t", [False, True])
 def test_wald_test_chi2_dist_args(use_t):
     # The chi2 Wald test holds its degrees of freedom in dist_args, as the F
@@ -1145,12 +1194,20 @@ def test_invalid_missing_option_raises():
     x = rng.normal(size=30)
     y = 0.5 * x + rng.normal(size=30)
     X = sm.add_constant(x)
+    # with missing values, the option matters and it is an error
+    y_nan = y.copy()
+    y_nan[3] = np.nan
     with pytest.raises(ValueError, match="missing must be one of"):
-        sm.OLS(y, X, missing="bogus")
+        sm.OLS(y_nan, X, missing="bogus")
     with pytest.raises(ValueError, match="missing must be one of"):
-        sm.GLM(y, X, missing="bogus")
+        sm.GLM(y_nan, X, missing="bogus")
     res = sm.OLS(y, X, missing="none").fit()
     assert np.isfinite(res.params).all()
+    # without missing values it has no effect, which is deprecated
+    for model in [sm.OLS, sm.GLM]:
+        with pytest.warns(FutureWarning, match="missing='bogus' is deprecated"):
+            res_bogus = model(y, X, missing="bogus").fit()
+        assert_allclose(res_bogus.params, res.params, rtol=1e-12)
 
 
 class _LeastSquaresOwnLoglike(GenericLikelihoodModel):

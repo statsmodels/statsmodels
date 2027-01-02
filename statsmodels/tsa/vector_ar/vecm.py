@@ -16,6 +16,7 @@ from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._lstsq import default_rcond
 from statsmodels.tools._validation import array_like, int_like, is_int_like, string_like
 from statsmodels.tools._validation.validation import _to_float
+from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     HypothesisTestWarning,
     MissingDataError,
@@ -23,7 +24,7 @@ from statsmodels.tools.sm_exceptions import (
 )
 from statsmodels.tools.tools import pinv_extended
 import statsmodels.tsa.base.tsa_model as tsbase
-from statsmodels.tsa.coint_tables import c_sja, c_sjt
+from statsmodels.tsa.coint_tables import _restricted_crit_vals, c_sja, c_sjt
 from statsmodels.tsa.tsatools import duplication_matrix, lagmat, vec
 from statsmodels.tsa.vector_ar import irf
 from statsmodels.tsa.vector_ar.hypothesis_test_results import (
@@ -31,11 +32,17 @@ from statsmodels.tsa.vector_ar.hypothesis_test_results import (
     WhitenessTestResults,
 )
 import statsmodels.tsa.vector_ar.plotting as plot
-from statsmodels.tsa.vector_ar.util import get_index, seasonal_dummies
+from statsmodels.tsa.vector_ar.util import (
+    _causing_bool_to_int,
+    get_index,
+    seasonal_dummies,
+    varsim,
+)
 from statsmodels.tsa.vector_ar.var_model import (
     VAR,
     LagOrderResults,
     _compute_acov,
+    _mc_error_band,
     forecast,
     forecast_interval,
     ma_rep,
@@ -47,6 +54,8 @@ from statsmodels.tsa.vector_ar.var_model import (
 _DETERMINISTIC_OPTIONS = (
     "", "n", "nc", "co", "ci", "lo", "li", "coli", "cili", "colo", "cilo"
 )
+# The five cases of Johansen (1995)
+_JOHANSEN_CASES = ("n", "ci", "co", "coli", "colo")
 
 
 def select_order(
@@ -624,7 +633,15 @@ class CointRankResults:
         return self.summary().as_text()
 
 
-def select_coint_rank(endog, det_order, k_ar_diff, method="trace", signif=0.05):
+def select_coint_rank(
+    endog,
+    det_order=None,
+    k_ar_diff=1,
+    method="trace",
+    signif=0.05,
+    *,
+    deterministic=None,
+):
     """
     Calculate the cointegration rank of a VECM
 
@@ -632,17 +649,35 @@ def select_coint_rank(endog, det_order, k_ar_diff, method="trace", signif=0.05):
     ----------
     endog : array_like (nobs_tot x neqs)
         The data with presample.
-    det_order : {-1, 0, 1}
-        * -1 - no deterministic terms
-        * 0 - constant term
-        * 1 - linear trend
-    k_ar_diff : int, nonnegative
-        Number of lagged differences in the model.
+    det_order : {-1, 0, 1}, optional
+        * -1 - no deterministic terms, as ``deterministic="n"``
+        * 0 - constant outside the cointegration relation, for data that can
+          have a linear trend, as ``deterministic="co"``
+        * 1 - the data are detrended before the test (see Notes)
+
+        Either `det_order` or `deterministic` must be given.
+    k_ar_diff : int, nonnegative, optional
+        Number of lagged differences in the model. Default is 1.
     method : {"trace", "maxeig"}, optional
         If ``"trace"``, the trace test statistic is used. If ``"maxeig"``, the
         maximum eigenvalue test statistic is used.
     signif : {0.1, 0.05, 0.01}, optional
         The test's significance level.
+    deterministic : {"n", "ci", "co", "coli", "colo"}, optional
+        * ``"n"`` - no deterministic terms
+        * ``"ci"`` - constant within the cointegration relation, for data
+          without a linear trend
+        * ``"co"`` - constant outside the cointegration relation, for data with
+          a linear trend that the cointegration relations do not have
+        * ``"coli"`` - constant outside and linear trend within the
+          cointegration relation, for data with a linear trend
+        * ``"colo"`` - constant and linear trend outside the cointegration
+          relation, for data with a quadratic trend
+
+        These are the five cases of Johansen (1995), in the notation of
+        :class:`VECM`.
+
+        .. versionadded:: 0.16.0
 
     Returns
     -------
@@ -650,8 +685,16 @@ def select_coint_rank(endog, det_order, k_ar_diff, method="trace", signif=0.05):
         A :class:`CointRankResults` object containing the cointegration rank suggested
         by the test and allowing a summary to be printed.
 
+    See Also
+    --------
+    statsmodels.tsa.vector_ar.vecm.coint_johansen
+
     Notes
     -----
+    With ``det_order=1`` the rank is often too large for data with linear
+    trends. Use ``deterministic="coli"`` for such data. See the Notes of
+    :func:`~statsmodels.tsa.vector_ar.vecm.coint_johansen`.
+
     .. versionchanged:: 0.16.0
 
        The test statistics, and so the rank, were wrong for ``k_ar_diff=0``
@@ -660,7 +703,7 @@ def select_coint_rank(endog, det_order, k_ar_diff, method="trace", signif=0.05):
     """
     method = string_like(method, "method", options=("trace", "maxeig"), lower=False)
 
-    if det_order not in [-1, 0, 1]:
+    if deterministic is None and det_order not in [None, -1, 0, 1]:
         if is_int_like(det_order) and det_order > 1:
             raise ValueError(
                 "A det_order greather than 1 is not supported."
@@ -674,7 +717,9 @@ def select_coint_rank(endog, det_order, k_ar_diff, method="trace", signif=0.05):
         raise ValueError("Please choose a significance level from 0.1, 0.05, or 0.01")
 
     endog = array_like(endog, "endog", dtype=np.floating)
-    coint_result = coint_johansen(endog, det_order, k_ar_diff)
+    coint_result = coint_johansen(
+        endog, det_order, k_ar_diff, deterministic=deterministic
+    )
     test_stat = coint_result.lr1 if method == "trace" else coint_result.lr2
     crit_vals = coint_result.cvt if method == "trace" else coint_result.cvm
     signif_index = possible_signif_values.index(signif)
@@ -696,7 +741,7 @@ def select_coint_rank(endog, det_order, k_ar_diff, method="trace", signif=0.05):
     )
 
 
-def coint_johansen(endog, det_order, k_ar_diff):
+def coint_johansen(endog, det_order=None, k_ar_diff=1, *, deterministic=None):
     """
     Johansen cointegration test of the cointegration rank of a VECM
 
@@ -704,12 +749,30 @@ def coint_johansen(endog, det_order, k_ar_diff):
     ----------
     endog : array_like (nobs_tot x neqs)
         Data to test
-    det_order : {-1, 0, 1}
-        * -1 - no deterministic terms
-        * 0 - constant term
-        * 1 - linear trend
-    k_ar_diff : int, nonnegative
-        Number of lagged differences in the model.
+    det_order : {-1, 0, 1}, optional
+        * -1 - no deterministic terms, as ``deterministic="n"``
+        * 0 - constant outside the cointegration relation, for data that can
+          have a linear trend, as ``deterministic="co"``
+        * 1 - the data are detrended before the test (see Notes)
+
+        Either `det_order` or `deterministic` must be given.
+    k_ar_diff : int, nonnegative, optional
+        Number of lagged differences in the model. Default is 1.
+    deterministic : {"n", "ci", "co", "coli", "colo"}, optional
+        * ``"n"`` - no deterministic terms
+        * ``"ci"`` - constant within the cointegration relation, for data
+          without a linear trend
+        * ``"co"`` - constant outside the cointegration relation, for data with
+          a linear trend that the cointegration relations do not have
+        * ``"coli"`` - constant outside and linear trend within the
+          cointegration relation, for data with a linear trend
+        * ``"colo"`` - constant and linear trend outside the cointegration
+          relation, for data with a quadratic trend
+
+        These are the five cases of Johansen (1995), in the notation of
+        :class:`VECM`.
+
+        .. versionadded:: 0.16.0
 
     Returns
     -------
@@ -728,6 +791,23 @@ def coint_johansen(endog, det_order, k_ar_diff):
     -----
     The implementation might change to make more use of the existing VECM
     framework.
+
+    With ``det_order=1`` a linear trend is removed from each series by OLS
+    before the test, which is not one of the five cases of Johansen (1995) in
+    the table of :class:`VECM`. The statistics are not the likelihood ratios of
+    ``VECM`` with ``deterministic="coli"`` or ``"colo"``, and the critical
+    values are those of ``"colo"``, a trend outside the cointegration relation.
+    For data with linear trends the test rejects a true null hypothesis too
+    often: in simulations of independent random walks with drift, 20% of the
+    time for two variables and 12% for four, at the 5% level. Use
+    ``deterministic="coli"`` for such data.
+
+    With `deterministic`, the statistics are the likelihood ratios of the
+    :class:`VECM` with the same `deterministic`. A constant or trend within the
+    cointegration relation is the last column of ``rkt``, and its coefficients
+    are the last row of ``evec``. The critical values of ``"n"``, ``"co"`` and
+    ``"colo"`` are those of MacKinnon, Haug and Michelis (1996). Those of
+    ``"ci"`` and ``"coli"`` were simulated.
 
     The eigenvalues and eigenvectors are computed from a QR decomposition and
     a singular value decomposition using the algorithm of [2]_, which avoids
@@ -750,11 +830,27 @@ def coint_johansen(endog, det_order, k_ar_diff):
     .. [2] Doornik, J. A. and O'Brien, R. J. 2002. Numerically stable
         cointegration analysis. Computational Statistics & Data Analysis,
         40(1), 185-193.
+
+    Examples
+    --------
+    Test for cointegration in data with a linear trend:
+
+    >>> from statsmodels.datasets import danish_data
+    >>> from statsmodels.tsa.vector_ar.vecm import coint_johansen
+    >>> data = danish_data.load_pandas().data[["lrm", "lry", "ibo", "ide"]]
+    >>> res = coint_johansen(data, k_ar_diff=1, deterministic="coli")
+    >>> res.trace_stat.round(2)
+    array([59.51, 26.64, 10.75,  2.13])
     """
     import warnings
 
     endog = array_like(endog, "endog", dtype=np.floating)
-    if det_order not in [-1, 0, 1]:
+    if (det_order is None) == (deterministic is None):
+        raise ValueError("Exactly one of det_order and deterministic must be given.")
+    deterministic = string_like(
+        deterministic, "deterministic", optional=True, options=_JOHANSEN_CASES
+    )
+    if deterministic is None and det_order not in [-1, 0, 1]:
         warnings.warn(
             "Critical values are only available for a det_order of -1, 0, or 1.",
             category=HypothesisTestWarning,
@@ -779,13 +875,13 @@ def coint_johansen(endog, det_order, k_ar_diff):
 
     nobs, neqs = endog.shape
 
-    # why this?  f is detrend transformed series, det_order is detrend data
-    if det_order > -1:
-        f = 0
+    if deterministic is None:
+        # det_order detrends the data, f the transformed series
+        f = min(det_order, 0)
+        endog = detrend(endog, det_order)
     else:
-        f = det_order
-
-    endog = detrend(endog, det_order)
+        # the order of the polynomial outside the cointegration relation
+        f = {"n": -1, "ci": -1, "co": 0, "coli": 0, "colo": 1}[deterministic]
     dx = np.diff(endog, 1, axis=0)
     z = lagmat(dx, k_ar_diff)
     z = z[k_ar_diff:]
@@ -799,17 +895,24 @@ def coint_johansen(endog, det_order, k_ar_diff):
     # partialling out the lagged differences, but for k_ar_diff = 0 there is
     # nothing to partial out and the lag must be one.
     lx = endog[k_ar_diff:-1]
+    if deterministic == "ci":
+        lx = np.column_stack((lx, np.ones(len(lx))))
+    elif deterministic == "coli":
+        lx = np.column_stack((lx, _linear_trend(len(lx), k_ar_diff + 1, coint=True)))
     lx = detrend(lx, f)
     # Doornik and O'Brien (2002), Algorithm 3: the thin QR of the lagged
     # differences, the levels and the differences partials out the lagged
     # differences, and the SVD of R10 R00^{-1} gives the eigenvalues and the
     # eigenvectors normalized to d' Skk d = I.
     k = z.shape[1]
-    if lx.shape[0] < k + 2 * neqs:
+    # the levels and a deterministic term within the cointegration relation
+    k_levels = lx.shape[1]
+    if lx.shape[0] < k + k_levels + neqs:
         raise ValueError(
             "endog has too few observations for the number of variables and "
             "k_ar_diff; at least k_ar_diff * neqs + 2 * neqs + k_ar_diff + 1 "
-            "observations are required."
+            "observations are required, and one more with a deterministic term "
+            "within the cointegration relation."
         )
     regressors = np.column_stack((z, lx, dx))
     r = np.linalg.qr(regressors, mode="r")
@@ -821,19 +924,22 @@ def coint_johansen(endog, det_order, k_ar_diff):
             "Singular matrix: the lagged differences, the levels and the "
             "differences of endog are linearly dependent."
         )
-    r11 = r[k : k + neqs, k : k + neqs]
+    r11 = r[k : k + k_levels, k : k + k_levels]
     resids = np.column_stack((lx, dx))
     # Old SciPy versions raise for an empty system when k_ar_diff is 0
     if k > 0:
         resids = resids - z @ scipy.linalg.solve_triangular(
             r[:k, :k], r[:k, k:]
         )
-    rkt = resids[:, :neqs]  # level on lagged diffs
-    r0t = resids[:, neqs:]
+    rkt = resids[:, :k_levels]  # level on lagged diffs
+    r0t = resids[:, k_levels:]
     u, s, _ = svd(
         scipy.linalg.solve_triangular(
-            r[k + neqs :, k + neqs :], r[k : k + neqs, k + neqs :].T, trans="T"
-        ).T
+            r[k + k_levels :, k + k_levels :],
+            r[k : k + k_levels, k + k_levels :].T,
+            trans="T",
+        ).T,
+        full_matrices=False,
     )
     a = s**2 / (1 + s**2)
     # log(1 - a) without the cancellation for eigenvalues close to 1
@@ -855,8 +961,12 @@ def coint_johansen(endog, det_order, k_ar_diff):
     for i in range(neqs):
         lr1[i] = -t * np.sum(log_1m_a[i:], 0)
         lr2[i] = -t * log_1m_a[i]
-        cvm[i, :] = c_sja(neqs - i, det_order)
-        cvt[i, :] = c_sjt(neqs - i, det_order)
+        if deterministic in ("ci", "coli"):
+            cvt[i, :], cvm[i, :] = _restricted_crit_vals(neqs - i, deterministic)
+        else:
+            order = det_order if deterministic is None else f
+            cvm[i, :] = c_sja(neqs - i, order)
+            cvt[i, :] = c_sjt(neqs - i, order)
         aind[i] = i
 
     return JohansenTestResult(rkt, r0t, a, d, lr1, lr2, cvt, cvm, aind)
@@ -2405,8 +2515,14 @@ class VECMResults:
             .. versionchanged:: 0.16.0
 
                A 0-d integer array is an index, as an int is, in `caused`
-               and `causing`. It raised a TypeError. A bool is not an index
-               and raises a TypeError: True was the variable with index 1.
+               and `causing`. It raised a TypeError. A bool in `caused` or a
+               NumPy bool raises a TypeError.
+
+            .. deprecated:: 0.16.0
+
+               True and False in `causing`, which are the variables with
+               index 1 and 0, emit a ``FutureWarning`` and will raise a
+               ``TypeError`` in statsmodels 0.18.
         causing : int or str or sequence of int or str or None, optional
             If int or str, test whether the variable specified via this index
             (int) or name (str) is Granger-causing the variable(s) specified by
@@ -2452,6 +2568,7 @@ class VECMResults:
 
         if causing is not None:
 
+            causing = _causing_bool_to_int(causing)
             if isinstance(causing, str) or is_int_like(causing, strict=True):
                 causing = [causing]
             if not np.iterable(causing) or not all(
@@ -2645,8 +2762,150 @@ class VECMResults:
         :class:`statsmodels.tsa.vector_ar.irf.IRAnalysis`
             The impulse responses, with `irfs` from :meth:`ma_rep` and
             `orth_irfs` from :meth:`orth_ma_rep`.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The simulated error bands and ``plot_cum_effects`` are available.
+           They raised an AttributeError. See :meth:`irf_resim` for the
+           simulation.
         """
         return irf.IRAnalysis(self, periods=periods, vecm=True)
+
+    def irf_errband_mc(
+        self,
+        orth=False,
+        repl=1000,
+        steps=10,
+        signif=0.05,
+        rng=None,
+        burn=100,
+        cum=False,
+    ):
+        """
+        Compute Monte Carlo error bands of the impulse responses.
+
+        .. versionadded:: 0.16.0
+
+        Parameters
+        ----------
+        orth : bool, optional
+            Compute the bands of the orthogonalized responses. The default is
+            False.
+        repl : int, optional
+            Number of Monte Carlo replications. The default is 1000.
+        steps : int, optional
+            Number of periods after the impulse. The default is 10.
+        signif : float, optional
+            Significance level of the bands, between 0 and 1. The default is
+            0.05, giving 95% bands.
+        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            Source of random numbers used for the Monte Carlo
+            replications. If `rng` is None, a new ``Generator`` is
+            created using fresh entropy from the operating system. If
+            `rng` is an int, a new ``RandomState`` instance is created,
+            seeded with `rng`; this integer-seeding behavior is
+            deprecated and will change to creating a ``Generator`` in a
+            future release. If `rng` is already a ``Generator`` or
+            ``RandomState`` instance, that instance is used.
+        burn : int, optional
+            Not used. The simulated samples start from the first `k_ar`
+            observations, so there are no initial observations to discard.
+        cum : bool, optional
+            Simulate the cumulative responses. The default is False.
+
+        Returns
+        -------
+        ErrorBand
+            A result object with fields ``lower`` and ``upper``, the
+            quantiles of the simulated responses, arrays of shape
+            (steps + 1, neqs, neqs).
+
+        See Also
+        --------
+        irf_resim
+            The simulated responses.
+        """
+        sims = self.irf_resim(
+            orth=orth, repl=repl, steps=steps, rng=rng, burn=burn, cum=cum
+        )
+        return _mc_error_band(sims, signif)
+
+    def irf_resim(self, orth=False, repl=1000, steps=10, rng=None, burn=100, cum=False):
+        """
+        Simulate the impulse responses.
+
+        .. versionadded:: 0.16.0
+
+        Parameters
+        ----------
+        orth : bool, optional
+            Simulate the orthogonalized responses. The default is False.
+        repl : int, optional
+            Number of Monte Carlo replications. The default is 1000.
+        steps : int, optional
+            Number of periods after the impulse. The default is 10.
+        rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+            Source of random numbers used for the Monte Carlo
+            replications. If `rng` is None, a new ``Generator`` is
+            created using fresh entropy from the operating system. If
+            `rng` is an int, a new ``RandomState`` instance is created,
+            seeded with `rng`; this integer-seeding behavior is
+            deprecated and will change to creating a ``Generator`` in a
+            future release. If `rng` is already a ``Generator`` or
+            ``RandomState`` instance, that instance is used.
+        burn : int, optional
+            Not used. The simulated samples start from the first `k_ar`
+            observations, so there are no initial observations to discard.
+        cum : bool, optional
+            Simulate the cumulative responses. The default is False.
+
+        Returns
+        -------
+        ndarray
+            The simulated responses, of shape (repl, steps + 1, neqs, neqs).
+
+        Notes
+        -----
+        Each replication simulates a sample from the estimated VECM with
+        normal errors and estimates the VECM again from it, including the
+        cointegration vectors. The cointegration rank, the number of lags and
+        the deterministic terms are those of the model. The simulated samples
+        start from the first `k_ar` observations and use the observed values
+        of `exog` and `exog_coint`.
+        """
+        rng = check_random_state(rng, deprecated=True)
+        neqs, k_ar = self.neqs, self.k_ar
+        # the terms that are not lags of endog: deterministic and exogenous
+        offset = np.zeros((k_ar + self.nobs, neqs))
+        offset[k_ar:] = (
+            self.alpha @ self.det_coef_coint.T @ self._y_lag1[neqs:]
+            + self.det_coef @ self._delta_x[neqs * (k_ar - 1) :]
+        ).T
+        samples = varsim(
+            self.var_rep,
+            offset,
+            self.sigma_u,
+            steps=len(offset),
+            initial_values=self.y_all[:, :k_ar].T,
+            rng=rng,
+            nsimulations=repl,
+        )
+        sims = np.zeros((repl, steps + 1, neqs, neqs))
+        for i, sample in enumerate(samples):
+            res = VECM(
+                sample,
+                exog=self.exog,
+                exog_coint=self.exog_coint,
+                k_ar_diff=k_ar - 1,
+                coint_rank=min(self.coint_rank, neqs),
+                deterministic=self.deterministic,
+                seasons=self.seasons,
+                first_season=self.first_season,
+            ).fit()
+            sims[i] = res.orth_ma_rep(steps) if orth else res.ma_rep(steps)
+        return sims.cumsum(axis=1) if cum else sims
 
     @cache_readonly
     def fittedvalues(self):
@@ -2715,6 +2974,11 @@ class VECMResults:
             Number of autocovariances of the residuals in the statistic. The
             test has ``neqs**2 * (nlags - k_ar + 1) - neqs * coint_rank``
             degrees of freedom.
+
+            .. versionchanged:: 0.16.0
+
+               A ``ValueError`` is raised if the degrees of freedom are not
+               positive.
         signif : float, 0 < `signif` < 1, optional
             Significance level of the critical value and the conclusion.
         adjusted : bool, optional
@@ -2726,10 +2990,24 @@ class VECMResults:
         -------
         result : :class:`statsmodels.tsa.vector_ar.hypothesis_test_results.WhitenessTestResults`
 
+        Raises
+        ------
+        ValueError
+            If `nlags` is too small for the test to have a positive number of
+            degrees of freedom.
+
         References
         ----------
         .. [1] Lütkepohl, H. 2005. *New Introduction to Multiple Time Series Analysis*. Springer.
         """
+
+        df = self.neqs**2 * (nlags - self.k_ar + 1) - self.neqs * self.coint_rank
+        if df <= 0:
+            min_nlags = self.k_ar + self.coint_rank // self.neqs
+            raise ValueError(
+                "The whiteness test requires positive degrees of freedom. "
+                f"nlags must be at least {min_nlags}, got {nlags}."
+            )
 
         statistic = 0
         u = np.asarray(self.resid)
@@ -2750,7 +3028,6 @@ class VECMResults:
             statistic += to_add
         statistic *= self.nobs**2 if adjusted else self.nobs
 
-        df = self.neqs**2 * (nlags - self.k_ar + 1) - self.neqs * self.coint_rank
         dist = scipy.stats.chi2(df)
         pvalue = dist.sf(statistic)
         crit_value = dist.ppf(1 - signif)

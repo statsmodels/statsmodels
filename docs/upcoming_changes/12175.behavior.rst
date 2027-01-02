@@ -6,7 +6,8 @@
 - ``Description.summary`` prints bool categories as True and False instead of 1
   and 0. :pr:`12175`
 - ``sign_test`` raises ValueError for data with more than one column; it pooled
-  the columns. :pr:`12175`
+  the columns. A 2-d array with a single row gives a FutureWarning, is used as a
+  1-d sample and will raise in statsmodels 0.18.0. :pr:`12175`
 - ``distance_correlation``, and the distance correlation of
   ``distance_statistics``, is 0 for constant ``x`` or ``y``, as defined by
   Szekely, Rizzo and Bakirov (2007); it was nan with a RuntimeWarning.

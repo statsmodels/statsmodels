@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 from scipy import integrate, optimize, special
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.covtype import _stacklevel_outside_statsmodels
 from statsmodels.nonparametric import kde_kernels as kernels
 from statsmodels.tools._decorators import cache_readonly
@@ -368,6 +369,12 @@ class KDEUnivariate:
                `evaluate`, `cdf`, `sf`, `cumhazard`, `icdf` and `entropy`
                used all observations and weights, also those outside clip.
 
+            .. deprecated:: 0.16.0
+
+               The two bounds in a single column, an array of shape (2, 1),
+               give a ``FutureWarning``. This will raise a ``ValueError`` in
+               statsmodels 0.18.
+
         Returns
         -------
         KDEUnivariate
@@ -393,6 +400,15 @@ class KDEUnivariate:
             reference_name="endog.index",
         ).arrays[0]
         weights = array_like(weights, "weights", ndim=1, optional=True)
+        if np.shape(clip) == (2, 1):
+            warnings.warn(
+                "A column of two bounds as clip is deprecated and will raise a "
+                "ValueError in statsmodels 0.18. It is flattened. Pass the "
+                "pair (lower, upper).",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            clip = np.ravel(clip)
         clip = array_like(clip, "clip", shape=(2,))
 
         endog = self.endog
@@ -1416,3 +1432,14 @@ def kdensityfft(
         # retgrid=False rather than being None-filled.
         return KDEResult(f, grid, bw)
     return f, bw
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "forrt": "statsmodels.nonparametric.kdetools:forrt",
+        "revrt": "statsmodels.nonparametric.kdetools:revrt",
+        "silverman_transform": "statsmodels.nonparametric.kdetools:silverman_transform",
+    },
+)

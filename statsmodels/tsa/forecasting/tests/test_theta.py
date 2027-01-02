@@ -207,13 +207,40 @@ def test_plot_predict(close_figures):
 
 
 def test_theta_invalid_period_raises():
-    # periods below 2 previously slipped past validation: negative periods
+    # periods below 1 previously slipped past validation: negative periods
     # passed the seasonality test silently and were treated as non-seasonal
     y = np.arange(1.0, 25.0)
-    with pytest.raises(ValueError, match="period must be >= 2"):
+    with pytest.raises(ValueError, match="period must be >= 1"):
         ThetaModel(y, period=-3)
-    with pytest.raises(ValueError, match="period must be >= 2"):
-        ThetaModel(y, period=1)
+    with pytest.raises(ValueError, match="period must be >= 1"):
+        ThetaModel(y, period=0)
+
+
+@pytest.mark.parametrize("method", ["auto", "additive", "multiplicative"])
+@pytest.mark.parametrize("use_test", [True, False])
+def test_theta_period_one(method, use_test):
+    # no seasonality: the forecasts are those without deseasonalization. The
+    # random walk has a lag 1 autocorrelation that passes the test.
+    rng = np.random.default_rng(10309)
+    y = pd.Series(100.0 + np.cumsum(rng.standard_normal(100)))
+    expected = ThetaModel(y, period=1, deseasonalize=False).fit()
+    res = ThetaModel(y, period=1, method=method, use_test=use_test).fit()
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert_allclose(res.forecast(8), expected.forecast(8), rtol=1e-12)
+    assert_allclose(
+        res.prediction_intervals(8), expected.prediction_intervals(8), rtol=1e-12
+    )
+
+
+def test_theta_annual_index():
+    # the period of annual data, taken from the index, is 1
+    index = pd.date_range("1920-01-01", periods=100, freq="YE")
+    rng = np.random.default_rng(10309)
+    y = pd.Series(100.0 + np.cumsum(rng.standard_normal(100)), index=index)
+    expected = ThetaModel(y, deseasonalize=False).fit()
+    res = ThetaModel(y).fit()
+    assert res.model.period == 1
+    assert_allclose(res.forecast(3), expected.forecast(3), rtol=1e-12)
 
 
 def test_period_from_inferred_freq():
@@ -799,3 +826,14 @@ def test_mle_vs_r(name, method):
     assert_allclose(res.params["b0"], b0, atol=0.02 * b0_se)
     assert_allclose(res.params["alpha"], alpha, rtol=5e-4)
     assert_allclose(res.sigma2, sigma2, rtol=1e-4)
+
+
+@pytest.mark.parametrize("difference", [False, True])
+@pytest.mark.parametrize("period", [10, 12])
+def test_theta_period_longer_than_data(period, difference):
+    # the seasonality test is not passed, so the data are not deseasonalized
+    rng = np.random.default_rng(10317)
+    y = rng.standard_normal(10)
+    res = ThetaModel(y, period=period, difference=difference).fit()
+    expected = ThetaModel(y, period=period, deseasonalize=False).fit()
+    assert_allclose(res.forecast(3), expected.forecast(3), rtol=1e-12)

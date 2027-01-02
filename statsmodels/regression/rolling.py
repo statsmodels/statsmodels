@@ -270,7 +270,9 @@ class RollingWLS:
         self._wy = w12 * self._y
         self._wx = w12[:, None] * self._x
 
-        min_nobs = int_like(min_nobs, "min_nobs", optional=True)
+        min_nobs = int_like(
+            min_nobs, "min_nobs", optional=True, bool_deprecated="numpy"
+        )
         self._min_nobs = min_nobs if min_nobs is not None else self._x.shape[1]
         if self._min_nobs < self._x.shape[1] or self._min_nobs > self._window:
             raise ValueError(
@@ -708,7 +710,7 @@ class RollingWLS:
         )
         use_t = bool_like(use_t, "use_t", optional=True)
         params_only = bool_like(params_only, "params_only")
-        reset = int_like(reset, "reset", optional=True)
+        reset = int_like(reset, "reset", optional=True, bool_deprecated="numpy")
         reset = self._y.shape[0] if reset is None else reset
         if reset < 1:
             raise ValueError("reset must be a positive integer")

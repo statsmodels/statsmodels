@@ -313,6 +313,13 @@ def test_multi_column_frame_keeps_names():
     )
 
 
-def test_t_dist_requires_df():
-    with pytest.raises(ValueError, match='df must be given when dist is "t"'):
-        PredictionResults(np.zeros(3), np.ones(3), dist="t")
+def test_t_dist_without_df_deprecated():
+    # predicted_mean and se_mean do not use df, the intervals and tests do
+    mean, var = np.arange(3.0), np.array([1.0, 4.0, 9.0])
+    with pytest.warns(FutureWarning, match='dist "t" without df'):
+        pred = PredictionResults(mean, var, dist="t")
+    np.testing.assert_allclose(pred.predicted_mean, mean, rtol=1e-15)
+    np.testing.assert_allclose(pred.se_mean, [1.0, 2.0, 3.0], rtol=1e-15)
+    for method in (pred.conf_int, pred.t_test, pred.summary_frame):
+        with pytest.raises(TypeError):
+            method()

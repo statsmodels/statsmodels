@@ -27,6 +27,7 @@ from scipy.optimize import basinhopping, least_squares, minimize
 from scipy.special import inv_boxcox
 from scipy.stats import boxcox
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.optimizer import _basinhopping_rng
 from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
@@ -81,6 +82,18 @@ _DEPRECATED = {
 }
 
 
+# Names that statsmodels 0.15 had, deprecated until 0.18
+_removed_name = deprecated_getattr(
+    __name__,
+    {
+        "py_smoothers": (
+            "statsmodels.tsa.holtwinters._smoothers",
+            "It is internal to statsmodels and has no public replacement.",
+        ),
+    },
+)
+
+
 def __getattr__(name):
     if name in _DEPRECATED:
         warnings.warn(
@@ -92,7 +105,7 @@ def __getattr__(name):
             stacklevel=_stacklevel_outside_statsmodels(),
         )
         return _DEPRECATED[name]
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return _removed_name(name)
 
 
 def opt_wrapper(func):
@@ -265,6 +278,9 @@ class ExponentialSmoothing(TimeSeriesModel):
     .. [1] Hyndman, Rob J., and George Athanasopoulos. Forecasting: principles
         and practice. OTexts, 2014.
     """
+
+    # the value for models pickled by statsmodels 0.15, which lack it
+    _restrict_trend = True
 
     def __init__(
         self,
@@ -1127,6 +1143,12 @@ class ExponentialSmoothing(TimeSeriesModel):
         smoothing_level : float, optional
             The alpha value of the simple exponential smoothing, if the value
             is set then this value will be used as the value.
+
+            .. deprecated:: 0.16.0
+
+               For a model without trend and seasonal components, a value
+               between 1 and 2 is accepted with a FutureWarning. It will raise
+               a ValueError in statsmodels 0.18.
         smoothing_trend : float, optional
             The beta value of the Holt's trend method, if the value is
             set then this value will be used as the value.
@@ -1234,7 +1256,18 @@ class ExponentialSmoothing(TimeSeriesModel):
             # choices, so the admissible interval is [0, 1]
             if value is None or np.isnan(value):
                 continue
-            if not 0 <= value <= 1:
+            # Without trend and seasonal components, the recursion is stable
+            # for a level below 2
+            simple = not (self.has_trend or self.has_seasonal)
+            if name == "smoothing_level" and simple and 1 < value < 2:
+                warnings.warn(
+                    "A smoothing_level above 1 is deprecated and will raise a "
+                    "ValueError in statsmodels 0.18. It is used as given. Pass "
+                    "a value in [0, 1].",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+            elif not 0 <= value <= 1:
                 raise ValueError(f"{name} must be in [0, 1], got {value}")
         if not optimized:
             required = (
@@ -1758,6 +1791,11 @@ class SimpleExpSmoothing(ExponentialSmoothing):
         smoothing_level : float, optional
             The smoothing_level value of the simple exponential smoothing, if
             the value is set then this value will be used as the value.
+
+            .. deprecated:: 0.16.0
+
+               A value between 1 and 2 is accepted with a FutureWarning. It
+               will raise a ValueError in statsmodels 0.18.
         optimized : bool, optional
             Estimate model parameters by maximizing the log-likelihood.
         start_params : array_like, optional

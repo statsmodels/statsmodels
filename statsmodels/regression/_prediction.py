@@ -6,12 +6,15 @@ License: BSD-3
 
 """
 
+import warnings
+
 import numpy as np
 import pandas as pd
 from scipy import stats
 
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.tools._validation import array_like, float_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 # this is similar to ContrastResults after t_test, copied and adjusted
@@ -109,6 +112,12 @@ class PredictionResults:
             The significance level for the confidence interval.
             ie., The default `alpha` = .05 returns a 95% confidence interval.
 
+            .. deprecated:: 0.16.0
+
+               A 1-d array of levels, one for each prediction or several for
+               one prediction, gives a ``FutureWarning`` and will raise a
+               ``TypeError`` in statsmodels 0.18.
+
         Returns
         -------
         ci : ndarray, (nobs, 2)
@@ -117,8 +126,29 @@ class PredictionResults:
 
         """
         se = self.se_obs if obs else self.se_mean
-        alpha = float_like(alpha, "alpha")
-        if not 0 < alpha < 1:
+        # An array of levels gave one row for each level
+        levels = np.asarray(alpha) if hasattr(alpha, "__array__") else None
+        if (
+            levels is not None
+            and levels.ndim == 1
+            and levels.size > 1
+            and levels.dtype.kind == "f"
+            and np.all((levels > 0) & (levels < 1))
+            and np.ndim(self.predicted_mean) <= 1
+            and np.size(self.predicted_mean) in (1, levels.size)
+        ):
+            warnings.warn(
+                "An array as alpha is deprecated and will raise a TypeError in "
+                "statsmodels 0.18. Each row of the result uses one of its "
+                "values. Call conf_int with each value as a float instead.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            # the quantiles of float32 levels near 0 are infinite
+            alpha = levels.astype(np.float64)
+        else:
+            alpha = float_like(alpha, "alpha")
+        if not np.all((0 < alpha) & (alpha < 1)):
             raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
         q = self.dist.ppf(1 - alpha / 2., *self.dist_args)

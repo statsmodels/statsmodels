@@ -1461,7 +1461,7 @@ class FactorResults:
             eigenvals = self.eigenvals
         else:  # ML, which has no eigenvalues: those of the correlation matrix
             eigenvals = np.linalg.eigvalsh(self.model.corr)[::-1]
-        ncomp = int_like(ncomp, "ncomp", optional=True)
+        ncomp = int_like(ncomp, "ncomp", optional=True, bool_deprecated=True)
         n_eigenvals = len(eigenvals)
         if ncomp is not None and not 1 <= ncomp <= n_eigenvals:
             raise ValueError(f"ncomp must be between 1 and {n_eigenvals}, got {ncomp}")
@@ -1642,6 +1642,12 @@ class FactorResults:
             all variables or one value per variable.  The default, 0, is the
             excess kurtosis of the normal distribution.
 
+            .. deprecated:: 0.16.0
+
+               One value per variable as a row, such as a (1, k) array, gives
+               a ``FutureWarning`` and will raise a ``ValueError`` in
+               statsmodels 0.18.
+
         Returns
         -------
         ndarray
@@ -1684,8 +1690,16 @@ class FactorResults:
         .. [3] Silvey, S. D. (1959). The Lagrangian multiplier test. Annals of
            Mathematical Statistics, 30, 389-407.
         """
-        kurt = array_like(kurt, "kurt", maxdim=1)
         k_endog = self.uniqueness.shape[0]
+        if np.shape(kurt) == (1, k_endog):
+            warnings.warn(
+                "A row of kurt is deprecated and will raise a ValueError in "
+                "statsmodels 0.18. It is used as a 1-d array. Pass a 1-d kurt.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            kurt = array_like(kurt, "kurt", ndim=2)[0]
+        kurt = array_like(kurt, "kurt", maxdim=1)
         if kurt.shape[0] not in (1, k_endog):
             raise ValueError(
                 f"kurt must be a scalar or have one value per variable ({k_endog})"

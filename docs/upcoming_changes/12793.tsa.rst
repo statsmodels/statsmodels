@@ -1,0 +1,4 @@
+- The simulated error bands of the impulse responses of a VECM
+  (``errband_mc``, ``cum_errband_mc`` and ``err_band_sz1`` to
+  ``err_band_sz3`` of ``VECMResults.irf()``) and ``plot_cum_effects``
+  work; they raised an ``AttributeError``. :pr:`12793`

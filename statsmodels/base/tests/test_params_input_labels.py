@@ -285,6 +285,7 @@ def test_predict_offset_rows(data, name, method, option):
 
 
 @pytest.mark.parametrize("option", [False, True])
+@option_context("future.pandas_predict", True)
 def test_predict_offset_in_sample(data, option):
     res = PREDICT_MODELS["GLM"](data)
     offset = data["offset"]

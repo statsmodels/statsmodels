@@ -939,7 +939,7 @@ def S_hac_simple(x, nlags=None, weights_func=weights_bartlett):
 
     x = array_like(x, "x", dtype=np.floating, mindim=2, allow_complex=False)
     n_periods = x.shape[0]
-    nlags = int_like(nlags, "nlags", optional=True)
+    nlags = int_like(nlags, "nlags", optional=True, bool_deprecated=True)
     if nlags is not None and nlags < 0:
         # a negative nlags used to build an empty weights array and leak a
         # bare IndexError from the kernel loop

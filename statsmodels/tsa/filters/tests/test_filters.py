@@ -629,12 +629,39 @@ def test_hpfilter():
 
 
 def test_hpfilter_lamb_validation():
-    # lamb = 0 used to return an all-zero cycle and negative lamb silently
-    # solved a non-convex system; both must report the bad parameter
+    # negative lamb silently solved a non-convex system, and must report the
+    # bad parameter. lamb = 0 is not accepted by the one-sided filter
     with pytest.raises(ValueError, match="lamb must be a positive number"):
-        hpfilter(np.arange(50.0), lamb=0)
+        hpfilter(np.arange(50.0), lamb=0, one_sided=True)
     with pytest.raises(ValueError, match="lamb must be a positive number"):
         hpfilter(np.arange(50.0), lamb=-1600)
+
+
+@pytest.mark.parametrize("lamb", [0, 0.0])
+def test_hpfilter_zero_lamb_deprecated(lamb):
+    # With no penalty on its curvature, the trend is the series
+    x = np.random.default_rng(20261121).standard_normal(50).cumsum()
+    with pytest.warns(FutureWarning, match="lamb=0 is deprecated"):
+        res = hpfilter(x, lamb)
+    assert_allclose(res.trend, x, rtol=1e-14)
+    assert_allclose(res.cycle, np.zeros(50), atol=1e-13)
+
+
+@pytest.mark.parametrize("value", [True, np.True_, np.array([True])])
+def test_bkfilter_bool_lags_deprecated(value):
+    # A bool is still used as 1 for K of bkfilter
+    x = np.random.default_rng(20261121).standard_normal(50).cumsum()
+    with pytest.warns(FutureWarning, match="of type|must be integer_like"):
+        cycle = bkfilter(x, K=value)
+    assert_allclose(cycle, bkfilter(x, K=1), rtol=1e-14)
+
+
+@pytest.mark.parametrize("value", [True, False, np.True_, np.array([True])])
+@pytest.mark.parametrize("name", ["low", "high"])
+def test_bkfilter_bool_period_raises(name, value):
+    # A bool is not a period of oscillation: True gave meaningless cycles
+    with pytest.raises(TypeError, match=f"{name} must be a period"):
+        bkfilter(np.arange(100.0), **{name: value})
 
 
 @pytest.mark.parametrize("lamb", [6.25, 1600, 129600])

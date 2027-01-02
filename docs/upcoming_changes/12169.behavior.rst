@@ -15,7 +15,9 @@
   ValueError for a ``rate1`` or ``rate2`` that is zero or negative; they
   returned nan with RuntimeWarnings, or a power of 1. :pr:`12169`
 - ``power_poisson_diff_2indep`` raises ValueError for a ``method_var`` other
-  than "score" and "alt"; other values gave the "score" power. :pr:`12169`
+  than "score" and "alt"; other values gave the "score" power. "score" in
+  another case, such as "Score", gives a FutureWarning and will raise in
+  statsmodels 0.18. :pr:`12169`
 - ``confint_poisson_2indep(method="wald-log")`` raises ValueError for a zero
   count; it raised ZeroDivisionError or returned nan limits with
   RuntimeWarnings. :pr:`12169`
