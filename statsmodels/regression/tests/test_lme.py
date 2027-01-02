@@ -3357,6 +3357,48 @@ def test_loglike_scale_singular_cov_dense(cov_re, vcomp, with_vc, reml):
         assert_allclose(model.get_scale(fe_params, cov_re, vc), scale, rtol=1e-12)
 
 
+@pytest.mark.parametrize("reml", [True, False])
+def test_fit_not_sqrt_negative_variance(reml):
+    # With use_sqrt=False the variances are not bounded in the optimization.
+    # A negative estimate was reported, although the log-likelihood was the
+    # one of a variance of zero, and random_effects_cov was negative.
+    rng = np.random.default_rng(2)
+    groups = np.repeat(np.arange(25), 6)
+    x = rng.standard_normal(150)
+    endog = 1 + x + rng.standard_normal(25)[groups] + rng.standard_normal(150)
+    exog = np.column_stack([np.ones(150), x])
+    mat = np.column_stack([np.arange(6) % 2 == 0, np.arange(6) % 2 == 1]) * 1.0
+    exog_vc = VCSpec(["a"], [[["a0", "a1"]] * 25], [[mat] * 25])
+    results = []
+    for use_sqrt in [True, False]:
+        model = MixedLM(
+            endog,
+            exog,
+            groups,
+            exog_re=np.ones((150, 1)),
+            exog_vc=exog_vc,
+            use_sqrt=use_sqrt,
+        )
+        with warnings.catch_warnings():
+            # the estimate is on the boundary of the parameter space
+            warnings.simplefilter("ignore", ConvergenceWarning)
+            warnings.simplefilter("ignore", SingularMatrixWarning)
+            results.append(model.fit(reml=reml))
+    bounded, res = results
+    assert_equal(res.vcomp, 0)
+    # two optimizations of a flat likelihood
+    assert_allclose(res.cov_re, bounded.cov_re, rtol=1e-2)
+    assert_allclose(res.scale, bounded.scale, rtol=1e-2)
+    assert_allclose(res.llf, bounded.llf, rtol=1e-6)
+    model = res.model
+    model.reml = reml
+    llf, scale = _dense_profile(model, None, res.cov_re / res.scale, np.zeros(1), reml)
+    assert_allclose(res.llf, llf, rtol=1e-12)
+    assert_allclose(res.scale, scale, rtol=1e-12)
+    for value in res.random_effects_cov.values():
+        assert np.linalg.eigvalsh(value).min() > -1e-12
+
+
 def _dense_random_effects(result):
     # The conditional mean G A' V^{-1} r and covariance G - G A' V^{-1} A G of
     # the random effects of each group, where A holds the columns of exog_re

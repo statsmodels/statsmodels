@@ -1,0 +1,3 @@
+- ``MixedLM.fit`` with ``use_sqrt=False`` could report a negative variance of a
+  random effect or a variance component, and negative conditional variances of
+  the random effects. These are now reported as zero. :pr:`13204`
