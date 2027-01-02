@@ -1,0 +1,3 @@
+- ``detrend`` left part of the trend in the result for long series or higher
+  orders, for example ``order=3`` with 100,000 observations or ``order=6`` with
+  500. :pr:`13111`
