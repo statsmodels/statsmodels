@@ -1,0 +1,2 @@
+- Results of a VAR without lags have ``roots``, ``is_stable``, ``irf``,
+  ``fevd`` and ``forecast_cov(method="auto")``. :pr:`13180`
