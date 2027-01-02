@@ -1515,7 +1515,14 @@ class MixedLM(base.LikelihoodModel):
             between successive values of `fe_params` is less than
             `ptol`.
         maxit : int, optional
-            The maximum number of iterations.
+            The maximum number of iterations. A ConvergenceWarning is issued
+            if the L1 penalized fixed effects have not converged after them,
+            and `converged` of the results is False.
+
+            .. versionchanged:: 0.16.0
+
+               Before, the results were reported as converged, without a
+               warning.
         **fit_kwargs
             Additional keyword arguments passed to fit.
 
@@ -1647,10 +1654,18 @@ class MixedLM(base.LikelihoodModel):
                     fe_params[j] = -(b + pwt1) / (2 * a)
 
             if np.abs(fe_params_s - fe_params).max() < ptol:
+                converged = True
                 break
+        else:
+            converged = False
+            warnings.warn(
+                "Regularized fitting did not converge",
+                ConvergenceWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
         with self._fit_state(mdf.reml, mdf.cov_pen, mdf.freepat):
-            return self._penalized_results(mdf, fe_params, True, ceps)
+            return self._penalized_results(mdf, fe_params, converged, ceps)
 
     def _penalized_fe_params(self, fe_pen, mdf):
         """

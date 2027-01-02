@@ -216,7 +216,15 @@ _fit_regularized_doc = r"""
         The elastic_net method uses the following keyword arguments:
 
         maxiter : int
-            Maximum number of iterations
+            Maximum number of iterations, each of which updates every
+            coefficient once. The default is 10000, or 1000 if
+            `profile_scale` is True. A ConvergenceWarning is issued if the
+            estimates have not converged after them.
+
+            .. versionchanged:: 0.16.0
+
+               The default was 50, after which the fit often stopped far from
+               the estimates, without a warning, if regressors are correlated.
         cnvrg_tol : float
             Convergence threshold for line searches
         zero_tol : float
@@ -2030,8 +2038,13 @@ class OLS(WLS):
             method, "method", options=("elastic_net", "sqrt_lasso"), lower=False
         )
 
-        # Set default parameters.
-        defaults = {"maxiter": 50, "cnvrg_tol": 1e-10, "zero_tol": 1e-8}
+        # Set default parameters. The iterations for the profile likelihood are
+        # much slower.
+        defaults = {
+            "maxiter": 1000 if profile_scale else 10000,
+            "cnvrg_tol": 1e-10,
+            "zero_tol": 1e-8,
+        }
         defaults.update(kwargs)
 
         if method == "sqrt_lasso" or L1_wt == 0 or profile_scale:
@@ -2080,6 +2093,7 @@ class OLS(WLS):
             hess_kwds=hess_kwds,
             # log(RSS) is not quadratic, so a Newton step can increase it
             check_step=profile_scale,
+            _rss=not profile_scale,
             **defaults,
         )
 

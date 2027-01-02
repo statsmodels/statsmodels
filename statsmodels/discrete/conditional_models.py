@@ -336,7 +336,13 @@ class _ConditionalModel(base.LikelihoodModel):
             Additional keyword arguments for the elastic net fit, see
             `statsmodels.base.elastic_net.fit_elasticnet`. The defaults
             of these are ``maxiter=50``, ``L1_wt=1`` (the lasso),
-            ``cnvrg_tol=1e-10`` and ``zero_tol=1e-10``.
+            ``cnvrg_tol=1e-10`` and ``zero_tol=1e-10``. A
+            ConvergenceWarning is issued if the estimates have not converged
+            after ``maxiter`` iterations.
+
+            .. versionchanged:: 0.16.0
+
+               Before, there was no warning.
 
         Returns
         -------

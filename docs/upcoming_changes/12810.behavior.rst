@@ -1,0 +1,6 @@
+- ``fit_regularized`` of ``OLS``, ``WLS``, ``GLS``, ``PHReg``, ``MixedLM`` and
+  the conditional models issues a ``ConvergenceWarning`` if the fit does not
+  converge, as ``GLM`` does. The default ``maxiter`` of ``OLS``, ``WLS`` and
+  ``GLS`` is 10000 instead of 50 (1000 with ``profile_scale=True``), so that
+  estimates that had not converged change, and the iterations are much faster.
+  :pr:`12810`

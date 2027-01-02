@@ -1132,7 +1132,12 @@ class PHReg(model.LikelihoodModel):
         The elastic_net method uses the following keyword arguments:
 
         maxiter : int
-            Maximum number of iterations
+            Maximum number of iterations (default 50). A ConvergenceWarning
+            is issued if the estimates have not converged after them.
+
+            .. versionchanged:: 0.16.0
+
+               Before, there was no warning.
         L1_wt  : float
             Must be in [0, 1].  The L1 penalty has weight L1_wt and the
             L2 penalty has weight 1 - L1_wt.
