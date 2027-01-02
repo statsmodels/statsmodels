@@ -3005,7 +3005,9 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
            residual and is not zero if ``skip`` is larger than the number of
            regressors.
     rcusumci : ndarray
-        The confidence interval for cusum test using a size of alpha.
+        The confidence interval for cusum test using a size of alpha. Column i
+        holds the bounds of ``rcusum[i]``, there is none for the last element
+        of ``rcusum``.
 
     Notes
     -----
