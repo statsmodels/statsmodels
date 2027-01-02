@@ -29,6 +29,7 @@ from statsmodels.base.data import PandasData
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
 from statsmodels.formula.formulatools import advance_eval_env
+from statsmodels.regression.linear_model import _validate_use_t
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import (
     array_like,
@@ -1030,7 +1031,7 @@ class PHReg(model.LikelihoodModel):
 
         return mod
 
-    def fit(self, groups=None, **args):
+    def fit(self, groups=None, use_t=None, **args):
         """
         Fit a proportional hazards regression model
 
@@ -1049,6 +1050,16 @@ class PHReg(model.LikelihoodModel):
                The dropped rows are removed from `groups`. Before, `groups`
                with one value for each row of the data raised a
                ``ValueError``.
+        use_t : bool, optional
+            If False, the default, the p-values, confidence intervals and
+            tests of the results use the normal distribution. If True, they
+            use the t distribution, see Notes. The standard errors are the
+            same.
+
+            .. versionchanged:: 0.16.0
+
+               `use_t` was ignored, the normal distribution was always used.
+
         **args
             Keyword arguments passed to the optimizer of
             `LikelihoodModel.fit`, for example `method`, `maxiter` and
@@ -1059,8 +1070,20 @@ class PHReg(model.LikelihoodModel):
         PHRegResults
             Returns a results instance. With pandas data it is wrapped, so
             that its results have the labels of the data.
+
+        Notes
+        -----
+        With ``use_t=True`` the t distribution has ``df_resid`` degrees of
+        freedom, the number of observations minus the number of parameters.
+        With `groups`, it has the number of groups minus the number of
+        parameters. A Cox model has no exact t distribution, the choice comes
+        from a simulation of the tests of one coefficient. Without `groups`
+        the normal distribution, the default, was closer to the nominal size
+        than any t distribution. With `groups` and few groups, the tests
+        reject too often, also with ``use_t=True``.
         """
 
+        use_t = _validate_use_t(use_t)
         if groups is not None:
             groups = _drop_missing_rows_cov_kwds(self, {"groups": groups})["groups"]
             if len(groups) != len(self.endog):
@@ -1081,6 +1104,11 @@ class PHReg(model.LikelihoodModel):
             cov_params = self.robust_covariance(fit_rslts.params)
 
         results = PHRegResults(self, fit_rslts.params, cov_params)
+        if use_t:
+            results.use_t = True
+            if self.groups is not None:
+                n_groups = len(np.unique(self.groups))
+                results.df_resid_inference = n_groups - self.df_model
 
         return _wrap_pandas(results)
 
@@ -2801,7 +2829,7 @@ class PHRegResults(base.LikelihoodModelResults):
 
         smry.add_dict(info, align="l", float_format=float_format)
 
-        param = summary2.summary_params(self, alpha=alpha)
+        param = summary2.summary_params(self, alpha=alpha, use_t=self.use_t)
         param = param.rename(columns={"Coef.": "log HR", "Std.Err.": "log HR SE"})
         param.insert(2, "HR", np.exp(param["log HR"]))
         a = f"[{alpha / 2:.3f}"

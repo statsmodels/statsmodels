@@ -4600,3 +4600,141 @@ def test_fit_regularized_zero_coefficient_reenters(reml, expected):
     res = model.fit_regularized(alpha=40.0, reml=reml, ptol=1e-10, gtol=1e-8)
     # rtol: precision of the variances of the two packages
     assert_allclose(res.fe_params, expected, rtol=1e-5, atol=1e-10)
+
+
+def _use_t_data():
+    i = np.arange(24)
+    groups = np.repeat(np.arange(6), 4)
+    x = np.sin(i)
+    z = np.cos(groups)
+    endog = 1 + 0.5 * x + 0.3 * z + np.sin(2 * groups) + 0.5 * np.cos(3 * i)
+    exog = np.column_stack([np.ones(24), x, z])
+    return endog, exog, groups
+
+
+def test_fit_use_t_nlme():
+    # nlme 3.1:
+    # lme(y ~ x + z, random = ~ 1 | g, method = "REML")
+    # nlme gives the intercept the degrees of freedom of x, 17
+    endog, exog, groups = _use_t_data()
+    res = MixedLM(endog, exog, groups).fit(use_t=True)
+    assert_equal(res.df_resid_inference, [4, 17, 4, np.inf])
+    # the standard error of z agrees with nlme
+    assert_allclose(res.pvalues[2], 0.44445548131739, rtol=1e-4)
+    assert_allclose(
+        res.conf_int()[2], [-0.902357946630, 1.695258918193], rtol=1e-4
+    )
+
+
+@pytest.mark.parametrize("use_t", [None, False, True])
+@pytest.mark.parametrize("random_slope", [False, True])
+def test_fit_use_t(use_t, random_slope):
+    endog, exog, groups = _use_t_data()
+    exog_re = exog[:, :2] if random_slope else None
+    model = MixedLM(endog, exog, groups, exog_re=exog_re)
+    with warnings.catch_warnings():
+        # the random slope variance is on the boundary
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        default = model.fit()
+        res = model.fit(use_t=use_t)
+
+    assert res.use_t is bool(use_t)
+    assert_allclose(res.params, default.params, rtol=1e-12)
+    assert_allclose(res.bse_fe, default.bse_fe, rtol=1e-12)
+    # 6 groups, the intercept and z are constant within groups, x is not
+    df = np.array([6 - 2, 24 - 6 - 1, 6 - 2])
+    dist = stats.t(df) if use_t else stats.norm
+    tvalues = res.fe_params / res.bse_fe
+    pvalues = 2 * dist.sf(np.abs(tvalues))
+    half_width = dist.ppf(0.975) * res.bse_fe
+    conf_int = np.column_stack(
+        [res.fe_params - half_width, res.fe_params + half_width]
+    )
+    assert_allclose(res.pvalues[:3], pvalues, rtol=1e-12)
+    assert_allclose(res.conf_int()[:3], conf_int, rtol=1e-12)
+    # the variance parameters keep the normal distribution
+    assert_allclose(res.pvalues[3:], default.pvalues[3:], rtol=1e-12)
+    assert_allclose(res.conf_int()[3:], default.conf_int()[3:], rtol=1e-12)
+
+    table = res.summary().tables[1]
+    stat = "t" if use_t else "z"
+    assert list(table.columns[2:4]) == [stat, f"P>|{stat}|"]
+    assert_equal(
+        table[f"P>|{stat}|"].iloc[:3].tolist(), [f"{p:.3f}" for p in pvalues]
+    )
+    assert_equal(
+        table.iloc[:3, 4:].astype(float).to_numpy(), np.round(conf_int, 3)
+    )
+
+    tt = res.t_test(np.eye(3))
+    assert_allclose(tt.pvalue, pvalues, rtol=1e-12)
+    assert_allclose(tt.conf_int(), conf_int, rtol=1e-12)
+    one = res.t_test(np.eye(3)[2], future_shape=True)
+    assert_allclose(one.pvalue, pvalues[2:], rtol=1e-12)
+    terms = res.wald_test_terms(scalar=True)
+    assert_allclose(
+        terms.summary_frame().iloc[:, 1].to_numpy(dtype=float),
+        pvalues,
+        rtol=1e-12,
+    )
+
+
+def test_fit_use_t_several_restrictions():
+    endog, exog, groups = _use_t_data()
+    res = MixedLM(endog, exog, groups).fit(use_t=True)
+    default = MixedLM(endog, exog, groups).fit()
+    r_matrix = np.eye(3)[1:]
+    statistic = default.wald_test(r_matrix, scalar=True).statistic
+
+    # the smallest degrees of freedom of the fixed effects that are tested
+    wald = res.wald_test(r_matrix, scalar=True)
+    assert (wald.df_num, wald.df_denom) == (2, 4)
+    assert_allclose(wald.statistic, statistic / 2, rtol=1e-12)
+    assert_allclose(wald.pvalue, stats.f.sf(statistic / 2, 2, 4), rtol=1e-12)
+    assert_allclose(res.f_test(r_matrix).pvalue, wald.pvalue, rtol=1e-12)
+    wald = res.wald_test("x1 = 0", scalar=False, future_shape=True)
+    assert wald.df_denom == 17
+    assert wald.pvalue.shape == (1,)
+
+    tt = res.t_test("x1 = x2", future_shape=True)
+    assert tt.df_denom == 4
+    assert_allclose(tt.pvalue, 2 * stats.t.sf(np.abs(tt.tvalue), 4), rtol=1e-12)
+    with pytest.warns(FutureWarning, match="shapes of the results of t_test"):
+        tt_old = res.t_test("x2 = 0")
+    assert tt_old.tvalue.shape == (1, 1)
+    assert_allclose(tt_old.pvalue, res.pvalues[2], rtol=1e-12)
+    # use_t and use_f of the call are used
+    tt = res.t_test("x2 = 0", use_t=False, future_shape=True)
+    assert_allclose(tt.pvalue, default.pvalues[2:3], rtol=1e-12)
+    wald = res.wald_test(r_matrix, use_f=False, scalar=True)
+    assert_allclose(wald.statistic, statistic, rtol=1e-12)
+
+
+def test_fit_use_t_free():
+    # a fixed effect that is held fixed is not counted
+    endog, exog, groups = _use_t_data()
+    free = MixedLMParams.from_components(
+        fe_params=np.array([1, 1, 0]), cov_re=np.eye(1)
+    )
+    res = MixedLM(endog, exog, groups).fit(use_t=True, free=free)
+    assert_equal(res.df_resid_inference, [6 - 1, 24 - 6 - 1, 6 - 1, np.inf])
+
+
+def test_fit_use_t_fit_regularized():
+    endog, exog, groups = _use_t_data()
+    model = MixedLM(endog, exog, groups)
+    res = model.fit_regularized(alpha=0.1, use_t=True)
+    assert res.use_t
+    assert_equal(res.df_resid_inference, [4, 17, 4, np.inf])
+    default = model.fit_regularized(alpha=0.1)
+    assert not default.use_t
+    assert_allclose(res.fe_params, default.fe_params, rtol=1e-12)
+
+
+def test_fit_use_t_not_a_bool():
+    endog, exog, groups = _use_t_data()
+    with pytest.warns(FutureWarning, match="use_t must be a bool or None") as rec:
+        res = MixedLM(endog, exog, groups).fit(use_t=1)
+    assert len(rec) == 1
+    assert rec[0].filename == __file__
+    assert res.use_t

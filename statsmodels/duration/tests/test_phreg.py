@@ -9,6 +9,7 @@ from numpy.testing import assert_, assert_allclose, assert_equal
 import pandas as pd
 from pandas.testing import assert_frame_equal, assert_index_equal, assert_series_equal
 import pytest
+from scipy import stats
 from scipy.special import logsumexp
 
 from statsmodels._options import option_context
@@ -2178,3 +2179,65 @@ def test_results_labels_pickle():
     loaded = pickle.loads(pickle.dumps(res))
     assert_series_equal(loaded.params, res.params)
     assert_series_equal(loaded.bse, res.bse)
+
+
+def _use_t_data():
+    rng = np.random.default_rng(20270102)
+    exog = rng.standard_normal((30, 2))
+    time = np.round(rng.exponential(size=30) / np.exp(exog @ [0.5, 0.0]), 1) + 0.1
+    status = (rng.random(30) < 0.7).astype(np.float64)
+    groups = np.repeat(np.arange(6), 5)
+    return time, exog, status, groups
+
+
+@pytest.mark.parametrize("use_t", [None, False, True])
+@pytest.mark.parametrize("with_groups", [False, True])
+def test_fit_use_t(use_t, with_groups):
+    time, exog, status, groups = _use_t_data()
+    groups = groups if with_groups else None
+    default = PHReg(time, exog, status=status).fit(groups=groups)
+    res = PHReg(time, exog, status=status).fit(groups=groups, use_t=use_t)
+
+    assert res.use_t is bool(use_t)
+    assert_allclose(res.params, default.params, rtol=1e-12)
+    assert_allclose(res.bse, default.bse, rtol=1e-12)
+    # 2 parameters, 30 observations or 6 groups
+    df = (6 if with_groups else 30) - 2
+    dist = stats.t(df) if use_t else stats.norm
+    tvalues = res.params / res.bse
+    pvalues = 2 * dist.sf(np.abs(tvalues))
+    half_width = dist.ppf(0.975) * res.bse
+    conf_int = np.column_stack([res.params - half_width, res.params + half_width])
+    assert_allclose(res.pvalues, pvalues, rtol=1e-12)
+    assert_allclose(res.conf_int(), conf_int, rtol=1e-12)
+    tt = res.t_test(np.eye(2)[0])
+    assert_allclose(tt.pvalue, pvalues[0], rtol=1e-12)
+    assert_allclose(tt.conf_int()[0], conf_int[0], rtol=1e-12)
+    wald = res.wald_test(np.eye(2), scalar=True)
+    assert wald.distribution == ("F" if use_t else "chi2")
+    if use_t:
+        assert_equal(wald.df_denom, df)
+
+    columns = res.summary().tables[1].columns
+    labels = ["t", "P>|t|"] if use_t else ["z", "P>|z|"]
+    assert list(columns[3:5]) == labels
+    assert_allclose(res.summary().tables[1]["P>|t|" if use_t else "P>|z|"], pvalues)
+
+
+def test_fit_use_t_pandas():
+    time, exog, status, _ = _use_t_data()
+    exog = pd.DataFrame(exog, columns=["x1", "x2"])
+    res = PHReg(pd.Series(time), exog, status=status).fit(use_t=True)
+    assert res.use_t
+    pvalues = 2 * stats.t.sf(np.abs(res.tvalues), 28)
+    assert_allclose(res.pvalues, pvalues, rtol=1e-12)
+    assert list(res.pvalues.index) == ["x1", "x2"]
+
+
+def test_fit_use_t_not_a_bool():
+    time, exog, status, _ = _use_t_data()
+    with pytest.warns(FutureWarning, match="use_t must be a bool or None") as rec:
+        res = PHReg(time, exog, status=status).fit(use_t=1)
+    assert len(rec) == 1
+    assert rec[0].filename == __file__
+    assert res.use_t
