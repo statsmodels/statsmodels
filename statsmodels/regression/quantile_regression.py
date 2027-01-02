@@ -1054,6 +1054,21 @@ class QuantRegSmoothed(GenericLikelihoodModel):
       quantile restrictions. In Nonparametric and Semiparametric Methods in
       Econometrics, ed. W. Barnett, J. Powell and G. Tauchen, 357-384.
       Cambridge: Cambridge University Press.
+
+    Examples
+    --------
+    Median regression of food expenditure on income
+
+    >>> import statsmodels.api as sm
+    >>> data = sm.datasets.engel.load_pandas().data
+    >>> exog = sm.add_constant(data[["income"]])
+    >>> res = sm.QuantRegSmoothed(data["foodexp"], exog, q=0.5).fit()
+    >>> res.params.round(3)
+    const     81.482
+    income     0.560
+    dtype: float64
+    >>> res.mle_retvals["converged"]
+    True
     """
 
     def __init__(self, endog, exog, q=0.5, **kwargs):

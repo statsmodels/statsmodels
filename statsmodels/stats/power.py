@@ -798,6 +798,16 @@ def ttest_power_het(
     ``var_pooled = ((nobs1 - 1) * var1 + (nobs2 - 1) * var2) / (nobs - 2)``.
     The pooled variance is not a scaled chi-square random variable with
     ``nobs - 2`` degrees of freedom if the variances differ.
+
+    Examples
+    --------
+    The standard deviation is 1 under the null hypothesis and 1.5 under the
+    alternative
+
+    >>> from statsmodels.stats.power import ttest_power_het
+    >>> power = ttest_power_het(0.5, 40, 0.05, std_alternative=1.5)
+    >>> round(power, 4)
+    0.7766
     """
     match = _match_elementwise(
         diff,
@@ -1017,6 +1027,18 @@ def ttest_sample_size_one_tail(
     monotonic in the sample size if the degrees of freedom are small, and
     the sample size is the root of the power equation that is found by a
     search that starts at the sample size of `normal_sample_size_one_tail`.
+
+    Examples
+    --------
+    Sample size for a power of 0.8 of a two-sided test at the 0.05 level,
+    using one tail with ``alpha / 2``
+
+    >>> from statsmodels.stats.power import ttest_sample_size_one_tail
+    >>> nobs = ttest_sample_size_one_tail(
+    ...     0.5, 0.8, 0.025, std_alternative=1.5
+    ... )
+    >>> round(nobs, 2)
+    43.08
     """
     match = _match_elementwise(
         diff,
