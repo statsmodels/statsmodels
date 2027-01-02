@@ -70,7 +70,15 @@ class RegressionFDR:
     Returns
     -------
     Returns an instance of the RegressionFDR class.  The `fdr` attribute
-    holds the estimated false discovery rates.
+    holds the estimated false discovery rates, and `fdrp` those of the
+    knockoff+ method. Both are 1 for a variable with a zero or negative
+    statistic, which is never selected.
+
+    .. versionchanged:: 0.16.0
+
+        `fdr` and `fdrp` of a variable with a zero or negative statistic are
+        1. They were the values of the estimator at that statistic, which can
+        be small, for example for variables that a lasso fit left out.
 
     Notes
     -----
@@ -160,6 +168,11 @@ class RegressionFDR:
 
         # The knockoff estimated FDR
         fdr = numer / denom
+
+        # A variable with a zero or negative statistic is never selected, see
+        # threshold, and the estimate at such a statistic can be small
+        fdr[unq <= 0] = 1
+        fdrp[unq <= 0] = 1
 
         self.fdr = fdr[inv]
         self.fdrp = fdrp[inv]
