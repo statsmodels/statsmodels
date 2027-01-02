@@ -15,6 +15,8 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
 import pandas as pd
 import pytest
+from scipy.optimize import brentq
+from scipy.stats import norm
 
 from statsmodels.datasets import elnino
 from statsmodels.graphics import functional
@@ -1477,3 +1479,66 @@ def test_hdr_results_do_not_depend_on_n_jobs(close_figures):
                 rtol=0,
                 atol=0,
             )
+
+
+@pytest.mark.slow
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_hdrboxplot_bands_r(close_figures):
+    # R 4.6.2: principal components of the standardized data from prcomp, the
+    # density from ks::kde (ks 1.15.4) with H = diag(bw**2), and the extrema of
+    # each month over the region by root finding on rays from the mode
+    _, hdr = hdrboxplot(
+        data,
+        alpha=[0.75],
+        bw=[0.05, 0.06],
+        rng=12345,
+        kernel_rng=12345,
+        n_jobs=1,
+    )
+    res = pd.read_csv(Path(__file__).parent / "results" / "functional_hdr.csv")
+    for band, name in ((hdr.hdr_50, "hdr_50"), (hdr.extra_quantiles, "hdr_75")):
+        upper, lower = band
+        # atol: the search converges to about 3e-4 for bands of width 1.3 to 3.3
+        assert_allclose(upper, res[f"{name}.sup"], rtol=0, atol=1e-3)
+        assert_allclose(lower, res[f"{name}.inf"], rtol=0, atol=1e-3)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_hdrboxplot_band_beyond_scores(close_figures):
+    # With one component the region of the 0.99 band ends beyond the smallest
+    # and the largest score, at roots of density - level
+    bw = 0.05
+    _, hdr = hdrboxplot(
+        data,
+        ncomp=1,
+        alpha=[0.99],
+        bw=[bw],
+        rng=12345,
+        kernel_rng=12345,
+        n_jobs=1,
+    )
+    pca = PCA(data, ncomp=1)
+    scores = pca.factors[:, 0]
+
+    def density(x):
+        return norm.pdf(x, scores, bw).mean()
+
+    level = np.percentile([density(x) for x in scores], 1, method="midpoint")
+    grid = np.linspace(scores.min() - 1, scores.max() + 1, 2001)
+    above = np.nonzero([density(x) > level for x in grid])[0]
+    ends = [
+        brentq(lambda x: density(x) - level, grid[i], grid[i + 1])
+        for i in (above[0] - 1, above[-1])
+    ]
+    assert ends[0] < scores.min() or ends[1] > scores.max()
+    # the curves are linear in the score
+    curves = pca.project()
+    i, j = np.argmin(scores), np.argmax(scores)
+    slope = (curves[j] - curves[i]) / (scores[j] - scores[i])
+    ends = curves[i] + np.multiply.outer(np.subtract(ends, scores[i]), slope)
+    upper, lower = hdr.extra_quantiles
+    # atol: the search converges to about 3e-4
+    assert_allclose(upper, ends.max(0), rtol=0, atol=1e-3)
+    assert_allclose(lower, ends.min(0), rtol=0, atol=1e-3)

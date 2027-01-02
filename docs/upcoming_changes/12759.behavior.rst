@@ -1,0 +1,4 @@
+- The quantile bands of ``hdrboxplot`` are wider and depend much less on
+  ``rng``. The search by differential evolution stopped early, inside the
+  density region, and was restricted to the range of the component scores, so
+  the bands were too narrow. :pr:`12759`
