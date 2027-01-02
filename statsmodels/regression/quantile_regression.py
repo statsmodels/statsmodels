@@ -1071,8 +1071,8 @@ class QuantRegSmoothed(GenericLikelihoodModel):
 
     def initialize(self):
         super().initialize()
-        # GenericLikelihoodModel assumes a constant, which makes the results
-        # warn about df_model when exog has none
+        # the rank of exog with scaled columns, which does not depend on the
+        # units of the regressors
         rank = column_scaled_rank(self.exog)
         self.df_model = float(rank - self.k_constant)
         self.df_resid = float(self.exog.shape[0] - rank)

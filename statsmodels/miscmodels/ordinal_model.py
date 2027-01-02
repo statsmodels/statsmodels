@@ -231,9 +231,9 @@ class OrderedModel(GenericLikelihoodModel):
 
         self._initialize_labels(labels, k_levels=k_levels)
 
-        # GenericLikelihoodModel initializes df_model to rank(exog) - 1, and
-        # to nan without exog.
-        if self.df_model + 1 < self.k_vars:
+        # GenericLikelihoodModel initializes df_model to rank(exog), there is
+        # no constant, and to nan without exog.
+        if self.df_model < self.k_vars:
             warnings.warn(
                 "The design matrix is numerically rank deficient. Individual "
                 "coefficients and standard errors may be unreliable.",
