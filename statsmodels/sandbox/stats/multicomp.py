@@ -1,11 +1,13 @@
 """
 Deprecated location of the multiple comparison code
 
-MultiComparison, TukeyHSDResults and tukeyhsd have moved to
-statsmodels.stats.multicomp. Importing them from
-statsmodels.sandbox.stats.multicomp is deprecated and stops working in
-statsmodels 0.18.0. The other names of this module are deprecated and will
-be removed in statsmodels 0.18.0.
+.. deprecated:: 0.16.0
+
+   MultiComparison, TukeyHSDResults and tukeyhsd have moved to
+   statsmodels.stats.multicomp. Importing them from
+   statsmodels.sandbox.stats.multicomp is deprecated and stops working in
+   statsmodels 0.18.0. The other names of this module are deprecated and will
+   be removed in statsmodels 0.18.0.
 """
 
 from statsmodels.compat.python import lrange
@@ -77,7 +79,7 @@ def _warn_deprecated(name, replacement=None, module=None):
     if replacement is None:
         msg = (
             f"{module}.{name} is not used by statsmodels and is deprecated. It "
-            "will be removed in statsmodels 0.18.0."
+            "will be removed in statsmodels 0.18.0. It has no replacement."
         )
     else:
         msg = (
@@ -331,22 +333,6 @@ def maxzero(x):
        removed in statsmodels 0.18.0. Use numpy.nonzero instead.
 
     Not used anymore
-
-
-    >>> import numpy as np
-    >>> from statsmodels.sandbox.stats.multicomp import maxzero
-    >>> x = np.array([-0.20470766, 0.47894334, -0.51943872, -0.5557303,
-    ...               1.96578057, 1.39340583, 0.09290788, 0.28174615])
-    >>> maxzero(x)
-    (np.int64(4), array([1, 4]))
-
-
-    no up-zero-crossing at end
-
-    >>> x = np.array([1.76405235, 0.40015721, 0.97873798, 2.2408932,
-    ...               1.86755799, -0.97727788, 0.95008842, -0.15135721])
-    >>> maxzero(x)
-    (None, array([6]))
     """
     _warn_deprecated("maxzero", "numpy.nonzero")
     x = np.asarray(x)
@@ -371,23 +357,6 @@ def maxzerodown(x):
        instead.
 
     Not used anymore
-
-    no down-zero-crossing at end
-
-    >>> import numpy as np
-    >>> from statsmodels.sandbox.stats.multicomp import maxzerodown
-    >>> x = np.array([-0.20470766, 0.47894334, -0.51943872, -0.5557303,
-    ...               1.96578057, 1.39340583, 0.09290788, 0.28174615])
-    >>> maxzerodown(x)
-    (None, array([2]))
-
-
-    down-zero-crossing at end
-
-    >>> x = np.array([1.76405235, 0.40015721, 0.97873798, 2.2408932,
-    ...               1.86755799, -0.97727788, 0.95008842, -0.15135721])
-    >>> maxzerodown(x)
-    (np.int64(7), array([5, 7]))
     """
     _warn_deprecated("maxzerodown", "numpy.nonzero")
     x = np.asarray(x)
@@ -1260,18 +1229,6 @@ def homogeneous_subsets(vals, dcrit):
 
     Because of the recursive structure, some comparisons are made several
     times, but only unique pairs or sets are returned.
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> from statsmodels.sandbox.stats.multicomp import (
-    ...     homogeneous_subsets, set_partition)
-    >>> m = [0, 2, 2.5, 3, 6, 8, 9, 9.5,10 ]
-    >>> rej, nrej, ssli, res = homogeneous_subsets(m, 2)
-    >>> set_partition(ssli)
-    ([(5, 6, 7, 8), (1, 2, 3), (4,)], [0])
-    >>> [np.array(m)[list(pp)] for pp in set_partition(ssli)[0]]
-    [array([ 8. ,  9. ,  9.5, 10. ]), array([2. , 2.5, 3. ]), array([6.])]
     """
     _warn_deprecated("homogeneous_subsets")
     nvals = len(vals)
@@ -1327,13 +1284,6 @@ def set_partition(ssli):
 
     If the list does not include the singletons, then it will be only a
     partial partition. Missing items are singletons (I think).
-
-    Examples
-    --------
-    >>> from statsmodels.sandbox.stats.multicomp import set_partition
-    >>> li = [(5, 6, 7, 8), (1, 2, 3), (4, 5), (0, 1)]
-    >>> set_partition(li)
-    ([(5, 6, 7, 8), (1, 2, 3)], [0, 4])
     """
     _warn_deprecated("set_partition")
     part = []
@@ -1368,14 +1318,6 @@ def set_remove_subs(ssli):
     part : list of tuples
         new list with subset tuples removed, it is sorted by set-length of tuples. The
         list contains original tuples, duplicate elements are not removed.
-
-    Examples
-    --------
-    >>> from statsmodels.sandbox.stats.multicomp import set_remove_subs
-    >>> set_remove_subs([(0, 1), (1, 2), (1, 2, 3), (0,)])
-    [(1, 2, 3), (0, 1)]
-    >>> set_remove_subs([(0, 1), (1, 2), (1,1, 1, 2, 3), (0,)])
-    [(1, 1, 1, 2, 3), (0, 1)]
     """
     _warn_deprecated("set_remove_subs")
     # TODO: maybe convert all tuples to sets immediately, but I do not need the extra efficiency

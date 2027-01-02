@@ -36,7 +36,7 @@ def _deprecated(name, replacement=None):
         msg = (
             f"statsmodels.sandbox.distributions.mv_normal.{name} is not used by "
             "statsmodels and is deprecated. It will be removed in "
-            "statsmodels 0.18.0."
+            "statsmodels 0.18.0. It has no replacement."
         )
     else:
         msg = (
@@ -78,32 +78,6 @@ def expect_mc(dist, func=lambda x: 1, size=50000):
     expected value : ndarray
         return of function func integrated over axis=0 by MonteCarlo, this will
         have the same shape as the return of func without axis=0
-
-    Examples
-    --------
-
-    integrate probability that both observations are negative
-
-    >>> import numpy as np
-    >>> from scipy import stats
-    >>> from statsmodels.sandbox.distributions import mv_normal as mve
-    >>> mvn = mve.MVNormal([0, 0], 2.)
-    >>> prob = mve.expect_mc(mvn, lambda x: (x < 0).all(-1), size=200000)
-    >>> prob.round(2)
-    np.float64(0.25)
-
-    get tail probabilities of marginal distribution (should be 0.1)
-
-    >>> c = stats.norm.isf(0.05, scale=np.sqrt(2.))
-    >>> mve.expect_mc(mvn, lambda x: np.abs(x) > c, size=100000).round(2)
-    array([0.1, 0.1])
-
-    or calling the method
-
-    >>> mvn.expect_mc(lambda x: np.abs(x) > c, size=100000).round(2)
-    array([0.1, 0.1])
-
-
     """
     _deprecated("expect_mc")
     return _expect_mc(dist, func=func, size=size)
@@ -170,30 +144,6 @@ def expect_mc_bounds(
     expected value : ndarray
         return of function func integrated over axis=0 by MonteCarlo, this will
         have the same shape as the return of func without axis=0
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> from statsmodels.sandbox.distributions import mv_normal as mve
-    >>> mvn = mve.MVNormal([0,0],2.)
-    >>> prob = mve.expect_mc_bounds(mvn, lambda x: np.ones(x.shape[0]),
-    ...                             lower=[-10, -10], upper=[0, 0], size=200000)
-    >>> prob.round(2)
-    np.float64(0.25)
-
-    get 3 marginal moments with one integration
-
-    >>> mvn = mve.MVNormal([0,0],1.)
-    >>> mom = mve.expect_mc_bounds(mvn, lambda x: np.dstack([x, x**2, x**3, x**4]),
-    ...                            size=1_000_000)
-    >>> mom.round(1) + 0.0
-    array([[0., 1., 0., 3.],
-           [0., 1., 0., 3.]])
-    >>> from scipy import stats
-    >>> [stats.norm.moment(i) for i in [1,2,3,4]]
-    [np.float64(0.0), np.float64(1.0), np.float64(0.0), np.float64(3.0)]
-
-
     """
     _deprecated("expect_mc_bounds")
     # call rvs once to find length of random vector

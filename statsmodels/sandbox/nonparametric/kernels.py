@@ -1,18 +1,20 @@
 """
 Deprecated location of the kernels of the univariate kernel density estimator
 
-The kernel classes Biweight, Cosine, Cosine2, CustomKernel, Epanechnikov,
-Gaussian, Triangular, Tricube, Triweight and Uniform have moved to
-statsmodels.nonparametric.kde_kernels. Importing them from this module is
-deprecated and stops working in statsmodels 0.18.0. NdKernel is not used by
-statsmodels and is deprecated. Every name warns when it is accessed here.
+.. deprecated:: 0.16.0
 
-The kernel classes of this module are subclasses of the classes in
-statsmodels.nonparametric.kde_kernels, not the same classes. They add the
-deprecated smoothing methods in_domain, smooth, smoothvar, smoothconf and
-Biweight.smoothconf_, which are not used by statsmodels, warn when they are
-called and are removed with this module. The classes in
-statsmodels.nonparametric.kde_kernels do not have these methods.
+   The kernel classes Biweight, Cosine, Cosine2, CustomKernel, Epanechnikov,
+   Gaussian, Triangular, Tricube, Triweight and Uniform have moved to
+   statsmodels.nonparametric.kde_kernels. Importing them from this module is
+   deprecated and stops working in statsmodels 0.18.0. NdKernel is not used by
+   statsmodels and is deprecated. Every name warns when it is accessed here.
+
+   The kernel classes of this module are subclasses of the classes in
+   statsmodels.nonparametric.kde_kernels, not the same classes. They add the
+   deprecated smoothing methods in_domain, smooth, smoothvar, smoothconf and
+   Biweight.smoothconf_, which are not used by statsmodels, warn when they are
+   called and are removed with this module. The classes in
+   statsmodels.nonparametric.kde_kernels do not have these methods.
 """
 
 from statsmodels.compat.python import lzip
@@ -30,7 +32,7 @@ def _warn_deprecated(name):
     """Warn that name is not used by statsmodels, at the caller's caller"""
     warnings.warn(
         f"{__name__}.{name} is not used by statsmodels and is deprecated. It "
-        "will be removed in statsmodels 0.18.0.",
+        "will be removed in statsmodels 0.18.0. It has no replacement.",
         FutureWarning,
         stacklevel=_stacklevel_outside_statsmodels(),
     )
@@ -413,7 +415,7 @@ def __getattr__(name):
         msg = (
             f"statsmodels.sandbox.nonparametric.kernels.{name} is not used by "
             "statsmodels and is deprecated. It will be removed in "
-            "statsmodels 0.18.0."
+            "statsmodels 0.18.0. It has no replacement."
         )
     else:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

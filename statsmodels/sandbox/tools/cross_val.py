@@ -54,23 +54,6 @@ class LeaveOneOut:
         ----------
         n: int
             Total number of elements
-
-        Examples
-        --------
-        >>> import numpy as np
-        >>> from statsmodels.sandbox.tools import cross_val
-        >>> X = np.array([[1, 2], [3, 4]])
-        >>> y = np.array([1, 2])
-        >>> loo = cross_val.LeaveOneOut(2)
-        >>> for train_index, test_index in loo:
-        ...    print("TRAIN:", train_index, "TEST:", test_index)
-        ...    X_train, X_test = X[train_index], X[test_index]
-        ...    y_train, y_test = y[train_index], y[test_index]
-        ...    print(X_train, X_test, y_train, y_test)
-        TRAIN: [False  True] TEST: [ True False]
-        [[3 4]] [[1 2]] [2] [1]
-        TRAIN: [ True False] TEST: [False  True]
-        [[1 2]] [[3 4]] [1] [2]
         """
         _deprecated(type(self).__name__, "sklearn.model_selection.LeaveOneOut")
         self.n = n
@@ -109,24 +92,6 @@ class LeavePOut:
             Total number of elements
         p: int
             Size test sets
-
-        Examples
-        --------
-        >>> import numpy as np
-        >>> from statsmodels.sandbox.tools import cross_val
-        >>> X = np.array([[1, 2], [3, 4], [5, 6], [7, 8]])
-        >>> y = np.array([1, 2, 3, 4])
-        >>> lpo = cross_val.LeavePOut(4, 2)
-        >>> for train_index, test_index in lpo:
-        ...    print("TRAIN:", train_index, "TEST:", test_index)
-        ...    X_train, X_test = X[train_index], X[test_index]
-        ...    y_train, y_test = y[train_index], y[test_index]
-        TRAIN: [False False  True  True] TEST: [ True  True False False]
-        TRAIN: [False  True False  True] TEST: [ True False  True False]
-        TRAIN: [False  True  True False] TEST: [ True False False  True]
-        TRAIN: [ True False False  True] TEST: [False  True  True False]
-        TRAIN: [ True False  True False] TEST: [False  True False  True]
-        TRAIN: [ True  True False False] TEST: [False False  True  True]
         """
         _deprecated(type(self).__name__, "sklearn.model_selection.LeavePOut")
         self.n = n
@@ -171,20 +136,6 @@ class KFold:
             Total number of elements
         k: int
             number of folds
-
-        Examples
-        --------
-        >>> import numpy as np
-        >>> from statsmodels.sandbox.tools import cross_val
-        >>> X = np.array([[1, 2], [3, 4], [1, 2], [3, 4]])
-        >>> y = np.array([1, 2, 3, 4])
-        >>> kf = cross_val.KFold(4, k=2)
-        >>> for train_index, test_index in kf:
-        ...    print("TRAIN:", train_index, "TEST:", test_index)
-        ...    X_train, X_test = X[train_index], X[test_index]
-        ...    y_train, y_test = y[train_index], y[test_index]
-        TRAIN: [False False  True  True] TEST: [ True  True False False]
-        TRAIN: [ True  True False False] TEST: [False False  True  True]
 
         Notes
         -----
@@ -235,28 +186,6 @@ class LeaveOneLabelOut:
         ----------
         labels : list
                 List of labels
-
-        Examples
-        --------
-        >>> import numpy as np
-        >>> from statsmodels.sandbox.tools import cross_val
-        >>> X = np.array([[1, 2], [3, 4], [5, 6], [7, 8]])
-        >>> y = np.array([1, 2, 1, 2])
-        >>> labels = [1, 1, 2, 2]
-        >>> lol = cross_val.LeaveOneLabelOut(labels)
-        >>> for train_index, test_index in lol:
-        ...    print("TRAIN:", train_index, "TEST:", test_index)
-        ...    X_train, X_test = X[train_index], X[test_index]
-        ...    y_train, y_test = y[train_index], y[test_index]
-        ...    print(X_train, X_test, y_train, y_test)
-        TRAIN: [False False  True  True] TEST: [ True  True False False]
-        [[5 6]
-         [7 8]] [[1 2]
-         [3 4]] [1 2] [1 2]
-        TRAIN: [ True  True False False] TEST: [False False  True  True]
-        [[1 2]
-         [3 4]] [[5 6]
-         [7 8]] [1 2] [1 2]
         """
         _deprecated(type(self).__name__, "sklearn.model_selection.LeaveOneGroupOut")
         self.labels = labels
@@ -344,23 +273,6 @@ class KStepAhead:
         I do not think this is really useful, because it can be done with
         a very simple loop instead.
         Useful as a plugin, but it could return slices instead for faster array access.
-
-        Examples
-        --------
-        >>> import numpy as np
-        >>> from statsmodels.sandbox.tools import cross_val
-        >>> X = np.array([[1, 2], [3, 4]])
-        >>> y = np.array([1, 2])
-        >>> loo = cross_val.LeaveOneOut(2)
-        >>> for train_index, test_index in loo:
-        ...    print("TRAIN:", train_index, "TEST:", test_index)
-        ...    X_train, X_test = X[train_index], X[test_index]
-        ...    y_train, y_test = y[train_index], y[test_index]
-        ...    print(X_train, X_test, y_train, y_test)
-        TRAIN: [False  True] TEST: [ True False]
-        [[3 4]] [[1 2]] [2] [1]
-        TRAIN: [ True False] TEST: [False  True]
-        [[1 2]] [[3 4]] [1] [2]
         """
         _deprecated(type(self).__name__, "sklearn.model_selection.TimeSeriesSplit")
         self.n = n
