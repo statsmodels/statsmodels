@@ -1007,6 +1007,9 @@ def _invert_test_confint(
     count = count.item()
     nobs = nobs.item()
 
+    if np.isnan(count) or np.isnan(nobs):
+        # a missing value, the limits of the "exact-c" interval
+        return np.float64(0), np.float64(np.nan)
     if count == 0:
         # The two-sided mid-p value is exp(-nobs * rate), which is 1 at rate 0.
         # There is no lower root, the lower limit is 0, and the upper limit
@@ -1108,6 +1111,9 @@ def _invert_test_confint_2indep(
         )
     values = {name: array_like(x, name, dtype=np.double) for name, x in args.items()}
     y1, n1, y2, n2 = (x.item() for x in values.values())
+    if np.isnan([y1, n1, y2, n2]).any():
+        # a missing value
+        return np.float64(np.nan), np.float64(np.nan)
 
     if compare == "ratio":
         if y1 == 0 and y2 == 0:
@@ -2665,7 +2671,7 @@ def confint_poisson_2indep(
             # If denom <= 0 the set is unbounded above.
             with np.errstate(divide="ignore", invalid="ignore"):
                 upp_sqrt = (center + crit * std) / denom
-            upp_sqrt = np.where(denom > 0, upp_sqrt, np.inf)[()]
+            upp_sqrt = np.where(denom <= 0, np.inf, upp_sqrt)[()]
 
             ci = (low_sqrt**2 * n2 / n1, upp_sqrt**2 * n2 / n1)
 
