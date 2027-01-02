@@ -691,6 +691,34 @@ def test_cochrans_q_fewer_than_two_columns_raises(data):
         ctab.cochrans_q(data)
 
 
+@pytest.mark.parametrize(
+    "data",
+    [
+        # ratings on a scale from 1 to 5
+        [[1, 2, 5], [2, 2, 4], [1, 3, 5], [3, 4, 5]],
+        # a column with the subject numbers
+        [[1, 1, 0], [2, 0, 0], [3, 1, 1], [4, 0, 1]],
+        # three values and nan
+        [[0, 1], [2, np.nan]],
+    ],
+    ids=["ratings", "subject-id", "nan"],
+)
+def test_cochrans_q_not_binary_raises(data):
+    # only the largest value was counted as a success
+    with pytest.raises(ValueError, match="at most two distinct values"):
+        ctab.cochrans_q(data)
+
+
+@pytest.mark.parametrize("values", [(0, 1), (1, 2), (-1, 1), (False, True)])
+def test_cochrans_q_two_values(values):
+    # any two values, the larger one is a success
+    data = np.array([[1, 0, 0], [1, 1, 0], [1, 0, 1], [1, 1, 0], [0, 0, 0]])
+    res = ctab.cochrans_q(np.asarray(values)[data])
+    assert_allclose(res.statistic, ctab.cochrans_q(data).statistic, rtol=1e-13)
+    # R 4.6.2, DescTools 0.99.60: CochranQTest(data)
+    assert_allclose(res.statistic, 3.5, rtol=1e-13)
+
+
 def test_cochrans_q_return_object_deprecated():
     # return_object no longer changes the result, but still warns
     rs = np.random.RandomState(12345)
