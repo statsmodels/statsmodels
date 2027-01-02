@@ -1,0 +1,3 @@
+- The ``solve_power`` methods of the power classes return ``nan`` with a
+  ``ConvergenceWarning`` for ``power=1`` instead of an arbitrary value.
+  :pr:`12962`
