@@ -4817,6 +4817,22 @@ def test_summary_constraint_no_offset():
     assert "Offset:" not in res.summary().as_text()
 
 
+@pytest.mark.parametrize("model_class", [gee.NominalGEE, gee.OrdinalGEE])
+def test_summary_offset_multinomial(model_class):
+    # The offset of NominalGEE and OrdinalGEE has the generic name, as in
+    # summary2, and the summary has no row without an offset
+    endog, exog, groups = _nominal_margeff_data(n_per_group=4)
+    # OrdinalGEE has thresholds, not a constant
+    exog = exog[:, 1:]
+    offset = pd.Series(np.linspace(-0.2, 0.2, len(endog)), name="log_area")
+    res = model_class(endog, exog, groups, offset=offset).fit()
+    text = res.summary().tables[0].as_text()
+    assert re.search(r"Offset:\s+offset\s", text)
+    assert "log_area" not in text
+    res = model_class(endog, exog, groups).fit()
+    assert "Offset:" not in res.summary().as_text()
+
+
 def test_stationary_covsolve():
 
     rs = np.random.RandomState(123)
