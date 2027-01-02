@@ -61,6 +61,7 @@ from statsmodels.tsa.stattools import (
     acovf,
     adfuller,
     arma_order_select_ic,
+    bds,
     block_jackknife,
     breakvar_heteroskedasticity_test,
     ccf,
@@ -1584,6 +1585,18 @@ def test_coint_identical_series():
     assert np.isneginf(c.coint_t)
 
 
+@pytest.mark.parametrize("trend", ["n", "c", "ct"])
+def test_coint_constant(trend):
+    y = np.random.default_rng(0).standard_normal((100, 2)).cumsum(0)
+    constant = np.full(100, 0.1)
+    with pytest.raises(ValueError, match="y0 is constant"):
+        coint(constant, y, trend=trend)
+    with pytest.raises(ValueError, match="y1 is constant"):
+        coint(y[:, 0], constant, trend=trend)
+    with pytest.raises(ValueError, match="has a constant column"):
+        coint(y[:, 0], np.column_stack((y[:, 1], constant)), trend=trend)
+
+
 def test_coint_perfect_collinearity():
     # test uses nearly perfect collinearity
     nobs = 200
@@ -1874,6 +1887,15 @@ class TestKPSS:
         with pytest.raises(ValueError, match="x is constant"):
             kpss(np.ones(100), regression, nlags=nlags)
 
+    @pytest.mark.parametrize("value", [0, 0.1, 1])
+    @pytest.mark.parametrize(
+        "func", [adfuller, kpss, zivot_andrews, range_unit_root_test, leybourne, bds]
+    )
+    def test_fails_on_constant(self, func, value):
+        # the tests treat a constant series in the same way
+        with pytest.raises(ValueError, match="Invalid input, x is constant"):
+            func(np.full(100, value))
+
     def test_kpss_fails_on_nobs_check(self):
         # Test that if lags exceeds number of observations KPSS raises a
         # clear error
@@ -2125,9 +2147,10 @@ class TestRUR:
         # statistic below the table: the actual p-value is smaller
         msg = "The actual p-value is smaller than the p-value returned"
         with pytest.warns(InterpolationWarning, match=msg) as record:
-            res = range_unit_root_test(np.zeros(250), result_object=True)
+            # the last value is the only new maximum
+            res = range_unit_root_test(np.eye(1, 250, 249)[0], result_object=True)
         assert len(record) == 1
-        assert res.statistic == 0.0
+        assert_allclose(res.statistic, 1 / np.sqrt(250))
         assert res.pvalue == 0.01
         # statistic above the table: the actual p-value is larger
         msg = "The actual p-value is larger than the p-value returned"
@@ -6493,7 +6516,7 @@ def test_range_unit_root_critical_values(unit_root_tables, nobs):
     # The statistic is an integer over sqrt(nobs). A critical value that is
     # above the integer below the simulated quantile and not above the quantile
     # gives the exact decision: P(J < crit) <= level < P(J <= next value)
-    res = range_unit_root_test(np.zeros(nobs), result_object=True)
+    res = range_unit_root_test(np.arange(nobs), result_object=True)
     sim = unit_root_tables.query("test == 'rur' and n == @nobs and prob < 0.5")
     assert sim.shape[0] > 0
     for row in sim.itertuples():
