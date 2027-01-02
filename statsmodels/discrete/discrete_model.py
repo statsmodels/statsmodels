@@ -2747,6 +2747,19 @@ class GeneralizedPoisson(CountModel):
         return a
 
     @Appender("""
+        cov_type : str, optional
+            Covariance estimator of the parameters. "HC1", "HC2" and "HC3"
+            are not implemented and fall back to "HC0" with a
+            ``SpecificationWarning``.
+        cov_kwds : dict, optional
+            Keywords of the covariance estimator.
+        use_t : bool, optional
+            If True, use the Student's t distribution for inference.
+        optim_kwds_prelim : dict, optional
+            Keyword arguments of the preliminary Poisson fit that computes
+            the starting values if ``start_params`` is None. The starting
+            values are then not the zeros described above, and the defaults
+            of ``method`` and ``maxiter`` are "bfgs" and 35.
         use_transparams : bool
             This parameter enables internal transformation to impose
             non-negativity. True to enable. Default is False.
@@ -2942,6 +2955,26 @@ class GeneralizedPoisson(CountModel):
             return score
 
     def score_factor(self, params, endog=None):
+        """
+        Score factors of the mean and of alpha for each observation
+
+        Parameters
+        ----------
+        params : array_like
+            The parameters of the model, with alpha last.
+        endog : ndarray, optional
+            Endogenous variable to use in place of the model's `endog`.
+            If None, the model's `endog` is used.
+
+        Returns
+        -------
+        dparams : ndarray
+            The derivative of the log-likelihood of each observation with
+            respect to the linear predictor of the mean.
+        dalpha : ndarray
+            The derivative of the log-likelihood of each observation with
+            respect to alpha.
+        """
         params = np.asarray(params)
         if self._transparams:
             alpha = np.exp(params[-1])
@@ -3099,15 +3132,14 @@ class GeneralizedPoisson(CountModel):
 
         Returns
         -------
-        hess : ndarray, (nobs, 3)
-            The Hessian factor, second derivative of log-likelihood function
-            with respect to linear predictor and dispersion parameter
-            evaluated at `params`
-            The first column contains the second derivative w.r.t. linpred,
-            the second column contains the cross derivative, and the
-            third column contains the second derivative w.r.t. the dispersion
-            parameter.
-
+        hfbb : ndarray, 1-D
+            The second derivative of the log-likelihood of each observation
+            with respect to the linear predictor of the mean.
+        hfba : ndarray, 1-D
+            The cross derivative with respect to the linear predictor and
+            alpha.
+        hfaa : ndarray, 1-D
+            The second derivative with respect to alpha.
         """
         params = np.asarray(params)
         if self._transparams:
@@ -5236,6 +5268,43 @@ class NegativeBinomial(CountModel):
         optim_kwds_prelim=None,
         **kwargs,
     ):
+        """
+        Fit the NegativeBinomial model.
+
+        Parameters
+        ----------
+        start_params : array_like, optional
+            Starting values of the parameters, with alpha last for "nb1" and
+            "nb2". If None, they are computed from a Poisson fit.
+        method : str, optional
+            The optimizer, see ``LikelihoodModel.fit``. Default is "bfgs".
+        maxiter : int, optional
+            The maximum number of iterations. Default is 35.
+        full_output : bool, optional
+            If True, ``mle_retvals`` has all the output of the optimizer.
+        disp : bool, optional
+            If True, convergence messages are printed.
+        callback : callable, optional
+            Called as ``callback(xk)`` after each iteration.
+        cov_type : str, optional
+            Covariance estimator of the parameters. "HC1", "HC2" and "HC3"
+            are not implemented and fall back to "HC0" with a
+            ``SpecificationWarning``.
+        cov_kwds : dict, optional
+            Keywords of the covariance estimator.
+        use_t : bool, optional
+            If True, use the Student's t distribution for inference.
+        optim_kwds_prelim : dict, optional
+            Keyword arguments of the preliminary Poisson fit that computes
+            the starting values if ``start_params`` is None.
+        **kwargs
+            Keyword arguments of the optimizer, see ``LikelihoodModel.fit``.
+
+        Returns
+        -------
+        NegativeBinomialResults or CountResults
+            The results, CountResults for ``loglike_method="geometric"``.
+        """
 
         # Note: do not let super handle robust covariance because it has
         # transformed params
@@ -5324,6 +5393,7 @@ class NegativeBinomial(CountModel):
         )
         return result
 
+    @Appender(DiscreteModel.fit_regularized.__doc__)
     def fit_regularized(
         self,
         start_params=None,
@@ -5867,7 +5937,9 @@ class NegativeBinomialP(CountModel):
             If True, use the Student's t distribution for inference.
         optim_kwds_prelim : dict, optional
             Additional keyword arguments for the preliminary Poisson fit used
-            to construct starting values when ``start_params`` is None.
+            to construct starting values when ``start_params`` is None. The
+            starting values are then not the zeros described above, and the
+            defaults of ``method`` and ``maxiter`` are "bfgs" and 35.
 
         Notes
         -----
@@ -6725,8 +6797,9 @@ class DiscreteResults(base.LikelihoodModelResults):
             for now.
         count : bool, optional
             If False, treats count variables (if present) as continuous.  This
-            is the default.  Else if True, the marginal effect is the
-            change in probabilities when each observation is increased by one.
+            is the default.  Else if True, the marginal effect of a count
+            variable is half the change of the prediction (of its log for
+            "eyex" and "eydx") between one below and one above its value.
 
         Returns
         -------
@@ -6790,10 +6863,11 @@ class DiscreteResults(base.LikelihoodModelResults):
         Parameters
         ----------
         yname : str, optional
-            The name of the endog variable in the tables. The default is `y`.
+            The name of the endog variable in the tables. The default is the
+            endog name of the model.
         xname : list of str, optional
-            The names for the exogenous variables, default is "var_xx".
-            Must match the number of parameters in the model.
+            The names of the parameters, the default is the exog names of the
+            model. Must match the number of parameters in the model.
         title : str, optional
             Title for the top table. If not None, then this replaces the
             default title.
