@@ -416,6 +416,12 @@ def fdrcorrection(pvals, alpha=0.05, method="indep", is_sorted=False):
         pvalues are in the original order. If True, then it assumed that the
         pvalues are already sorted in ascending order.
 
+        .. deprecated:: 0.16.0
+
+            A value that is not a bool, such as "no", which counts as True,
+            gives a ``FutureWarning`` and will raise a ``TypeError`` in
+            statsmodels 0.18.
+
     Returns
     -------
     rejected : ndarray, bool
@@ -489,6 +495,7 @@ def fdrcorrection(pvals, alpha=0.05, method="indep", is_sorted=False):
             stacklevel=_stacklevel_outside_statsmodels(),
         )
 
+    is_sorted = bool_like(is_sorted, "is_sorted")
     if not is_sorted:
         pvals_sortind = np.argsort(pvals)
         pvals_sorted = np.take(pvals, pvals_sortind)
@@ -766,6 +773,11 @@ def fdrcorrection_twostage(
         pvalues are in the original order. If True, then it assumed that the
         pvalues are already sorted in ascending order.
 
+        .. deprecated:: 0.16.0
+
+            A value that is not a bool gives a ``FutureWarning`` and will
+            raise a ``TypeError`` in statsmodels 0.18.
+
     Returns
     -------
     rejected : ndarray, bool
@@ -820,6 +832,7 @@ def fdrcorrection_twostage(
         maxiter = len(pvals)
     # otherwise we use maxiter unchanged
 
+    is_sorted = bool_like(is_sorted, "is_sorted")
     if not is_sorted:
         pvals_sortind = np.argsort(pvals)
         pvals = np.take(pvals, pvals_sortind)
@@ -1075,6 +1088,11 @@ class NullDistribution:
         estimate_scale=True,
         estimate_null_proportion=False,
     ):
+        estimate_mean = bool_like(estimate_mean, "estimate_mean")
+        estimate_scale = bool_like(estimate_scale, "estimate_scale")
+        estimate_null_proportion = bool_like(
+            estimate_null_proportion, "estimate_null_proportion"
+        )
         zscores = array_like(zscores, "zscores", dtype=np.floating, allow_complex=False)
 
         # Extract the null z-scores
