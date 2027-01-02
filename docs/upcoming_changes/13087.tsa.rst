@@ -1,0 +1,2 @@
+- The summaries of ``AutoReg``, ``ARDL`` and ``UECM`` results label the
+  statistics t, not z, if ``use_t`` is True. :pr:`13087`
