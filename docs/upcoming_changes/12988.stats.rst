@@ -1,0 +1,2 @@
+- ``effectsize_oneway`` uses ``ddof_between`` also with ``use_var="bf"``.
+  :pr:`12988`
