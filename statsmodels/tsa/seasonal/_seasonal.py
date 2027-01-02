@@ -440,7 +440,8 @@ class DecomposeResult:
             else:
                 ax.plot(series, marker="o", linestyle="none")
                 ax.plot(xlim, (0, 0), color="#000000", zorder=-3)
-            name = getattr(series, "name", def_name)
+            name = series.name if isinstance(series, pd.Series) else None
+            name = def_name if name is None else str(name)
             if def_name != "Observed":
                 name = name.capitalize()
             title = ax.set_title if i == 0 and observed else ax.set_ylabel

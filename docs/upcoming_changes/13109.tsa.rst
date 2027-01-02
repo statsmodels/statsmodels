@@ -1,0 +1,2 @@
+- ``DecomposeResult.plot`` titles the observed panel of a ``Series`` without a
+  name "Observed". It had no title. :pr:`13109`

@@ -1164,6 +1164,19 @@ def test_seasonal_decompose_plot(
     plt.close(fig)
 
 
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_seasonal_decompose_plot_panel_names(close_figures):
+    # column names that are not strings, and a Series without a name
+    df = _dataframe_to_decompose(2)
+    df.columns = [0, 1]
+    fig = seasonal_decompose(df).plot()
+    assert [ax.get_ylabel() for ax in fig.axes[2:4]] == ["0", "1"]
+    series = pd.Series(df[0].to_numpy(), index=df.index)
+    fig = seasonal_decompose(series).plot()
+    assert fig.axes[0].get_title() == "Observed"
+
+
 def test_seasonal_decompose_period_validation():
     # period <= 0 used to crash with ZeroDivisionError when building the
     # filter and negative periods silently produced garbage
