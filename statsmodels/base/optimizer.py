@@ -931,8 +931,7 @@ def _fit_lbfgs(
         Called after each iteration, as callback(xk), where xk is the
         current parameter vector.
     retall : bool, optional
-        Set to True to return list of solutions at each iteration.
-        Available in Results object's mle_retvals attribute.
+        Ignored by this solver, mle_retvals has no "allvecs".
     full_output : bool, optional
         Set to True to have all available output in the Results object's
         mle_retvals attribute. The output is dependent on the solver.
@@ -1543,11 +1542,10 @@ def _fit_basinhopping(
     maxiter : int, optional
         The maximum number of iterations to perform.
     callback : callable, optional
-        Called after each iteration, as callback(xk), where xk is the
-        current parameter vector.
+        Called after each local minimization, as callback(x, f, accept), see
+        `scipy.optimize.basinhopping`.
     retall : bool, optional
-        Set to True to return list of solutions at each iteration.
-        Available in Results object's mle_retvals attribute.
+        Ignored by this solver, mle_retvals has no "allvecs".
     full_output : bool, optional
         Set to True to have all available output in the Results object's
         mle_retvals attribute. The output is dependent on the solver.

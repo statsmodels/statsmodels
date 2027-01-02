@@ -1050,8 +1050,8 @@ class ConditionalMNLogit(_ConditionalModel):
         ----------
         start_params : array_like, optional
             Initial guess of the solution for the loglikelihood
-            maximization.  If None, random values are drawn using
-            `rng`.
+            maximization, in the order of the parameters of `loglike`.  If
+            None, random values are drawn using `rng`.
         method : str, optional
             The `method` determines which solver from `scipy.optimize`
             is used, see `LikelihoodModel.fit` for more information.
@@ -1183,7 +1183,8 @@ class ConditionalMNLogit(_ConditionalModel):
         ----------
         params : ndarray
             The flattened parameter array, of length
-            ``exog.shape[1] * (k_cat - 1)``.
+            ``exog.shape[1] * (k_cat - 1)``, ordered by the columns of exog
+            and then by category, as ``params.ravel()`` of the results.
 
         Returns
         -------
@@ -1220,7 +1221,8 @@ class ConditionalMNLogit(_ConditionalModel):
         ----------
         params : ndarray
             The flattened parameter array, of length
-            ``exog.shape[1] * (k_cat - 1)``.
+            ``exog.shape[1] * (k_cat - 1)``, ordered by the columns of exog
+            and then by category, as ``params.ravel()`` of the results.
 
         Returns
         -------

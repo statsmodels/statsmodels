@@ -850,10 +850,14 @@ class LikelihoodModel(Model):
                depends on them, or the fit raised when they are required.
         callback : callable callback(xk), optional
             Called after each iteration, as callback(xk), where xk is the
-            current parameter vector.
+            current parameter vector. 'basinhopping' calls it as
+            callback(x, f, accept) after each local minimization, and
+            'minimize' with ``min_method='trust-constr'`` as
+            callback(xk, state), see ``scipy.optimize``.
         retall : bool, optional
             Set to True to return list of solutions at each iteration.
-            Available in Results object's mle_retvals attribute.
+            Available in Results object's mle_retvals attribute. The 'lbfgs'
+            and 'basinhopping' solvers ignore it.
         skip_hessian : bool, optional
             If False (default), then the negative inverse hessian is calculated
             after the optimization. If True, then the hessian will not be
@@ -2352,7 +2356,9 @@ class LikelihoodModelResults(Results):
             Must be used on its own.  Can be 0d or 1d see below.
         scale : float, optional
             Can be specified or not.  Default is None, which means that
-            the scale argument is taken from the model.
+            the scale argument is taken from the model. It multiplies
+            `normalized_cov_params`, and is ignored if `cov_p` is given or if
+            the results have a robust covariance, `cov_params_default`.
         cov_p : ndarray, optional
             The covariance of the parameters. If not provided, this value is
             read from `self.normalized_cov_params` or
@@ -2478,7 +2484,8 @@ class LikelihoodModelResults(Results):
 
         cov_p : array_like, optional
             An alternative estimate for the parameter covariance matrix.
-            If None is given, self.normalized_cov_params is used.
+            If None is given, ``self.cov_params()`` is used, which is the
+            robust covariance if the results have a robust `cov_type`.
         use_t : bool, optional
             If use_t is None, then the default of the model is used. If use_t
             is True, then the p-values are based on the t distribution. If
@@ -2653,7 +2660,8 @@ class LikelihoodModelResults(Results):
 
         cov_p : array_like, optional
             An alternative estimate for the parameter covariance matrix.
-            If None is given, self.normalized_cov_params is used.
+            If None is given, ``self.cov_params()`` is used, which is the
+            robust covariance if the results have a robust `cov_type`.
         invcov : array_like, optional
             A q x q array to specify an inverse covariance matrix based on a
             restrictions matrix.
@@ -2773,7 +2781,8 @@ class LikelihoodModelResults(Results):
 
         cov_p : array_like, optional
             An alternative estimate for the parameter covariance matrix.
-            If None is given, self.normalized_cov_params is used.
+            If None is given, ``self.cov_params()`` is used, which is the
+            robust covariance if the results have a robust `cov_type`.
         invcov : array_like, optional
             A q x q array to specify an inverse covariance matrix based on a
             restrictions matrix.
@@ -3842,7 +3851,23 @@ class _LLRMixin:
 
     @_returns_python_scalars
     def pseudo_rsquared(self, kind="mcf"):
-        """McFadden's pseudo-R-squared. `1 - (llf / llnull)`"""
+        """
+        Pseudo R-squared
+
+        Parameters
+        ----------
+        kind : str, optional
+            "mcf", the default, is McFadden's ``1 - llf / llnull``. "cs",
+            "cox" and "lr" are the Cox-Snell pseudo R-squared,
+            ``1 - exp(2 * (llnull - llf) / nobs)``. McFadden's definition
+            assumes a log-likelihood of probabilities. With a density, which
+            can be above one, it can be negative or above one.
+
+        Returns
+        -------
+        float
+            The pseudo R-squared.
+        """
         kind = kind.lower()
         if kind.startswith("mcf"):
             prsq = 1 - np.divide(self.llf, self.llnull)
