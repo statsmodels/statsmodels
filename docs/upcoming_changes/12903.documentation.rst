@@ -1,0 +1,3 @@
+- The docstrings of ``cusum`` and ``cusum_squares`` of ``RecursiveLS`` results
+  describe which recursive residuals are left out if a coefficient is
+  identified late, such as that of a dummy variable. :pr:`12903`
