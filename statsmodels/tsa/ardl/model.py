@@ -2692,39 +2692,34 @@ class UECM(ARDL):
         fixed_oos: NDArray | pd.DataFrame | None = None,
     ) -> np.ndarray | pd.Series:
         """
-        In-sample prediction and out-of-sample forecasting.
+        In-sample prediction of the first difference of endog.
+
+        Dynamic and out-of-sample predictions are not supported and raise
+        NotImplementedError.
 
         Parameters
         ----------
         params : array_like
             The fitted model parameters.
         start : int, str, or datetime, optional
-            Zero-indexed observation number at which to start forecasting,
-            i.e., the first forecast is start. Can also be a date string to
+            Zero-indexed observation number at which to start predicting,
+            i.e., the first prediction is start. Can also be a date string to
             parse or a datetime type. Default is the zeroth observation.
         end : int, str, or datetime, optional
-            Zero-indexed observation number at which to end forecasting, i.e.,
-            the last forecast is end. Can also be a date string to
-            parse or a datetime type. However, if the dates index does not
-            have a fixed frequency, end must be an integer index if you
-            want out-of-sample prediction. Default is the last observation in
-            the sample. Unlike standard python slices, end is inclusive so
-            that all the predictions [start, start+1, ..., end-1, end] are
-            returned.
+            Zero-indexed observation number at which to end predicting, i.e.,
+            the last prediction is end. Can also be a date string to
+            parse or a datetime type. Default, and largest supported value,
+            is the last observation in the sample. Unlike standard python
+            slices, end is inclusive so that all the predictions
+            [start, start+1, ..., end-1, end] are returned.
 
             .. versionchanged:: 0.16.0
 
                With a RangeIndex that does not start at 0 or has a step
                other than 1, the default is the last observation. It was
                the last label of the index used as a location.
-        dynamic : bool, int, str, datetime, or Timestamp, optional
-            Integer offset relative to `start` at which to begin dynamic
-            prediction. Prior to this observation, true endogenous values
-            will be used for prediction; starting with this observation and
-            continuing through the end of prediction, forecasted endogenous
-            values will be used instead. Datetime-like objects are not
-            interpreted as offsets. They are instead used to find the index
-            location of `dynamic` which is then used to compute the offset.
+        dynamic : bool, optional
+            Only False, the default, is supported.
         exog : array_like, optional
             A replacement exogenous array.  Must have the same shape as the
             exogenous data array used when the model was created. If that
@@ -2745,10 +2740,7 @@ class UECM(ARDL):
                a FutureWarning. They will raise a TypeError and a ValueError
                in statsmodels 0.18.
         exog_oos : array_like, optional
-            An array containing out-of-sample values of the exogenous
-            variables. Must have the same number of columns as the exog
-            used when the model was created, and at least as many rows as
-            the number of out-of-sample forecasts.
+            Not used, since out-of-sample forecasts are not supported.
         fixed : array_like, optional
             A replacement fixed array.  Must have the same shape as the
             fixed data array used when the model was created.
@@ -2759,17 +2751,13 @@ class UECM(ARDL):
                predictions were those of the fixed used when the model was
                created.
         fixed_oos : array_like, optional
-            An array containing out-of-sample values of the fixed variables.
-            Must have the same number of columns as the fixed used when the
-            model was created, and at least as many rows as the number of
-            out-of-sample forecasts.
+            Not used, since out-of-sample forecasts are not supported.
 
         Returns
         -------
         predictions : ndarray or Series
-            Array of out of in-sample predictions and / or out-of-sample
-            forecasts. A Series with the index of the data if the endog is
-            a pandas Series or DataFrame.
+            Array of in-sample predictions. A Series with the index of the
+            data if the endog is a pandas Series or DataFrame.
 
             .. versionchanged:: 0.16.0
 

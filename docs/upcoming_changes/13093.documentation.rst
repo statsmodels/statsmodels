@@ -1,0 +1,3 @@
+- Corrected the docstrings of ``UECM.predict``, which does not support dynamic
+  or out-of-sample predictions, and of the default ``lags`` and return type of
+  ``AutoRegResults.test_heteroskedasticity``. :pr:`13093`
