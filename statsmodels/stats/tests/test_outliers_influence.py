@@ -259,3 +259,18 @@ def test_variance_inflation_factor_invalid_exog_idx_raises():
     # valid indices unchanged
     vif0 = variance_inflation_factor(exog, 0)
     assert np.isfinite(vif0)
+
+
+@pytest.mark.parametrize("shift", [1e2, 1e4, 1e7])
+@pytest.mark.parametrize("degree", [2, 5])
+def test_reset_ramsey_shifted_endog(degree, shift):
+    # the test does not depend on the mean of endog if there is a constant
+    rng = np.random.default_rng(20270102)
+    nobs = 60
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    endog = exog @ [1.0, 1.0, -0.5] + 0.3 * exog[:, 1] ** 2
+    endog += rng.standard_normal(nobs)
+    expected = reset_ramsey(OLS(endog, exog).fit(), degree=degree)
+    actual = reset_ramsey(OLS(endog + shift, exog).fit(), degree=degree)
+    assert actual.df_num == degree - 1
+    assert_allclose(actual.fvalue, expected.fvalue, rtol=1e-5)
