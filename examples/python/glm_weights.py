@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Weighted Generalized Linear Models
@@ -86,8 +88,8 @@ dc = (
     .groupby("affairs rate_marriage age yrs_married".split())
     .count()
 )
-dc.reset_index(inplace=True)
-dc.rename(columns={"const": "freq"}, inplace=True)
+dc = dc.reset_index()
+dc = dc.rename(columns={"const": "freq"})
 print(dc.shape)
 dc.head()
 
@@ -117,12 +119,12 @@ def merge_tuple(tpl):
 
 
 df_a.columns = df_a.columns.map(merge_tuple)
-df_a.reset_index(inplace=True)
+df_a = df_a.reset_index()
 print(df_a.shape)
 df_a.head()
 
 
-# After combining observations with have a dataframe `dc` with 467 unique
+# After combining observations with have a dataframe `dc` with 476 unique
 # observations, and a dataframe `df_a` with 130 observations with unique
 # values of the explanatory variables.
 

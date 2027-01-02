@@ -1,0 +1,2 @@
+- The example notebooks run without a statsmodels or pandas deprecation
+  warning, and the text of 12 notebooks matches their output again. :pr:`12919`

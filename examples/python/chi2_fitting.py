@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Least squares fitting of models to data
@@ -78,6 +80,7 @@ data = pd.read_csv(StringIO(data), sep=r"\s+").astype(float)
 
 # Note: for the results we compare with the paper here, they drop the
 # first four points
+data = data.iloc[4:]
 data.head()
 
 
@@ -86,7 +89,7 @@ data.head()
 # WLS.html) ... the parameters are called:
 # * `exog` = `sm.add_constant(x)`
 # * `endog` = `y`
-# * `weights` = `1 / sqrt(y_err)`
+# * `weights` = `1 / y_err**2`
 #
 # Note that `exog` must be a 2-dimensional array with `x` as a column and
 # an extra column of ones. Adding this column of ones means you want to fit

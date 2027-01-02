@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # ## State space models - concentrating the scale out of the likelihood
@@ -20,7 +22,7 @@ import pandas as pd
 import statsmodels.api as sm
 
 dta = sm.datasets.macrodata.load_pandas().data
-dta.index = pd.date_range(start="1959Q1", end="2009Q4", freq="QE")
+dta.index = pd.period_range(start="1959Q1", end="2009Q3", freq="Q")
 
 
 # ### Introduction
@@ -196,8 +198,8 @@ print(res_conc.summary())
 # those from the previous approach.
 
 # And we can again look at the results from the numerical optimizer in the
-# results attribute `mle_retvals`. It turns out that two fewer iterations
-# were required in this case, since there was one fewer parameter to select.
+# results attribute `mle_retvals`. It turns out that fewer iterations were
+# required in this case, since there was one fewer parameter to select.
 # Moreover, since the numerical maximization problem was easier, the
 # optimizer was able to find a value that made the gradient for this
 # parameter slightly closer to zero than it was above.

@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Dynamic factors and coincident indices
@@ -103,7 +105,7 @@ emp = DataReader("PAYEMS", "fred", start=start, end=end)
 
 dta = pd.concat((indprod, income, sales, emp), axis=1)
 dta.columns = ["indprod", "income", "sales", "emp"]
-dta.index.freq = dta.index.inferred_freq
+dta.index.freq = "MS"
 
 
 dta.loc[:, "indprod":"emp"].plot(subplots=True, layout=(2, 2), figsize=(15, 6))

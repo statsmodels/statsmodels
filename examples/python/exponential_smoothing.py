@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Exponential smoothing
@@ -135,7 +137,7 @@ data = [
     44.3197,
     47.9137,
 ]
-index = pd.date_range(start="2005", end="2010-Q4", freq="QS-OCT")
+index = pd.period_range(start="2005Q1", end="2010Q4", freq="Q-OCT")
 aust = pd.Series(data, index=index)
 
 
@@ -524,7 +526,11 @@ fit = ExponentialSmoothing(
     initialization_method="estimated",
 ).fit()
 simulations = fit.simulate(
-    16, anchor="2009-01-01", repetitions=100, error="mul", random_errors="bootstrap"
+    16,
+    anchor=pd.Period("2009Q1", freq="Q-OCT"),
+    repetitions=100,
+    error="mul",
+    random_errors="bootstrap",
 )
 
 ax = aust.plot(

@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # GEE score tests
@@ -165,11 +167,12 @@ def dosim(hyp, cov_struct=None, mcrep=500):
 
 
 # Run the simulation using the independence working covariance structure.
-# We expect the mean to be around 0 under the null hypothesis, and much
-# lower under the alternative hypothesis.  Similarly, we expect that under
-# the null hypothesis, around 10% of the p-values are less than 0.1, and a
-# much greater fraction of the p-values are less than 0.1 under the
-# alternative hypothesis.
+# The table shows the mean of the score test p-values, and the fraction of
+# them below 0.1.  We expect the mean p-value to be around 0.5 under the
+# null hypothesis, and much lower under the alternative hypothesis.
+# Similarly, we expect that under the null hypothesis, around 10% of the
+# p-values are less than 0.1, and a much greater fraction of the p-values
+# are less than 0.1 under the alternative hypothesis.
 
 
 rslt, scales = [], []

@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Regression diagnostics
@@ -39,6 +41,8 @@ import statsmodels.stats.api as sms
 # Helper function
 def display(name, test):
     for lbl, val in zip(name, test, strict=True):
+        if val is None:
+            continue
         out = val if isinstance(val, str) else float(val)
         print(f"{lbl}: {out}")
 
@@ -96,8 +100,9 @@ name = [
     "p-value",
     "f-value",
     "f p-value",
+    "store",
 ]
-test = sms.acorr_breusch_godfrey(results)
+test = sms.acorr_breusch_godfrey(results, result_object=True)
 display(name, test)
 
 
@@ -151,8 +156,9 @@ display(name, test)
 # Goldfeld-Quandt test
 
 
-name = ["F statistic", "p-value", "ordering"]
-test = sms.het_goldfeldquandt(results.resid, results.model.exog)
+name = ["F statistic", "p-value", "ordering", "store"]
+# result_object=True for changes coming later
+test = sms.het_goldfeldquandt(results.resid, results.model.exog, result_object=True)
 display(name, test)
 
 

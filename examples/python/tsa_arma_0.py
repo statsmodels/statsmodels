@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Autoregressive Moving Average (ARMA): Sunspots data
@@ -35,7 +37,7 @@ dta = sm.datasets.sunspots.load_pandas().data
 
 
 dta.index = pd.Index(sm.tsa.datetools.dates_from_range("1700", "2008"))
-dta.index.freq = dta.index.inferred_freq
+dta.index.freq = "YE"
 del dta["YEAR"]
 
 
@@ -94,8 +96,8 @@ ax2 = fig.add_subplot(212)
 fig = sm.graphics.tsa.plot_pacf(resid, lags=40, ax=ax2)
 
 
-r, q, p = sm.tsa.acf(resid.values.squeeze(), fft=True, qstat=True)
-data = np.c_[np.arange(1, 25), r[1:], q, p]
+res = sm.tsa.acf(resid.values.squeeze(), fft=True, qstat=True, result_object=True)
+data = np.c_[np.arange(1, 25), res.acf[1:], res.qstat, res.pvalues]
 
 
 table = pd.DataFrame(data, columns=["lag", "AC", "Q", "Prob(>Q)"])
@@ -177,16 +179,16 @@ fig = sm.graphics.tsa.plot_pacf(arma_rvs, lags=40, ax=ax2)
 lags = int(10 * np.log10(arma_rvs.shape[0]))
 arma11 = ARIMA(arma_rvs, order=(1, 0, 1)).fit()
 resid = arma11.resid
-r, q, p = sm.tsa.acf(resid, nlags=lags, fft=True, qstat=True)
-data = np.c_[range(1, lags + 1), r[1:], q, p]
+res = sm.tsa.acf(resid, nlags=lags, fft=True, qstat=True, result_object=True)
+data = np.c_[range(1, lags + 1), res.acf[1:], res.qstat, res.pvalues]
 table = pd.DataFrame(data, columns=["lag", "AC", "Q", "Prob(>Q)"])
 print(table.set_index("lag"))
 
 
 arma41 = ARIMA(arma_rvs, order=(4, 0, 1)).fit()
 resid = arma41.resid
-r, q, p = sm.tsa.acf(resid, nlags=lags, fft=True, qstat=True)
-data = np.c_[range(1, lags + 1), r[1:], q, p]
+res = sm.tsa.acf(resid, nlags=lags, fft=True, qstat=True, result_object=True)
+data = np.c_[range(1, lags + 1), res.acf[1:], res.qstat, res.pvalues]
 table = pd.DataFrame(data, columns=["lag", "AC", "Q", "Prob(>Q)"])
 print(table.set_index("lag"))
 
@@ -213,4 +215,4 @@ ax.legend()
 # root.
 
 
-print(sm.tsa.adfuller(cpi)[1])
+print(sm.tsa.adfuller(cpi, result_object=True)[1])

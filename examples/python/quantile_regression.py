@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Quantile regression
@@ -144,3 +146,117 @@ plt.ylabel(r"$\beta_{income}$")
 plt.xlabel("Quantiles of the conditional food expenditure distribution")
 plt.legend()
 plt.show()
+
+
+# ## Smoothed quantile regression
+#
+# ``QuantRegSmoothed`` estimates the same model as ``QuantReg`` with a
+# different algorithm. The check function of quantile regression has a kink
+# at zero, so it cannot be minimized with gradient-based optimizers.
+# ``QuantRegSmoothed`` replaces it with the smoothed check function of Chen
+# (2007), which is quadratic on a small interval of width ``gamma`` around
+# zero and linear outside of it. The smoothed objective is differentiable,
+# and ``fit`` minimizes it with BFGS.
+#
+# The smaller ``gamma`` is, the closer the smoothed objective is to the
+# check function. ``fit`` therefore starts with a large ``gamma`` and
+# shrinks it in stages, and each stage starts from the estimate of the
+# previous one. The standard errors use the same kernel estimate of the
+# covariance as ``QuantReg``, evaluated at the final estimate.
+#
+# The smooth objective lets any gradient-based optimizer be used, which is
+# the starting point for extensions such as penalized estimation. For the
+# linear model on its own, ``QuantReg`` gives the same estimates and remains
+# the standard choice.
+#
+# * Chen, Colin. "A Finite Smoothing Algorithm for Quantile Regression".
+# Journal of Computational and Graphical Statistics, Volume 16, Number 1,
+# 2007, Pages 136–164
+
+# ### Same estimates as ``QuantReg``
+#
+# ``QuantRegSmoothed`` takes the quantile ``q`` when the model is created,
+# because the objective depends on it. Otherwise it is used like
+# ``QuantReg``, including formulas.
+
+
+mod_smooth = sm.QuantRegSmoothed.from_formula("foodexp ~ income", data, q=0.5)
+res_smooth = mod_smooth.fit()
+print(res_smooth.summary())
+
+
+# The estimates and standard errors match those of ``QuantReg`` for the
+# median. ``bandwidth_scale="resid"`` makes ``QuantReg`` scale the kernel
+# bandwidth by the residuals, as ``QuantRegSmoothed`` and R's ``quantreg``
+# do.
+
+
+res_median = mod.fit(q=0.5, bandwidth_scale="resid")
+pd.DataFrame(
+    {
+        "QuantReg": res_median.params,
+        "QuantRegSmoothed": res_smooth.params,
+        "QuantReg bse": res_median.bse,
+        "QuantRegSmoothed bse": res_smooth.bse,
+    }
+)
+
+
+# The same holds across the quantiles used in the plots above.
+
+
+rows = []
+for q in quantiles:
+    res_q = mod.fit(q=q, bandwidth_scale="resid")
+    res_q_smooth = sm.QuantRegSmoothed.from_formula("foodexp ~ income", data, q=q).fit()
+    rows.append(
+        [q, res_q.params["income"], res_q_smooth.params["income"]]
+        + [res_q.bse["income"], res_q_smooth.bse["income"]]
+    )
+slopes = pd.DataFrame(
+    rows,
+    columns=[
+        "q",
+        "QuantReg",
+        "QuantRegSmoothed",
+        "QuantReg bse",
+        "QuantRegSmoothed bse",
+    ],
+)
+slopes.round(6)
+
+
+# ### Smoothing options
+#
+# Three arguments of ``fit`` control the smoothing. ``gamma_start`` is the
+# width of the first stage, ``gamma_end`` the width of the last one, and
+# ``shrink`` the factor that divides ``gamma`` between stages. Both widths
+# are relative to a robust scale of the starting residuals, so the defaults
+# (``1``, ``1e-6`` and ``4``) work whatever the units of the data. The
+# results report the number of stages, the final ``gamma`` on the scale of
+# the data, and whether the fit converged.
+
+
+print(f"Stages: {res_smooth.n_stages}")
+print(f"Final gamma: {res_smooth.gamma:.3g}")
+print(f"Converged: {res_smooth.mle_retvals['converged']}")
+
+
+# ``fit`` counts as converged when the unsmoothed objective, the mean
+# check loss, changed by at most ``1e-6`` (relative) in the last stage. If
+# ``gamma_end`` is too large, the last stage still moves the estimate and
+# ``fit`` warns with a ``ConvergenceWarning``. The estimate is then only an
+# approximation of the quantile regression estimate.
+
+
+import warnings
+
+from statsmodels.tools.sm_exceptions import ConvergenceWarning
+
+with warnings.catch_warnings(record=True) as caught:
+    warnings.simplefilter("always", ConvergenceWarning)
+    res_coarse = mod_smooth.fit(gamma_end=0.1)
+for warning in caught:
+    print(f"{warning.category.__name__}: {warning.message}")
+
+pd.DataFrame({"gamma_end=1e-6": res_smooth.params, "gamma_end=0.1": res_coarse.params})

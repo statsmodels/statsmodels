@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # ## Multivariate Linear Model - MultivariateLS
@@ -43,6 +45,7 @@ import os
 
 import pandas as pd
 
+from statsmodels import set_option
 from statsmodels.multivariate.manova import MANOVA
 from statsmodels.multivariate.multivariate_ols import MultivariateLS
 import statsmodels.multivariate.tests.results as path
@@ -50,6 +53,10 @@ import statsmodels.multivariate.tests.results as path
 dir_path = os.path.dirname(os.path.abspath(path.__file__))
 csv_path = os.path.join(dir_path, "mvreg.csv")
 data_mvreg = pd.read_csv(csv_path)
+
+# predict() without exog returns pandas objects for pandas data, as it
+# will by default after statsmodels 0.18
+set_option("future.pandas_predict", True)
 
 
 data_mvreg.head()

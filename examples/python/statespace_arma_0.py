@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Autoregressive Moving Average (ARMA): Sunspots data
@@ -96,9 +98,9 @@ ax2 = fig.add_subplot(212)
 fig = sm.graphics.tsa.plot_pacf(resid, lags=40, ax=ax2)
 
 
-r, q, p = sm.tsa.acf(resid, fft=True, qstat=True)
-data = np.c_[r[1:], q, p]
-index = pd.Index(range(1, q.shape[0] + 1), name="lag")
+res = sm.tsa.acf(resid, fft=True, qstat=True, result_object=True)
+data = np.c_[res.acf[1:], res.qstat, res.pvalues]
+index = pd.Index(range(1, res.qstat.shape[0] + 1), name="lag")
 table = pd.DataFrame(data, columns=["AC", "Q", "Prob(>Q)"], index=index)
 print(table)
 

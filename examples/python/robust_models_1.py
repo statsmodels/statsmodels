@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # M-Estimators for Robust Linear Modeling
@@ -304,12 +306,12 @@ print(infl.summary_frame().loc["minister"])
 
 
 sidak = ols_model.outlier_test("sidak")
-sidak.sort_values("unadj_p", inplace=True)
+sidak = sidak.sort_values("unadj_p")
 print(sidak)
 
 
 fdr = ols_model.outlier_test("fdr_bh")
-fdr.sort_values("unadj_p", inplace=True)
+fdr = fdr.sort_values("unadj_p")
 print(fdr)
 
 
@@ -386,12 +388,12 @@ hat_diag.loc[hat_diag > h_bar]
 
 
 sidak2 = ols_model.outlier_test("sidak")
-sidak2.sort_values("unadj_p", inplace=True)
+sidak2 = sidak2.sort_values("unadj_p")
 print(sidak2)
 
 
 fdr2 = ols_model.outlier_test("fdr_bh")
-fdr2.sort_values("unadj_p", inplace=True)
+fdr2 = fdr2.sort_values("unadj_p")
 print(fdr2)
 
 

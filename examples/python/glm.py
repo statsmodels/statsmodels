@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Generalized Linear Models
@@ -105,7 +107,7 @@ print("%2.4f%%" % (diff.iloc[0] * 100))
 
 
 nobs = res.nobs
-y = data.endog.iloc[:, 0] / data.endog.sum(1)
+y = data.endog.iloc[:, 0] / data.endog.sum(axis=1)
 yhat = res.mu
 
 

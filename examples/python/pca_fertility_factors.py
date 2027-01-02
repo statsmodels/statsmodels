@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # statsmodels Principal Component Analysis
@@ -26,6 +28,7 @@
 
 
 import matplotlib.pyplot as plt
+import numpy as np
 
 import statsmodels.api as sm
 from statsmodels.multivariate.pca import PCA
@@ -49,7 +52,7 @@ data.head()
 
 
 columns = list(map(str, range(1960, 2012)))
-data.set_index("Country Name", inplace=True)
+data = data.set_index("Country Name")
 dta = data[columns]
 dta = dta.dropna()
 dta.head()
@@ -103,7 +106,9 @@ fig = pca_model.plot_scree(log_scale=False)
 
 fig, ax = plt.subplots(figsize=(8, 4))
 lines = ax.plot(pca_model.factors.iloc[:, :3], lw=4, alpha=0.6)
+ax.set_xticks(np.arange(len(dta.columns))[::10])
 ax.set_xticklabels(dta.columns.values[::10])
+
 ax.set_xlim(0, 51)
 ax.set_xlabel("Year", size=17)
 fig.subplots_adjust(0.1, 0.1, 0.85, 0.9)

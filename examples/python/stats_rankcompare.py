@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Rank comparison: two independent samples
@@ -236,7 +238,7 @@ res.test_prob_superior(value=0.45, alternative="larger")
 # two test.
 #
 # Suppose our equivalence margins are 0.45 and 0.55, then the p-value of
-# the equivalence test is 0.43, and we cannot reject the null hypothesis
+# the equivalence test is 0.44, and we cannot reject the null hypothesis
 # that the two treatments are not equivalent, i.e. the data does not provide
 # support for equivalence.
 

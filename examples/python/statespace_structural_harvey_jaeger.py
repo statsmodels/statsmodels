@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # # Detrending, Stylized Facts and the Business Cycle
@@ -238,7 +240,7 @@ recessions = (
 # Construct the dataframe
 dta = pd.concat(map(np.log, (us_gnp, us_gnp_deflator, us_monetary_base)), axis=1)
 dta.columns = ["US GNP", "US Prices", "US monetary base"]
-dta.index.freq = dta.index.inferred_freq
+dta.index.freq = "QS"
 dates = dta.index._mpl_repr()
 
 

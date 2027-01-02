@@ -9,6 +9,8 @@
 # Edit the notebook and then sync the output with this file.
 #
 # DO NOT EDIT
+#
+# ruff: noqa
 
 
 # ## State space models - Chandrasekhar recursions
@@ -184,7 +186,7 @@ cpi_apparel = pd.read_csv(
     index_col=0,
     parse_dates=True,
 )
-cpi_apparel.index.freq = cpi_apparel.index.inferred_freq
+cpi_apparel.index.freq = "MS"
 inf_apparel = np.log(cpi_apparel).diff().iloc[1:] * 1200
 _ = inf_apparel.plot(figsize=(15, 5))
 
