@@ -1,0 +1,3 @@
+- ``MSTL`` with ``lmbda=0`` now takes the log of ``endog`` before the
+  decomposition, as the Box-Cox transform with lambda 0 does. It did not
+  transform the data. :pr:`13106`
