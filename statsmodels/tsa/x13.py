@@ -507,6 +507,16 @@ def pandas_to_series_spec(x):
             raise ValueError("Does not handle DataFrame with more than one column")
         x = x[x.columns[0]]
 
+    index = x.index
+    if isinstance(index, pd.PeriodIndex) and len(index):
+        # only the start is passed on, the values are read as consecutive
+        consecutive = pd.period_range(index[0], periods=len(index), freq=index.freq)
+        if not index.equals(consecutive):
+            raise ValueError(
+                "The PeriodIndex of endog must have consecutive periods, without "
+                "gaps or duplicates and in increasing order."
+            )
+
     data = "({})".format("\n".join(map(str, x.values.tolist())))
 
     # get periodicity
@@ -740,6 +750,12 @@ def x13_arima_analysis(
     This works by creating a specification file, writing it to a temporary
     directory, invoking X12/X13 in a subprocess, and reading the output
     back in.
+
+    .. versionchanged:: 0.16.0
+
+       An endog with a PeriodIndex that has gaps, duplicates or is not in
+       increasing order raises a ValueError. The values were dated as if they
+       were consecutive.
     """
     is_pandas = isinstance(endog, (pd.DataFrame, pd.Series))
     # Index types that can hold dates keep their index, as before. Others, such

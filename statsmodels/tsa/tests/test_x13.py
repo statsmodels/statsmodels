@@ -901,6 +901,19 @@ def test_output_file_removed_by_other_process(gdp_res, tmp_path, monkeypatch):
     assert_allclose(res.seasadj.to_numpy(), gdp_res.seasadj.to_numpy(), rtol=1e-12)
 
 
+@pytest.mark.parametrize(
+    "take",
+    [np.r_[:3, 4:40], np.arange(40)[::-1], np.r_[:3, 2:39]],
+    ids=["gap", "reversed", "duplicate"],
+)
+def test_period_index_not_consecutive_raises(take):
+    index = pd.period_range("2000-01", periods=40, freq="M")
+    endog = pd.Series(np.arange(1.0, 41.0), index=index).iloc[take]
+
+    with pytest.raises(ValueError, match="consecutive periods"):
+        x13_arima_analysis(endog, speconly=True)
+
+
 @pytest.mark.parametrize("form", ["series", "dataframe"])
 def test_endog_without_dates(form):
     gdp = quarterly_data.realgdp

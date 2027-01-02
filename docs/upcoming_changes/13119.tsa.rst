@@ -1,0 +1,3 @@
+- ``x13_arima_analysis`` and ``x13_arima_select_order`` raise a ``ValueError``
+  for a ``PeriodIndex`` with gaps, duplicates or in decreasing order. The
+  values were dated as if they were consecutive. :pr:`13119`
