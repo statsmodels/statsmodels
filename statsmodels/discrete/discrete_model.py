@@ -50,7 +50,10 @@ from statsmodels.base.model import LikelihoodModel
 import statsmodels.base.wrapper as wrap
 from statsmodels.distributions import genpoisson_p
 from statsmodels.formula._manager import FormulaManager
-from statsmodels.genmod.generalized_linear_model import _one_column_as_1d
+from statsmodels.genmod.generalized_linear_model import (
+    _one_column_as_1d,
+    _score_test_doc,
+)
 import statsmodels.regression.linear_model as lm
 from statsmodels.stats._delta_method import NonlinearDeltaCov
 from statsmodels.tools import data as data_tools, tools
@@ -59,6 +62,7 @@ from statsmodels.tools._validation import (
     array_like,
     bool_like,
     is_int_like,
+    match_by_labels,
     string_like,
 )
 from statsmodels.tools._validation.validation import _to_float
@@ -6470,6 +6474,18 @@ class DiscreteResults(base.LikelihoodModelResults):
         return_object: bool | None = None,
     ):
 
+        if exog_extra is not None:
+            # a tuple has the extra variables of the mean and of the dispersion
+            parts = exog_extra if isinstance(exog_extra, tuple) else (exog_extra,)
+            matched = match_by_labels(
+                *parts,
+                names=["exog_extra"] * len(parts),
+                func=f"{type(self).__name__}.score_test",
+                reference=self.model.data.row_labels,
+                reference_name="the rows of the model",
+                stacklevel=None,
+            ).arrays
+            exog_extra = matched if isinstance(exog_extra, tuple) else matched[0]
         res = pinfer.score_test(
             self,
             exog_extra=exog_extra,
@@ -6484,7 +6500,8 @@ class DiscreteResults(base.LikelihoodModelResults):
         )
         return res
 
-    score_test.__doc__ = pinfer.score_test.__doc__
+    # as for GLMResults: no r_matrix and scale, and exog_extra is matched
+    score_test.__doc__ = str(_score_test_doc)
 
     def get_prediction(
         self,
@@ -6644,7 +6661,12 @@ class DiscreteResults(base.LikelihoodModelResults):
         **kwargs
             Additional keyword arguments, such as offset or exposure for
             models that have them, that are passed to the ``get_distribution``
-            method of the model.
+            method of the model. The index of a pandas offset or exposure is
+            matched to the rows of exog, see :ref:`labelled_inputs`.
+
+            .. versionchanged:: 0.16.0
+
+               A pandas offset or exposure was paired with exog by position.
 
         Returns
         -------
@@ -6652,9 +6674,15 @@ class DiscreteResults(base.LikelihoodModelResults):
             Frozen distribution with the parameters of the distribution
             implied by the estimated model for each row of exog.
         """
+        row_labels = base._predict_row_labels(self.model, exog)
         exog, _ = self._transform_predict_exog(exog, transform=transform)
         if exog is not None:
             exog = np.asarray(exog)
+        if not hasattr(self.model, "formula"):
+            # as in predict, pandas offset and exposure are matched to exog
+            kwargs = base._match_predict_rows(
+                kwargs, row_labels, f"{type(self).__name__}.get_distribution"
+            )
         distr = self.model.get_distribution(self.params, exog=exog, **kwargs)
         return distr
 

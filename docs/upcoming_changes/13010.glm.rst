@@ -1,0 +1,4 @@
+- ``score_test`` of discrete results, ``get_distribution`` and
+  ``test_poisson_zeroinflation`` pair pandas ``exog_extra``, ``offset``,
+  ``exposure`` and ``exog_infl`` with the rows by label, following
+  ``future.match_labels``. :pr:`13010`

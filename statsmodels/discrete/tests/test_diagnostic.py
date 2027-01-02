@@ -4,6 +4,7 @@ Created on Fri Sep 15 13:38:13 2017
 Author: Josef Perktold
 """
 
+from contextlib import nullcontext
 from itertools import pairwise
 from pathlib import Path
 import warnings
@@ -14,6 +15,7 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels import option_context
 from statsmodels.datasets import cpunish
 import statsmodels.discrete._diagnostics_count as dia
 from statsmodels.discrete.count_model import ZeroInflatedPoisson
@@ -25,6 +27,7 @@ import statsmodels.genmod.tests.results as genmod_results
 from statsmodels.tools.numdiff import approx_fprime
 from statsmodels.tools.sm_exceptions import (
     InvalidTestWarning,
+    LabelMatchingWarning,
     ModelWarning,
     SingularMatrixWarning,
 )
@@ -556,6 +559,29 @@ def test_poisson_diagnostic_zeroinflation_exog_infl(zi_poisson, container):
     assert_allclose(out.statistic, statistic, rtol=1e-8)
     assert_equal(out.df, infl.shape[1])
     assert_allclose(out.pvalue, stats.chi2.sf(statistic, infl.shape[1]), rtol=1e-8)
+
+
+@pytest.mark.parametrize("match", [False, True])
+def test_poisson_diagnostic_exog_infl_labels(zi_poisson, match):
+    # a DataFrame exog_infl was paired with the rows of the model by position,
+    # also with future.match_labels
+    endog, exog, _ = zi_poisson
+    index = pd.Index([f"obs{i}" for i in range(len(endog))])
+    frame = pd.DataFrame(exog, index=index, columns=["const", "x1"])
+    res = Poisson(pd.Series(endog, index=index), frame).fit(disp=0)
+    diagnostic = PoissonDiagnostic(res)
+    rows = exog if match else exog[::-1]
+    expected = diagnostic.test_poisson_zeroinflation(method="broek", exog_infl=rows)
+
+    if match:
+        warns = nullcontext()
+    else:
+        warns = pytest.warns(LabelMatchingWarning, match="exog_infl")
+    with option_context("future.match_labels", match), warns:
+        out = diagnostic.test_poisson_zeroinflation(
+            method="broek", exog_infl=frame.iloc[::-1]
+        )
+    assert_allclose(out.statistic, expected.statistic, rtol=1e-12)
 
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
