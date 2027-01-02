@@ -626,7 +626,8 @@ def anova_lm(*args, **kwargs):
         .. versionchanged:: 0.16.0
 
            The p-values of all comparisons use the residual degrees of
-           freedom of the largest model. Each row used its own.
+           freedom of the largest model. Each row used its own. A negative
+           `scale` raises a ValueError.
     test : {"F", "Chisq", "LRT", "Cp", None}, optional
         Test statistics to provide. Default is "F". The "Chisq" statistic
         is the sum of squares divided by the scale, which is ``df`` times
@@ -840,6 +841,8 @@ def anova_lm(*args, **kwargs):
 
     if not scale:  # assume biggest model is last
         scale = args[-1].scale
+    elif scale < 0:
+        raise ValueError(f"scale must be positive, got {scale}")
 
     table["ssr"] = [mdl.ssr for mdl in args]
     table["df_resid"] = [mdl.df_resid for mdl in args]
