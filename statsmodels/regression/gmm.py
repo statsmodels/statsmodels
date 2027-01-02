@@ -163,9 +163,35 @@ class NonlinearIVGMM(IVGMM):
         return deriv
 
     def jac_error(self, params, weights, args=None, centered=True, epsilon=None):
+        """
+        Numerical derivative of the errors, ``endog - func``
 
+        Parameters
+        ----------
+        params : ndarray
+            The parameters at which the derivative is computed.
+        weights : ndarray
+            The weight matrix, it is not used.
+        args : tuple, optional
+            It is not used.
+        centered : bool, optional
+            If True (the default), central differences, otherwise forward
+            differences.
+        epsilon : float or ndarray, optional
+            The step of the finite differences. The default depends on
+            `params`.
+
+            .. versionchanged:: 0.16.0
+
+               `centered` and `epsilon` are used. They were ignored.
+
+        Returns
+        -------
+        ndarray
+            The derivative of the errors, (nobs, k_params).
+        """
         jac_func = self.jac_func(
-            params, weights, args=None, centered=True, epsilon=None
+            params, weights, args=args, centered=centered, epsilon=epsilon
         )
 
         return -jac_func
