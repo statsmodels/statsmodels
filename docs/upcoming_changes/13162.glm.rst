@@ -1,0 +1,2 @@
+- The conditional models and their results can be pickled and saved. It raised
+  ``TypeError: cannot pickle 'numpy.flatiter' object``. :pr:`13162`
