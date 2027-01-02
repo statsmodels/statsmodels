@@ -256,13 +256,16 @@ def test_frames_both_axes(columns, index, expected, match_labels):
     with option_context(OPTION, match_labels):
         if warns and not match_labels:
             with pytest.warns(LabelMatchingWarning, match="chisquare pairs"):
-                result = gof.chisquare(f_obs, f_exp)
+                result = gof.chisquare(f_obs, f_exp, ddof=-1)
         else:
             with warnings.catch_warnings():
                 warnings.simplefilter("error", LabelMatchingWarning)
-                result = gof.chisquare(f_obs, f_exp)
+                result = gof.chisquare(f_obs, f_exp, ddof=-1)
+    # the totals of f_obs and f_exp differ, which needs a negative ddof
     assert_allclose(
-        _flat(result), _flat(gof.chisquare(f_obs.to_numpy(), desired)), rtol=1e-13
+        _flat(result),
+        _flat(gof.chisquare(f_obs.to_numpy(), desired, ddof=-1)),
+        rtol=1e-13,
     )
 
 

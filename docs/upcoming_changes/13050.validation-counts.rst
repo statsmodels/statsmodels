@@ -1,0 +1,3 @@
+- ``gof.chisquare`` raises a ValueError if ``f_obs`` and ``f_exp`` have
+  different totals and ``ddof`` is not negative. Probabilities passed as
+  ``f_exp`` gave a p-value of 0. :pr:`13050`

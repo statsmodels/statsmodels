@@ -920,6 +920,48 @@ def test_chisquare_f_exp_adds_samples(f_obs, f_exp):
         chisquare(f_obs, f_exp)
 
 
+@pytest.mark.parametrize(
+    "f_exp",
+    [PROBS, 1.01 * 3000 * PROBS, np.full(5, 590.0)],
+    ids=["probabilities", "total-1-percent-larger", "total-50-smaller"],
+)
+@pytest.mark.parametrize("ddof", [0, 1])
+def test_chisquare_totals_differ_raises(f_exp, ddof):
+    # probabilities gave a statistic of 9e6 and a p-value of 0. scipy also
+    # raises and R chisq.test takes probabilities only
+    with pytest.raises(ValueError, match="same total as f_obs"):
+        chisquare(FREQ, f_exp, ddof=ddof)
+
+
+def test_chisquare_totals_differ_negative_ddof():
+    # independent Poisson counts with known means, one degree of freedom
+    # for each bin
+    f_exp = np.full(5, 599.0)
+    res = chisquare(FREQ, f_exp, ddof=-1, return_basic=False)
+    statistic = np.sum((FREQ - f_exp) ** 2 / f_exp)
+    assert res.df == 5
+    assert_allclose(res.chisq, statistic, rtol=1e-13)
+    assert_allclose(res.pvalue, stats.chi2.sf(statistic, 5), rtol=1e-12)
+
+
+def test_chisquare_totals_rounded_expected():
+    # rounded expected frequencies do not have exactly the same total
+    f_obs = np.array([16, 18, 16, 14, 12, 12])
+    f_exp = np.full(6, 88 / 6)
+    expected = stats.chisquare(f_obs, f_exp)
+    for decimals, atol in ((2, 1e-3), (0, 0.06)):
+        res = chisquare(f_obs, np.round(f_exp, decimals))
+        assert_allclose(res, expected, atol=atol)
+
+
+def test_chisquare_totals_with_rounding_error():
+    # the float32 expected values add to 1000.00003, which is no difference
+    f_obs = np.array([300.0, 340, 360])
+    f_exp = np.full(3, 1000 / 3, dtype=np.float32)
+    stat, _ = chisquare(f_obs, f_exp)
+    assert_allclose(stat, np.sum((f_obs - 1000 / 3) ** 2) * 3 / 1000, rtol=1e-6)
+
+
 def test_chisquare_single_bin_adds_series_raises():
     # one bin has no degrees of freedom, the p-values would be nan
     with pytest.raises(ValueError, match="does not broadcast"):
