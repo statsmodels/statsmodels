@@ -9,6 +9,7 @@ License: BSD-3
 import warnings
 
 import numpy as np
+import pandas as pd
 
 from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.discrete._diagnostics_count import (
@@ -20,7 +21,7 @@ from statsmodels.discrete._diagnostics_count import (
     test_poisson_zeros,
 )
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools._validation import array_like
+from statsmodels.tools._validation import array_like, match_by_labels
 from statsmodels.tools.sm_exceptions import (
     ModelWarning,
     _stacklevel_outside_statsmodels,
@@ -266,7 +267,13 @@ class PoissonDiagnostic(CountDiagnostic):
 
         exog_infl : array_like, optional
             Optional explanatory variables under the alternative of zero
-            inflation, or deflation. Only used if method is "broek".
+            inflation, or deflation. Only used if method is "broek". The index
+            of a pandas object is matched to the row labels of the model, see
+            :ref:`labelled_inputs`.
+
+            .. versionchanged:: 0.16.0
+
+               A pandas object was paired with the rows by position.
 
         Returns
         -------
@@ -337,6 +344,15 @@ class PoissonDiagnostic(CountDiagnostic):
             if exog_infl is None:
                 res = test_poisson_zeroinflation_broek(self.results)
             else:
+                if isinstance(exog_infl, (pd.Series, pd.DataFrame)):
+                    exog_infl = match_by_labels(
+                        exog_infl,
+                        names=["exog_infl"],
+                        func=f"{type(self).__name__}.test_poisson_zeroinflation",
+                        reference=self.results.model.data.row_labels,
+                        reference_name="the rows of the model",
+                        stacklevel=None,
+                    ).arrays[0]
                 exog_infl = array_like(
                     exog_infl,
                     "exog_infl",

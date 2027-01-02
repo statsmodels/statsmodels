@@ -11,6 +11,7 @@ from statsmodels.compat.pandas import assert_index_equal
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 # pylint: disable-msg=E1101
+from contextlib import nullcontext
 from pathlib import Path
 import pickle
 import re
@@ -63,6 +64,7 @@ from statsmodels.iolib.summary import Summary
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     HessianInversionWarning,
+    LabelMatchingWarning,
     MissingDataError,
     PerfectSeparationError,
     PerfectSeparationWarning,
@@ -6294,6 +6296,43 @@ def test_summary2_arguments(kind):
     assert_allclose(float(info_values["BIC:"]), res.bic, rtol=1e-6)
     assert_allclose(float(info_values["Log-Likelihood:"]), res.llf, rtol=1e-3)
     assert_allclose(float(info_values["LL-Null:"]), res.llnull, rtol=1e-3)
+
+
+@pytest.mark.parametrize("match", [False, True])
+def test_score_test_get_distribution_labels(match):
+    # pandas exog_extra and exposure were paired by position, also with
+    # future.match_labels
+    rng = np.random.default_rng(20270106)
+    nobs = 60
+    index = pd.Index([f"obs{i}" for i in range(nobs)])
+    exog = pd.DataFrame({"const": 1.0, "x1": rng.standard_normal(nobs)}, index=index)
+    extra = pd.Series(rng.standard_normal(nobs), index=index, name="x2")
+    exposure = pd.Series(rng.uniform(1, 3, nobs), index=index)
+    endog = pd.Series(rng.poisson(np.exp(0.5 + 0.3 * exog["x1"])), index=index)
+    res = Poisson(endog, exog).fit(disp=0)
+    res_nb = NegativeBinomialP(endog, exog).fit(disp=0)
+    order = slice(None) if match else slice(None, None, -1)
+
+    def warns(name):
+        if match:
+            return nullcontext()
+        return pytest.warns(LabelMatchingWarning, match=name)
+
+    expected = res.score_test(exog_extra=extra.to_numpy()[order])
+    expected_disp = res_nb.score_test(exog_extra=(None, extra.to_numpy()[order, None]))
+    mean = np.asarray(res.predict(exog, exposure=exposure.to_numpy()[order]))
+    with option_context("future.match_labels", match):
+        with warns("exog_extra"):
+            out = res.score_test(exog_extra=extra.iloc[::-1])
+        with warns("exog_extra"):
+            out_disp = res_nb.score_test(
+                exog_extra=(None, extra.iloc[::-1].to_frame())
+            )
+        with warns("exposure"):
+            distr = res.get_distribution(exposure=exposure.iloc[::-1])
+    assert_allclose(out.statistic, expected.statistic, rtol=1e-10)
+    assert_allclose(out_disp.statistic, expected_disp.statistic, rtol=1e-10)
+    assert_allclose(distr.mean(), mean, rtol=1e-12)
 
 
 @pytest.mark.parametrize("kind", ["poisson", "nb", "logit"])
