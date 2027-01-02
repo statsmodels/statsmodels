@@ -1458,12 +1458,14 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         lags : int, optional
             The maximum number of lags to use in the test. Jointly tests that
             all squared autocorrelations up to and including lag j are zero for
-            j = 1, 2, ..., lags. If None, uses lag=12*(nobs/100)^{1/4}.
+            j = 1, 2, ..., lags. If None, uses min(10, nobs // 5).
 
         Returns
         -------
-        Series
-            Series containing the test statistic and its p-values.
+        DataFrame
+            DataFrame with a row for each lag j = 1, 2, ..., lags and three
+            columns: the test statistic, its p-value and the degrees of
+            freedom.
 
         See Also
         --------
