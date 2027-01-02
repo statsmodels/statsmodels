@@ -1360,8 +1360,30 @@ class Representation:
                 ) from exc
             if check_stationary and self.initialization._uses_stationary():
                 self._check_stationary_initialization(prefix)
+            self._scale_diffuse_coefficients(prefix)
         else:
             raise RuntimeError("Statespace model not initialized.")
+
+    def _scale_diffuse_coefficients(self, prefix):
+        # The exact diffuse filter compares diffuse variances with an absolute
+        # tolerance. For a diffuse coefficient of a large or small regressor,
+        # rounding errors exceeded it or the variances were below it. The
+        # diffuse variance of such a coefficient is set to the one that is 1
+        # for a regressor of order 1. This only changes the loglikelihood, by a
+        # constant that the filter takes out.
+        if self.design.shape[-1] == 1:
+            return
+        diffuse_cov = np.asarray(self._statespaces[prefix].initial_diffuse_state_cov)
+        diffuse = np.flatnonzero(np.diagonal(diffuse_cov))
+        if len(diffuse) == 0:
+            return
+        design = np.abs(self.design[:, diffuse])
+        varying = np.any(design != design[..., :1], axis=(0, 2))
+        size = np.max(design, axis=(0, 2))
+        ix = varying & np.isfinite(size) & ((size < 1e-2) | (size > 1e2))
+        # Powers of 2 do not add rounding errors
+        scale = 2.0 ** np.round(np.log2(size[ix]))
+        diffuse_cov[diffuse[ix], diffuse[ix]] = 1 / scale**2
 
     def _check_stationary_initialization(self, prefix):
         # At a unit root the Lyapunov equation of the stationary covariance is
@@ -1401,6 +1423,13 @@ class Representation:
             self._statespaces[prefix].initial_state_cov,
             self._representations[prefix]["transition"][..., 0],
         )
+
+
+def _unscaled_diffuse_cov(statespace):
+    # The initial diffuse variances without the scale that the filter uses, see
+    # Representation._scale_diffuse_coefficients
+    diffuse_cov = np.array(statespace.initial_diffuse_state_cov, copy=True)
+    return (diffuse_cov != 0).astype(diffuse_cov.dtype)
 
 
 class FrozenRepresentation:
@@ -1577,6 +1606,6 @@ class FrozenRepresentation:
             self.initial_state_cov = np.array(
                 model._statespaces[self.prefix].initial_state_cov, copy=True
             )
-            self.initial_diffuse_state_cov = np.array(
-                model._statespaces[self.prefix].initial_diffuse_state_cov, copy=True
+            self.initial_diffuse_state_cov = _unscaled_diffuse_cov(
+                model._statespaces[self.prefix]
             )

@@ -15,6 +15,7 @@ from statsmodels.tsa.statespace import sarimax, varmax
 from statsmodels.tsa.statespace.initialization import Initialization
 from statsmodels.tsa.statespace.kalman_filter import KalmanFilter
 from statsmodels.tsa.statespace.representation import Representation
+from statsmodels.tsa.statespace.structural import UnobservedComponents
 
 
 def check_initialization(mod, init, a_true, Pinf_true, Pstar_true):
@@ -886,3 +887,54 @@ def test_set_unset_index_out_of_range(index, method):
     assert list(init.blocks) == [(1,)]
     init.unset(1)
     assert list(init.blocks) == []
+
+
+@pytest.mark.parametrize("units", [1e-6, 1e6])
+@pytest.mark.parametrize("model", ["uc", "sarimax", "sarimax-concentrated"])
+def test_exact_diffuse_coefficients_units(model, units):
+    # The diffuse filter compares variances with an absolute tolerance, so that
+    # the coefficients of a large or small regressor were not identified or
+    # their variances were rounding errors
+    rng = np.random.default_rng(0)
+    exog = rng.normal(size=(60, 2)) + [0, 3]
+    endog = np.cumsum(0.3 * rng.normal(size=60)) + exog @ [2, -1]
+    endog += rng.normal(size=60)
+    endog[10] = np.nan
+
+    def smooth(exog):
+        kwargs = {"exog": exog, "mle_regression": False, "use_exact_diffuse": True}
+        if model == "uc":
+            mod = UnobservedComponents(endog, "llevel", **kwargs)
+            params = [1.0, 0.1]
+        else:
+            concentrate = model == "sarimax-concentrated"
+            mod = sarimax.SARIMAX(endog, concentrate_scale=concentrate, **kwargs)
+            params = [0.5] if concentrate else [0.5, 1.0]
+        return mod, mod.smooth(params)
+
+    _, desired = smooth(exog)
+    mod, actual = smooth(exog * units)
+
+    # The last two states are the coefficients
+    scale = np.ones(mod.k_states)
+    scale[-2:] = units
+    assert actual.nobs_diffuse == desired.nobs_diffuse
+    assert actual.df_model == desired.df_model
+    assert_allclose(actual.scale, desired.scale, rtol=1e-8)
+    assert_allclose(
+        actual.smoothed_state * scale[:, None], desired.smoothed_state, rtol=1e-7
+    )
+    assert_allclose(
+        actual.smoothed_state_cov * np.outer(scale, scale)[..., None],
+        desired.smoothed_state_cov,
+        rtol=1e-6,
+        # atol: the covariances of the coefficients can be near zero
+        atol=1e-8,
+    )
+    # The loglikelihood changes by the log of the units of each coefficient, and
+    # is the same if it is not stored
+    assert_allclose(actual.llf + 2 * np.log(units), desired.llf, rtol=1e-8)
+    assert_allclose(mod.loglike(actual.params), actual.llf, rtol=1e-10)
+    # The reported variances are those of the initialization
+    diffuse_cov = actual.filter_results.initial_diffuse_state_cov
+    assert_allclose(diffuse_cov, desired.filter_results.initial_diffuse_state_cov)

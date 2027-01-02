@@ -1,0 +1,5 @@
+- ``UnobservedComponents`` and ``SARIMAX`` with ``mle_regression=False`` and
+  ``use_exact_diffuse=True`` gave wrong states, variances and loglikelihoods
+  for an ``exog`` with very large or small values, such as 1e6 or 1e-6. This
+  also applies to other state space models with exact diffuse coefficients.
+  :pr:`12902`
