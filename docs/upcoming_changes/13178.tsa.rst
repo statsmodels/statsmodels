@@ -1,0 +1,2 @@
+- ``to_vecm`` of a VAR with fewer than two lags returns an empty ``Gamma``
+  instead of raising. :pr:`13178`

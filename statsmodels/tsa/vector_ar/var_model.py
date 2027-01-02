@@ -1783,16 +1783,24 @@ steps ({steps}) observations.
         -------
         dict
             A dict with keys ``"Gamma"`` and ``"Pi"`` holding the
-            error-correction coefficient matrices.
+            error-correction coefficient matrices. ``"Pi"`` has shape
+            (neqs, neqs) and ``"Gamma"``, the matrices of the k_ar - 1 lagged
+            differences side by side, has shape (neqs, neqs * (k_ar - 1)),
+            with no columns for a process with fewer than two lags.
+
+            .. versionchanged:: 0.16.0
+
+               A process with fewer than two lags returns an empty
+               ``"Gamma"``. It raised a ValueError.
         """
         k = self.coefs.shape[1]
         p = self.coefs.shape[0]
         A = self.coefs
         pi = -(np.identity(k) - np.sum(A, 0))
-        gamma = np.zeros((p - 1, k, k))
+        gamma = np.zeros((max(p - 1, 0), k, k))
         for i in range(p - 1):
             gamma[i] = -(np.sum(A[i + 1 :], 0))
-        gamma = np.concatenate(gamma, 1)
+        gamma = gamma.swapaxes(0, 1).reshape(k, k * len(gamma))
         return {"Gamma": gamma, "Pi": pi}
 
 

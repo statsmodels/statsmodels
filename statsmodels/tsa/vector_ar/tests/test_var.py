@@ -3067,6 +3067,22 @@ def test_varprocess_var1_closed_forms():
     assert_allclose(sum(many), inv, rtol=1e-12)
 
 
+@pytest.mark.parametrize("k_ar", [0, 1, 2, 3])
+def test_to_vecm_lag_orders(k_ar):
+    # y_t = sum A_i y_{t-i} is Dy_t = Pi y_{t-1} + sum Gamma_i Dy_{t-i} with
+    # Pi = sum A_i - I and Gamma_i = -(A_{i+1} + ... + A_p)
+    neqs = 3
+    rng = np.random.default_rng(72051)
+    coefs = rng.uniform(-0.2, 0.2, (k_ar, neqs, neqs))
+    vecm = VARProcess(coefs, None, np.eye(neqs)).to_vecm()
+    pi = coefs.sum(0) - np.eye(neqs)
+    gamma = [-coefs[i:].sum(0) for i in range(1, k_ar)]
+    gamma = np.hstack(gamma) if gamma else np.empty((neqs, 0))
+    assert vecm["Gamma"].shape == (neqs, neqs * max(k_ar - 1, 0))
+    assert_allclose(vecm["Gamma"], gamma, rtol=1e-13)
+    assert_allclose(vecm["Pi"], pi, rtol=1e-13)
+
+
 def test_forecast_needs_initial_values_and_steps(bivariate_var_data):
     y = bivariate_var_data
     res = VAR(y).fit(2)
