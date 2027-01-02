@@ -645,9 +645,12 @@ class RecursiveLSResults(MLEResults):
         Cumulative sum of standardized recursive residuals statistics
 
         An array of length `nobs - d` holding the CUSUM statistics, where
-        `d` is ``max(nobs_diffuse, loglikelihood_burn)``, which is `k_exog`
-        less the number of linear constraints by default. The CUSUM
-        statistic takes the form:
+        `d` is ``max(nobs_diffuse, loglikelihood_burn)``. By default, this is
+        the number of periods until all coefficients are identified: `k_exog`
+        less the number of linear constraints, or more if a coefficient is
+        identified later, such as that of a dummy variable that is zero in the
+        first periods. The recursive residuals before that period are not used.
+        The CUSUM statistic takes the form:
 
         .. math::
 
@@ -698,9 +701,9 @@ class RecursiveLSResults(MLEResults):
         -------
         cusum_squares : ndarray
             An array of length `nobs - d` holding the CUSUM of squares
-            statistics, where `d` is ``max(nobs_diffuse, loglikelihood_burn)``,
-            which is `k_exog` less the number of linear constraints by
-            default.
+            statistics, where `d` is ``max(nobs_diffuse, loglikelihood_burn)``.
+            By default, this is the number of periods until all coefficients
+            are identified, see `cusum`.
 
         The CUSUM of squares statistic takes the form:
 
