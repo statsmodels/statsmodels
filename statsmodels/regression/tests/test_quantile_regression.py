@@ -755,6 +755,23 @@ def test_prsquared_improves_with_informative_regressors():
     assert res_full.prsquared > res_null.prsquared
 
 
+@pytest.mark.parametrize("nobs, q", [(10, 0.99), (50, 0.99), (35, 0.9)])
+def test_prsquared_uses_best_constant(nobs, q):
+    # A constant-only model explains nothing, but the percentile that was
+    # interpolated does not minimize the check loss, and gave 0.24, 0.011 and
+    # 0.003 in these cases
+    rng = np.random.default_rng(41)
+    y = rng.standard_normal(nobs)
+    res = QuantReg(y, np.ones(nobs)).fit(q=q, bandwidth_scale="resid")
+    assert_allclose(res.prsquared, 0.0, atol=1e-6)
+    x = np.column_stack([np.ones(nobs), rng.standard_normal(nobs)])
+    res = QuantReg(y, x).fit(q=q, bandwidth_scale="resid")
+    # the best constant is one of the observations
+    loss = [np.sum((y - c) * (q - (y < c))) for c in y]
+    resid_loss = np.sum(res.resid * (q - (res.resid < 0)))
+    assert_allclose(res.prsquared, 1 - resid_loss / min(loss), rtol=1e-10)
+
+
 @pytest.mark.parametrize("q", [0, 1, -0.1, 1.5])
 def test_fit_q_out_of_range_raises(q):
     X = np.array([[1, 0], [0, 1], [0, 2.1], [0, 3.1]], dtype=np.float64)
