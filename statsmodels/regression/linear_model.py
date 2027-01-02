@@ -3470,7 +3470,8 @@ class RegressionResults(base.LikelihoodModelResults):
 
            Wrapped for pandas data; before, an ndarray was returned.
         """
-        self.het_scale = self.nobs / (self.df_resid) * (self.wresid**2)
+        # nan, not ZeroDivisionError, if df_resid is 0
+        self.het_scale = np.divide(self.nobs, self.df_resid) * (self.wresid**2)
         cov_HC1 = self._HCCM(self.het_scale)
         return cov_HC1
 

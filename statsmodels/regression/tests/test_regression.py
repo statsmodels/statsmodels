@@ -5017,6 +5017,22 @@ def test_hc_leverage_one_issue(seed, cov_type):
     assert_allclose(res_rob.cov_params()[:2, :2], res_drop.cov_params(), rtol=1e-10)
 
 
+@pytest.mark.skipif(PYTHON_IMPL_WASM, reason="no floating point warnings")
+@pytest.mark.parametrize("model", [OLS, WLS, GLS])
+def test_hc1_saturated(model):
+    import statsmodels.stats.sandwich_covariance as sw
+
+    # with df_resid 0, the correction nobs / df_resid is not defined. The
+    # results were inf or nan in 0.15.0 and then raised a ZeroDivisionError
+    endog = np.array([1.0, 3.0])
+    exog = np.array([[1.0, 0.5], [1.0, 2.0]])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        res = model(endog, exog).fit(cov_type="HC1")
+        assert not np.isfinite(res.bse).any()
+        assert not np.isfinite(res.HC1_se).any()
+        assert not np.isfinite(sw.cov_hc1(model(endog, exog).fit())).any()
+
+
 @pytest.mark.parametrize("cov_type", ["HC2", "HC3"])
 def test_hc_leverage_one_warning_location(cov_type):
     # The warning points at the caller, not into statsmodels

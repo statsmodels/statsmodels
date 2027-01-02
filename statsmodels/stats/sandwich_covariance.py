@@ -337,7 +337,8 @@ def cov_hc1(results):
         parameter estimates.
     """
 
-    het_scale = results.nobs / results.df_resid * results.wresid**2
+    # nan, not ZeroDivisionError, if df_resid is 0
+    het_scale = np.divide(results.nobs, results.df_resid) * results.wresid**2
     cov_hc1 = _HCCM(results, het_scale)
     return cov_hc1
 
