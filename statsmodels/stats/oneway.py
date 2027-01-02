@@ -188,6 +188,11 @@ def effectsize_oneway(means, vars_, nobs, use_var="unequal", ddof_between=0):
        deprecated and give a ``FutureWarning``. They will raise a ``TypeError`` after
        statsmodels 0.18 is released.
 
+    .. versionchanged:: 0.16.0
+
+       With ``use_var="equal"``, a sample with one observation, whose variance
+       is nan, adds nothing to the pooled variance. The effect size was nan.
+
     Examples
     --------
     The following shows how to compute effect size and power for each of the
@@ -289,7 +294,9 @@ def effectsize_oneway(means, vars_, nobs, use_var="unequal", ddof_between=0):
         if np.size(vars_) == 1:
             var_resid = vars_
         else:
-            var_resid = ((nobs - 1) * vars_).sum() / (nobs_t - n_groups)
+            # a sample with one observation has no variance and adds nothing
+            ss = np.where(nobs == 1, 0, (nobs - 1) * vars_)
+            var_resid = ss.sum() / (nobs_t - n_groups)
 
         vars_ = var_resid  # scalar, if broadcasting works
 
@@ -1025,6 +1032,9 @@ def anova_generic(
     -----
     .. versionchanged:: 0.16.0
 
+       With ``use_var="equal"``, a sample with one observation, whose variance
+       is nan, adds nothing to the pooled variance. The statistic was nan.
+
        Integer and boolean `variances` are converted to double. With small integer
        `variances` and `nobs`, such as int8, their products overflowed.
 
@@ -1080,7 +1090,9 @@ def anova_generic(
 
     elif use_var == "equal":
         # variance of group demeaned total sample, pooled var_resid
-        tmp = ((nobs - 1) * variances).sum() / (nobs_t - n_groups)
+        # a sample with one observation has no variance and adds nothing
+        ss = np.where(nobs == 1, 0, (nobs - 1) * variances)
+        tmp = ss.sum() / (nobs_t - n_groups)
         statistic /= tmp
         df_denom = nobs_t - n_groups
 
@@ -1225,6 +1237,9 @@ def anova_oneway(
     original articles by Yuen.
 
     .. versionchanged:: 0.16.0
+
+       With ``use_var="equal"``, a sample can have a single observation. The
+       statistic was nan.
 
        Complex ``data`` with a nonzero imaginary part is deprecated and gives a
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
