@@ -729,7 +729,13 @@ class MixedLM(base.LikelihoodModel):
         If True, optimization is carried out using the lower
         triangle of the square root of the random effects
         covariance matrix, otherwise it is carried out using the
-        lower triangle of the random effects covariance matrix.
+        lower triangle of the random effects covariance matrix. The
+        estimates of `fit` are positive semidefinite in both cases.
+
+        .. versionchanged:: 0.16.0
+
+           With `use_sqrt` False, `fit` could return a negative variance,
+           which is now reported as zero, as it is in the log-likelihood.
     missing : {"none", "drop", "raise"}, optional
         The approach to missing data handling
 
@@ -3171,6 +3177,15 @@ class MixedLM(base.LikelihoodModel):
         params = MixedLMParams.from_packed(
             params, self.k_fe, self.k_re, use_sqrt=self.use_sqrt, has_fe=False
         )
+        if not self.use_sqrt:
+            # The variances are not bounded in the optimization, and the
+            # log-likelihood drops the directions with a negative variance.
+            # Report the matrices that it was evaluated at.
+            if self.k_re > 0:
+                w, v = np.linalg.eigh(params.cov_re)
+                if w.min() < 0:
+                    params.cov_re = (v * np.maximum(w, 0)) @ v.T
+            params.vcomp = np.maximum(params.vcomp, 0)
         cov_re_unscaled = params.cov_re
         vcomp_unscaled = params.vcomp
         fe_params, sing = self.get_fe_params(cov_re_unscaled, vcomp_unscaled)
