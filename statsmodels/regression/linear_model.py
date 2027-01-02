@@ -134,6 +134,11 @@ _fit_regularized_doc = r"""
             The fraction of the penalty given to the L1 penalty term.
             Must be between 0 and 1 (inclusive).  If 0, the fit is a
             ridge fit, if 1 it is a lasso fit.
+
+            .. versionchanged:: 0.16.0
+
+               A value outside this range, or a negative ``alpha``, raises a
+               ``ValueError``.
         start_params : array_like, optional
             Starting values for ``params``.
         profile_scale : bool, optional
@@ -325,6 +330,10 @@ def _get_sigma(sigma, nobs):
         # the check of the data in RegressionModel
         if not np.isfinite(sigma).all():
             raise MissingDataError("sigma contains inf or nans")
+        # only the lower triangle would be used
+        d = np.sqrt(np.abs(np.diag(sigma)))
+        if np.any(np.abs(sigma - sigma.T) > 1e-7 * np.outer(d, d)):
+            raise ValueError("sigma must be symmetric")
         cholsigmainv, info = dtrtri(
             cholesky(sigma, lower=True), lower=True, overwrite_c=True
         )
@@ -1049,8 +1058,13 @@ class GLS(RegressionModel):
         is an n-length vector, then `sigma` is assumed to be a diagonal
         matrix with the given `sigma` on the diagonal.  This should be the
         same as WLS.  If `sigma` is an n x n array, it is the covariance
-        matrix of the errors up to a scale factor, and must be positive
-        definite.
+        matrix of the errors up to a scale factor, and must be symmetric and
+        positive definite.
+
+        .. versionchanged:: 0.16.0
+
+           A matrix that is not symmetric raises a ``ValueError``. Only its
+           lower triangle was used.
     {base._missing_param_doc + base._extra_param_doc}
 
     Attributes
@@ -1888,7 +1902,14 @@ class OLS(WLS):
                 offset = self.offset
         fitted = np.dot(_to_float(exog), params)
         if offset is not None:
-            fitted = fitted + np.asarray(offset, dtype=float)
+            offset = np.asarray(offset, dtype=float)
+            if offset.ndim > 1:
+                # a column vector would give an array with nobs columns
+                raise ValueError(
+                    "offset must be a scalar or 1-d with one value for each row "
+                    "of exog"
+                )
+            fitted = fitted + offset
         return fitted
 
     def score(self, params, scale=None):
@@ -2025,6 +2046,10 @@ class OLS(WLS):
         **kwargs,
     ):
 
+        if np.any(np.asarray(alpha, dtype=float) < 0):
+            raise ValueError("alpha must be non-negative")
+        if not 0 <= L1_wt <= 1:
+            raise ValueError("L1_wt must be between 0 and 1")
         # In the future we could add support for other penalties, e.g., SCAD.
         method = string_like(
             method, "method", options=("elastic_net", "sqrt_lasso"), lower=False
