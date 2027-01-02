@@ -696,8 +696,16 @@ class MLEInfluence(_BaseInfluenceMixin):
         self.resid / np.sqrt(1 - self.hat_matrix_diag)
 
         Studentized residuals are not available if hat_matrix_diag is None.
+        They are nan for an observation with a leverage of 1.
+
+        .. versionchanged:: 0.16.0
+
+           With a leverage of 1, they were rounding error or infinite.
         """
-        return self.resid / np.sqrt(1 - self.hat_matrix_diag)
+        one_minus_hii = 1 - self.hat_matrix_diag
+        # the residual and 1 - hii are both only rounding error, as in d_params
+        one_minus_hii = np.where(one_minus_hii > 1e-8, one_minus_hii, np.nan)
+        return self.resid / np.sqrt(one_minus_hii)
 
     def resid_score_factor(self):
         """
@@ -950,6 +958,15 @@ class OLSInfluence(_BaseInfluenceMixin):
     with a non-trivial ``sigma`` or GLSAR, are not whitened and the measures
     are incorrect, without an error or warning. GLS without ``sigma`` is the
     same as OLS.
+
+    An observation with a leverage of 1, for example one with its own dummy
+    variable, has a residual of zero. Its studentized and PRESS residuals,
+    Cook's distance and DFFITS are not defined and are nan.
+
+    .. versionchanged:: 0.16.0
+
+       The measures of an observation with a leverage of 1 were computed from
+       rounding error and could have any value.
     """
 
     def __init__(self, results):
@@ -990,10 +1007,17 @@ class OLSInfluence(_BaseInfluenceMixin):
         return (self._wexog * self.results.model.pinv_wexog.T).sum(1)
 
     @cache_readonly
+    def _one_minus_hii(self):
+        """1 - hat_matrix_diag, nan if the leverage is 1"""
+        one_minus_hii = 1 - self.hat_matrix_diag
+        # the residual and 1 - hii are both only rounding error
+        eps = np.sqrt(np.finfo(float).eps)
+        return np.where(one_minus_hii > eps, one_minus_hii, np.nan)
+
+    @cache_readonly
     def resid_press(self):
         """PRESS residuals"""
-        hii = self.hat_matrix_diag
-        return self.resid / (1 - hii)
+        return self.resid / self._one_minus_hii
 
     @cache_readonly
     def influence(self):
@@ -1005,7 +1029,7 @@ class OLSInfluence(_BaseInfluenceMixin):
         where u are the residuals and h is the diagonal of the hat_matrix
         """
         hii = self.hat_matrix_diag
-        return self.resid * hii / (1 - hii)
+        return self.resid * hii / self._one_minus_hii
 
     @cache_readonly
     def hat_diag_factor(self):
@@ -1016,7 +1040,7 @@ class OLSInfluence(_BaseInfluenceMixin):
         h / (1 - h)
         """
         hii = self.hat_matrix_diag
-        return hii / (1 - hii)
+        return hii / self._one_minus_hii
 
     @cache_readonly
     def ess_press(self):
@@ -1083,13 +1107,12 @@ class OLSInfluence(_BaseInfluenceMixin):
         estimate of the standard deviation of the residuals, and hii is the
         diagonal of the hat_matrix.
         """
-        hii = self.hat_matrix_diag
         if sigma is None:
             sigma2_est = self.scale
             # can be replace by different estimators of sigma
             sigma = np.sqrt(sigma2_est)
 
-        return self._wresid / sigma / np.sqrt(1 - hii)
+        return self._wresid / sigma / np.sqrt(self._one_minus_hii)
 
     # same computation as GLMInfluence
     @cache_readonly

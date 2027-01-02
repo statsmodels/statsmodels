@@ -1851,6 +1851,77 @@ def test_olsinfluence_wls_zero_weights():
     )
 
 
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_olsinfluence_leverage_one(seed):
+    # observation 5 has its own dummy variable, the residual and 1 - hii are
+    # rounding error, which depends on the data. R gives NaN.
+    rng = np.random.default_rng(seed)
+    nobs = 20
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    exog = np.column_stack([exog, np.eye(nobs)[:, 5]])
+    endog = exog @ [1.0, 0.5, -0.5, 2.0] + rng.standard_normal(nobs)
+    keep = np.arange(nobs) != 5
+
+    with warnings.catch_warnings():
+        # the regression without observation 5 is rank deficient
+        warnings.simplefilter("ignore", SingularMatrixWarning)
+        infl = OLSInfluence(OLS(endog, exog).fit())
+        measures = {
+            "resid_press": infl.resid_press,
+            "influence": infl.influence,
+            "hat_diag_factor": infl.hat_diag_factor,
+            "resid_studentized": infl.resid_studentized,
+            "resid_studentized_external": infl.resid_studentized_external,
+            "cooks_distance": infl.cooks_distance[0],
+            "dffits": infl.dffits[0],
+            "dffits_internal": infl.dffits_internal[0],
+        }
+    for name, value in measures.items():
+        assert np.isnan(value[5]), name
+        assert np.isfinite(value[keep]).all(), name
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize("seed", [0, 1, 2])
+def test_glminfluence_leverage_one_resid(seed):
+    rng = np.random.default_rng(seed)
+    nobs = 20
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    exog = np.column_stack([exog, np.eye(nobs)[:, 5]])
+    endog = rng.poisson(np.exp(exog @ [1.0, 0.3, -0.2, 0.5]))
+    res = GLM(endog, exog, family=families.Poisson()).fit()
+    resid = res.get_influence().resid_studentized
+    assert np.isnan(resid[5])
+    assert np.isfinite(resid[np.arange(nobs) != 5]).all()
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize(
+    "model, criterion", [("ols", "cooks"), ("ols", "dffits"), ("glm", "cooks")]
+)
+def test_influence_plot_leverage_one(model, criterion, close_figures):
+    # the size of all points was nan, which left the plot empty
+    rng = np.random.default_rng(20270102)
+    nobs = 20
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    exog = np.column_stack([exog, np.eye(nobs)[:, 5]])
+    endog = rng.poisson(np.exp(exog @ [1.0, 0.3, -0.2, 0.5]))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SingularMatrixWarning)
+        if model == "ols":
+            infl = OLSInfluence(OLS(endog, exog).fit())
+        else:
+            res = GLM(endog, exog, family=families.Poisson()).fit()
+            infl = res.get_influence()
+        fig = infl.plot_influence(criterion=criterion, external=False)
+    sizes = fig.axes[0].collections[0].get_sizes()
+    assert np.isfinite(sizes[np.arange(nobs) != 5]).all()
+    fig.canvas.draw()
+
+
 def test_hat_matrix_exog_diag_shared_column():
     # The exog of a zero-inflated model with a constant in both parts has a
     # repeated column. The leverage is that of the column space, which has
