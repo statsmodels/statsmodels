@@ -281,8 +281,9 @@ def proportion_confint(
 
         .. deprecated:: 0.16.0
 
-           An ``alpha`` of 0 or 1 where the limit of the interval exists is
-           deprecated and will raise a ``ValueError`` in statsmodels 0.18.
+           An array ``alpha``, and an ``alpha`` of 0 or 1 where the limit of the
+           interval exists, are deprecated and will raise a ``ValueError`` in
+           statsmodels 0.18.
     method : {"normal", "agresti_coull", "beta", "wilson", "jeffreys", "binom_test"}, optional
         default: "normal"
         method to use for confidence interval. Supported methods:
@@ -421,7 +422,18 @@ def proportion_confint(
         lower=False,
     )
     two_sided = alternative == "two-sided"
-    if not 0 < alpha < 1:
+    array_alpha = isinstance(alpha, (np.ndarray, pd.Series)) and np.size(alpha) > 1
+    if array_alpha and not is_scalar and not (method == "binom_test" and two_sided):
+        alpha = np.asarray(alpha)
+        if not np.all((alpha > 0) & (alpha < 1)):
+            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        warnings.warn(
+            "An array alpha is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. Call proportion_confint once for each alpha.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+    elif not 0 < alpha < 1:
         # 1 and 0 are the limits of the intervals that exist there
         exact = (
             method[:4] == "jeff"

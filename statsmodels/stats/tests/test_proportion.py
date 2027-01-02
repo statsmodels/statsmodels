@@ -5200,6 +5200,51 @@ def test_proportion_confint_alpha_zero_raises(method, count):
         proportion_confint(count, 10, alpha=0, method=method)
 
 
+@pytest.mark.parametrize(
+    "method, alternative",
+    [
+        (method, alternative)
+        for method in (
+            "normal", "agresti_coull", "beta", "wilson", "jeffreys", "binom_test"
+        )
+        for alternative in ("two-sided", "larger", "smaller")
+        # raises, as in 0.15.0
+        if (method, alternative) != ("binom_test", "two-sided")
+    ],
+)
+def test_proportion_confint_array_alpha_deprecated(method, alternative):
+    # 0 and 10 are set to the bounds by some methods
+    count = pd.Series([3, 0, 10, 5], index=list("abcd"))
+    alpha = np.array([0.05, 0.1, 0.01, 0.4])
+    kwds = {"method": method, "alternative": alternative}
+    expected = [
+        proportion_confint(c, 10, alpha=a, **kwds)
+        for c, a in zip(count, alpha, strict=True)
+    ]
+    for container in (np.asarray, pd.Series):
+        with pytest.warns(FutureWarning, match="array alpha") as record:
+            low, upp = proportion_confint(count, 10, alpha=container(alpha), **kwds)
+        assert record[0].filename == __file__
+        assert_allclose(np.column_stack([low, upp]), expected, rtol=1e-13)
+        assert low.index.equals(count.index)
+        assert upp.index.equals(count.index)
+
+
+@pytest.mark.parametrize(
+    "count, alpha, method",
+    [
+        (np.array([3, 5]), np.array([0.05, 1.0]), "normal"),
+        (np.array([3, 5]), np.array([0.05, np.nan]), "wilson"),
+        # these raised in 0.15.0
+        (np.array([3, 5]), np.array([0.05, 0.1]), "binom_test"),
+        (3, np.array([0.05, 0.1]), "normal"),
+    ],
+)
+def test_proportion_confint_array_alpha_raises(count, alpha, method):
+    with pytest.raises(ValueError):
+        proportion_confint(count, 10, alpha=alpha, method=method)
+
+
 def test_proportion_confint_alpha_one_binom_test_raises():
     # 0.15 returned the estimate, but the inverted test tends to [3/11, 4/11]
     with pytest.raises(ValueError, match="alpha must be in the range"):
