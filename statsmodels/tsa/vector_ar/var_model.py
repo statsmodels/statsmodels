@@ -31,6 +31,7 @@ from statsmodels.tools._decorators import (
 from statsmodels.tools._lstsq import default_rcond
 from statsmodels.tools._validation import (
     array_like,
+    bool_like,
     float_like,
     int_like,
     is_int_like,
@@ -2236,6 +2237,7 @@ class VARResults(VARProcess):
         mid = _forecast_result.point_forecast
         lower = _forecast_result.forc_lower
         upper = _forecast_result.forc_upper
+        plot_stderr = bool_like(plot_stderr, "plot_stderr")
         fig = plotting.plot_var_forc(
             self.endog,
             mid,
@@ -2443,6 +2445,8 @@ class VARResults(VARProcess):
         .. [SimsZha1999] Sims, Christoper A., and Tao Zha. 1999. "Error Bands
            for Impulse Responses". Econometrica 67: 1113-1155.
         """
+        orth = bool_like(orth, "orth")
+        cum = bool_like(cum, "cum")
         neqs = self.neqs
         k_ar = self.k_ar
         coefs = self.coefs
@@ -2934,6 +2938,7 @@ class VARResults(VARProcess):
         .. [1] Lütkepohl, H. 2005. *New Introduction to Multiple Time Series*
            *Analysis*. Springer.
         """
+        adjusted = bool_like(adjusted, "adjusted")
         if nlags - self.k_ar <= 0:
             raise ValueError(
                 "The whiteness test can only be used when nlags "
@@ -2993,6 +2998,7 @@ class VARResults(VARProcess):
         Figure
             Figure instance containing the plot.
         """
+        resid = bool_like(resid, "resid")
         if resid:
             acorrs = self.resid_acorr(nlags)
         else:

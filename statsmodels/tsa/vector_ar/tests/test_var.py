@@ -1628,6 +1628,48 @@ def test_irf_plot_err_bands_default_stderr_type(
             assert_allclose(lines[2], upper[:, i, j], rtol=1e-12)
 
 
+@pytest.mark.parametrize(
+    "method, flag",
+    [
+        ("stderr", "orth"),
+        ("cum_effect_stderr", "orth"),
+        ("lr_effect_stderr", "orth"),
+        ("irf_errband_mc", "orth"),
+        ("irf_errband_mc", "cum"),
+        ("test_whiteness", "adjusted"),
+    ],
+)
+def test_str_flags_deprecated(bivariate_var_result, method, flag):
+    # Any str is true, also "False" and "no"
+    res = bivariate_var_result
+    obj = res.irf(3) if method.endswith("stderr") else res
+    kwargs = {"repl": 5} if method == "irf_errband_mc" else {}
+    with pytest.warns(FutureWarning, match="of type str is deprecated"):
+        getattr(obj, method)(**{flag: "False"}, **kwargs)
+
+
+@pytest.mark.thread_unsafe(reason="uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "method, flag",
+    [
+        ("plot", "orth"),
+        ("plot", "plot_stderr"),
+        ("plot_cum_effects", "plot_stderr"),
+        ("plot_acorr", "resid"),
+        ("plot_forecast", "plot_stderr"),
+    ],
+)
+def test_str_plot_flags_deprecated(
+    bivariate_var_result, close_figures, method, flag
+):
+    res = bivariate_var_result
+    obj = res if method in ("plot_acorr", "plot_forecast") else res.irf(3)
+    args = (3,) if method == "plot_forecast" else ()
+    with pytest.warns(FutureWarning, match="of type str is deprecated"):
+        getattr(obj, method)(*args, **{flag: "False"})
+
+
 @pytest.mark.thread_unsafe(reason="uses matplotlib")
 @pytest.mark.matplotlib
 @pytest.mark.parametrize("method", ["plot", "plot_cum_effects"])

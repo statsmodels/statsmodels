@@ -20,7 +20,12 @@ from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.data import PandasData
 import statsmodels.base.wrapper as wrap
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools._validation import dict_like, int_like, string_like
+from statsmodels.tools._validation import (
+    bool_like,
+    dict_like,
+    int_like,
+    string_like,
+)
 from statsmodels.tools.numdiff import approx_hess
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
@@ -353,6 +358,7 @@ class SVAR(tsbase.TimeSeriesModel):
         # A NumPy integer such as int8 keeps its dtype in the lag arithmetic
         # and overflows there
         maxlags = int_like(maxlags, "maxlags", optional=True)
+        override = bool_like(override, "override")
         lags = maxlags
         if ic is not None:
             selections = VAR(self.endog).select_order(maxlags=maxlags, trend=trend)
@@ -1440,6 +1446,7 @@ class SVARResults(SVARProcess, VARResults):
                 FutureWarning,
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
+        cum = bool_like(cum, "cum")
         neqs = self.neqs
         k_ar = self.k_ar
         coefs = self.coefs
