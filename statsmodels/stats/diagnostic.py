@@ -1680,6 +1680,15 @@ def acorr_breusch_godfrey(
     BG adds lags of residual to exog in the design matrix for the auxiliary
     regression with residuals as endog. See [1]_, section 12.7.1.
 
+    The test uses the whitened regressors and residuals, ``wexog`` and
+    ``wresid``, of ``WLS``, ``GLS`` and ``GLSAR`` results.
+
+    .. versionchanged:: 0.16.0
+
+        The data before whitening were used, which ignored the weights of
+        ``WLS``, the ``sigma`` of ``GLS`` and the ``rho`` of ``GLSAR``. The
+        test then rejects too often if there is no autocorrelation.
+
     For ``AutoReg`` and ``ARDL`` results, the design matrix used in estimation,
     which includes the lagged endogenous and exogenous variables and the
     deterministic terms, is used as exog in the auxiliary regression.
@@ -1690,7 +1699,9 @@ def acorr_breusch_godfrey(
       5th edition. (2002).
     """
     result_object = bool_like(result_object, "result_object", optional=True)
-    x = np.asarray(res.resid).squeeze()
+    # the errors of the whitened data have the same variance
+    whitened = hasattr(res, "wresid")
+    x = np.asarray(res.wresid if whitened else res.resid).squeeze()
     if x.ndim != 1:
         raise ValueError(
             "Model resid must be a 1d array. Cannot be used on multivariate models."
@@ -1703,7 +1714,7 @@ def acorr_breusch_godfrey(
         exog_old = res.model._x
         k_constant = res.model.k_constant
     else:
-        exog_old = res.model.exog
+        exog_old = res.model.wexog if whitened else res.model.exog
         k_constant = res.k_constant
     nobs = x.shape[0]
     if nlags is None:

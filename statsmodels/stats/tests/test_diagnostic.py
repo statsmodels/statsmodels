@@ -3392,6 +3392,38 @@ def test_recursive_olsresiduals_errors():
 # Signif. codes:  0`***` 0.001`**` 0.01`*` 0.05`.` 0.1` ` 1
 
 
+@pytest.mark.parametrize("model", ["wls", "gls"])
+def test_acorr_breusch_godfrey_whitened(model):
+    # the weights were ignored
+    rng = np.random.default_rng(987)
+    nobs, nlags = 80, 3
+    exog = add_constant(rng.standard_normal(nobs))
+    sd = np.linspace(0.2, 4, nobs)
+    endog = exog.sum(1) + sd * rng.standard_normal(nobs)
+    if model == "wls":
+        res = WLS(endog, exog, weights=sd**-2).fit()
+    else:
+        res = GLS(endog, exog, sigma=sd**2).fit()
+    lm, pvalue, fvalue, _ = smsdia.acorr_breusch_godfrey(
+        res, nlags=nlags, result_object=False
+    )
+
+    # auxiliary regression of the weighted data
+    wexog = exog / sd[:, None]
+    resid = endog / sd
+    resid = resid - wexog @ np.linalg.lstsq(wexog, resid, rcond=None)[0]
+    lags = np.column_stack(
+        [np.r_[np.zeros(k), resid[:-k]] for k in range(1, nlags + 1)]
+    )
+    aux = np.column_stack([wexog, lags])
+    ssr = np.sum((resid - aux @ np.linalg.lstsq(aux, resid, rcond=None)[0]) ** 2)
+    expected = nobs * (1 - ssr / (resid @ resid))
+    assert_allclose(lm, expected, rtol=1e-8)
+    assert_allclose(pvalue, stats.chi2.sf(expected, nlags), rtol=1e-8)
+    df_denom = nobs - aux.shape[1]
+    assert_allclose(fvalue, (resid @ resid - ssr) / nlags / (ssr / df_denom), rtol=1e-8)
+
+
 @pytest.mark.smoke
 def test_diagnostics_pandas():
     # GH 8879
