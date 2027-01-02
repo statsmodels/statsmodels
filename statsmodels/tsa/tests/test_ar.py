@@ -2232,6 +2232,34 @@ def test_exog_oos_labels_series(option):
     assert_allclose(actual, expected, rtol=1e-12)
 
 
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda res, x: res.predict(exog=x),
+        lambda res, x: res.get_prediction(exog=x).predicted_mean,
+        lambda res, x: res.apply(res.model.data.orig_endog, exog=x).fittedvalues,
+    ],
+    ids=["predict", "get_prediction", "apply"],
+)
+def test_replacement_exog_column_order(call):
+    # The columns of a replacement or new exog were used by position, without
+    # a warning
+    endog, exog, _ = _ar_label_data()
+    res = AutoReg(endog, 2, exog=exog).fit()
+    new = exog + np.random.default_rng(0).standard_normal(exog.shape)
+    reordered = new[["b", "a"]]
+    positional = call(res, reordered.set_axis(["a", "b"], axis=1))
+    with pytest.warns(LabelMatchingWarning) as record:
+        actual = call(res, reordered)
+    _check_label_warnings(record)
+    assert_allclose(actual, positional, rtol=1e-12)
+    expected = call(res, new)
+    with option_context("future.match_labels", True):
+        actual = call(res, reordered)
+    assert_allclose(actual, expected, rtol=1e-12)
+    assert not np.allclose(positional, expected, equal_nan=True)
+
+
 @pytest.mark.parametrize("trend", ["n", "c"])
 def test_rsquared_zero_total_sum_of_squares(trend):
     exog = np.random.default_rng(0).normal(size=(20, 1))
