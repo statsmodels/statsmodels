@@ -1,0 +1,3 @@
+- ``test_causality`` and ``test_inst_causality`` of a VAR raise a
+  ``ValueError`` if there is nothing to test; they reported a rejection with a
+  nan p-value. :pr:`13187`
