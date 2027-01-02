@@ -463,6 +463,11 @@ class ExponentialSmoothing(TimeSeriesModel):
 
             .. versionchanged:: 0.16.0
 
+               A "smoothing_trend", "smoothing_seasonal" or "damping_trend"
+               outside [0, 1] raises a ValueError, as in `fit`.
+
+            .. versionchanged:: 0.16.0
+
                A fit with a fixed ``initial_seasonal.<j>`` no longer changes
                the initial values stored on the model. It previously did,
                which changed the results of later fits of the same model.
@@ -549,6 +554,10 @@ class ExponentialSmoothing(TimeSeriesModel):
             gamma = values.get("smoothing_seasonal", 0.0)
             if gamma > 1 - alpha:
                 raise ValueError("smoothing_seasonal must be <= 1 - smoothing_level")
+        for name in ("smoothing_trend", "smoothing_seasonal", "damping_trend"):
+            value = values.get(name)
+            if value is not None and (value < 0 or value > 1):
+                raise ValueError(f"{name} must be in [0, 1], got {value}")
 
         try:
             self._fixed_parameters = values
@@ -1188,6 +1197,12 @@ class ExponentialSmoothing(TimeSeriesModel):
         damping_trend : float, optional
             The phi value of the damped method, if the value is
             set then this value will be used as the value.
+
+            .. deprecated:: 0.16.0
+
+               A `smoothing_trend`, `smoothing_seasonal` or `damping_trend`
+               for a component that the model does not have is ignored, with
+               a FutureWarning. It will raise a ValueError in 0.18.
         optimized : bool, optional
             Estimate model parameters by maximizing the log-likelihood.
 
@@ -1281,6 +1296,24 @@ class ExponentialSmoothing(TimeSeriesModel):
         beta = float_like(smoothing_trend, "smoothing_trend", True)
         gamma = float_like(smoothing_seasonal, "smoothing_seasonal", True)
         phi = float_like(damping_trend, "damping_trend", True)
+        optimized = bool_like(optimized, "optimized")
+        remove_bias = bool_like(remove_bias, "remove_bias")
+        use_brute = bool_like(use_brute, "use_brute")
+        for name, value, used in (
+            ("smoothing_trend", beta, self.has_trend),
+            ("smoothing_seasonal", gamma, self.has_seasonal),
+            ("damping_trend", phi, self.damped_trend),
+        ):
+            # A damping_trend of 1 does not damp, and so is not ignored
+            unused = not (used or value is None or np.isnan(value))
+            if unused and not (name == "damping_trend" and value == 1):
+                warnings.warn(
+                    f"{name} is ignored since the model does not have this "
+                    "component. This is deprecated and will raise a ValueError "
+                    "in statsmodels 0.18.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
         for name, value in (
             ("smoothing_level", alpha),
             ("smoothing_trend", beta),
@@ -1457,6 +1490,7 @@ class ExponentialSmoothing(TimeSeriesModel):
         seasonal component is added the initialization adapts to account for
         the modified structure.
         """
+        force = bool_like(force, "force")
         if not force:
             return (
                 self._initial_level,
@@ -1968,7 +2002,7 @@ class Holt(ExponentialSmoothing):
         *,
         restrict_trend=True,
     ):
-        trend = "mul" if exponential else "add"
+        trend = "mul" if bool_like(exponential, "exponential") else "add"
         super().__init__(
             endog,
             trend=trend,

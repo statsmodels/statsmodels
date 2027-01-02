@@ -731,6 +731,49 @@ def test_invalid_method_message(method, error, match):
         ThetaModel(y, period=12, method=method)
 
 
+def test_theta_nan_raises(seasonal_y):
+    # nan was accepted and read as an infinite theta
+    res = ThetaModel(seasonal_y, period=PERIOD).fit()
+    for method in (res.forecast, res.prediction_intervals):
+        with pytest.raises(ValueError, match="theta must be"):
+            method(3, theta=np.nan)
+
+
+@pytest.mark.parametrize("alpha", [-0.1, 1.5, np.nan])
+def test_prediction_intervals_invalid_alpha(seasonal_y, alpha):
+    # These gave nan or a lower limit above the upper limit
+    res = ThetaModel(seasonal_y, period=PERIOD).fit()
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        res.prediction_intervals(3, alpha=alpha)
+
+
+@pytest.mark.parametrize("alpha", [0, 1])
+def test_prediction_intervals_alpha_limits_deprecated(seasonal_y, alpha):
+    res = ThetaModel(seasonal_y, period=PERIOD).fit()
+    with pytest.warns(FutureWarning, match="alpha equal to 0 or 1"):
+        interval = res.prediction_intervals(3, alpha=alpha)
+    width = interval.upper - interval.lower
+    assert np.all(np.isposinf(width) if alpha == 0 else width == 0)
+
+
+def test_use_mle_not_bool_warns(seasonal_y):
+    # A non-empty string is still read as True
+    mod = ThetaModel(seasonal_y, period=PERIOD)
+    with pytest.warns(FutureWarning, match="use_mle"):
+        res = mod.fit(use_mle="False")
+    assert_allclose(res.params, mod.fit(use_mle=True).params, rtol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_plot_predict_in_sample_not_bool_warns(seasonal_y, close_figures):
+    # A non-empty string is still read as True
+    res = ThetaModel(seasonal_y, period=PERIOD).fit()
+    with pytest.warns(FutureWarning, match="in_sample"):
+        fig = res.plot_predict(3, in_sample="no")
+    assert len(fig.axes[0].get_lines()) == 2
+
+
 @pytest.mark.parametrize("use_mle", [False, True])
 def test_summary_parameter_table(use_mle):
     # Each estimate is in the row of its own parameter (0.15.0 showed the

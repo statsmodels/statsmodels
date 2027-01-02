@@ -42,6 +42,11 @@ class ExponentialSmoothing(MLEModel):
         Whether or not to include a trend component. Default is False.
     damped_trend : bool, optional
         Whether or not an included trend component is damped. Default is False.
+
+        .. versionchanged:: 0.16.0
+
+           True without a trend raises a ValueError. A seasonal model was
+           then estimated wrongly.
     seasonal : int, optional
         The number of periods in a complete seasonal cycle for seasonal
         (Holt-Winters) models. For example, 4 for quarterly data with an
@@ -178,6 +183,9 @@ class ExponentialSmoothing(MLEModel):
         # Validation
         if self.seasonal_periods == 1:
             raise ValueError("Cannot have a seasonal period of 1.")
+
+        if self.damped_trend and not self.trend:
+            raise ValueError("Can only dampen the trend component")
 
         if self.seasonal and self.seasonal_periods is None:
             raise NotImplementedError("Unable to detect season automatically;"

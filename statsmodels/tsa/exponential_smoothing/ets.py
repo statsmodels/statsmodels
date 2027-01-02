@@ -155,6 +155,7 @@ from scipy.stats import norm, rv_continuous, rv_discrete
 from scipy.stats.distributions import rv_frozen
 
 from statsmodels.base.covtype import _stacklevel_outside_statsmodels, descriptions
+from statsmodels.base.model import _conf_int_alpha
 import statsmodels.base.wrapper as wrap
 from statsmodels.iolib.summary import forg
 from statsmodels.iolib.table import SimpleTable
@@ -163,6 +164,7 @@ from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
+    float_like,
     int_like,
     is_bool_like,
     is_int_like,
@@ -1013,6 +1015,11 @@ class ETSModel(base.StateSpaceMLEModel):
         # which is one. The smoothers take float64 or complex128 (complex step
         # derivatives) in native byte order.
         dtype = np.result_type(np.asarray(params).dtype, np.float64)
+        if len(params) != self.k_params:
+            raise ValueError(
+                f"params must have {self.k_params} elements, one for each of "
+                f"param_names, not {len(params)}"
+            )
         internal = np.zeros(self._k_params_internal, dtype=dtype)
         for i, name in enumerate(self.param_names):
             internal_idx = self._internal_params_index[name]
@@ -1381,6 +1388,7 @@ class ETSModel(base.StateSpaceMLEModel):
 
            Added the argument `method`.
         """
+        return_params = bool_like(return_params, "return_params")
         param_index = self._check_param_index(param_index, not return_params)
         method = string_like(method, "method", options=_FIT_METHODS)
 
@@ -1820,6 +1828,12 @@ class ETSModel(base.StateSpaceMLEModel):
         ----------
         params : array_like
             Model parameters
+
+            .. versionchanged:: 0.16.0
+
+               Parameters with more elements than `param_names` raise a
+               ValueError, also in `loglike`, `score`, `hessian` and `fit`.
+               The extra ones were ignored.
         return_raw : bool, optional
             Whether to return only the state space results or the full results
             object. Default is ``False``.
@@ -1846,6 +1860,7 @@ class ETSModel(base.StateSpaceMLEModel):
             object. Otherwise a tuple of arrays or pandas objects, depending on
             the format of the endog data.
         """
+        return_raw = bool_like(return_raw, "return_raw")
         param_index = self._check_param_index(param_index, not return_raw)
         params = np.asarray(params)
         results = self._smooth(params)
@@ -3295,8 +3310,18 @@ class PredictionResults:
         Parameters
         ----------
         alpha : float, optional
-            The significance level for the prediction interval. Default is
-            0.05, that is, a 95% prediction interval.
+            The significance level for the prediction interval, in (0, 1).
+            Default is 0.05, that is, a 95% prediction interval.
+
+            .. versionchanged:: 0.16.0
+
+               A value outside [0, 1] raises a ValueError. It gave intervals
+               of nan or with the limits in the wrong order.
+
+            .. deprecated:: 0.16.0
+
+               0, 1 and, for the "exact" method, an array with a level for
+               each prediction are deprecated and will raise in 0.18.
 
         Returns
         -------
@@ -3307,6 +3332,10 @@ class PredictionResults:
             object, otherwise an ndarray.
         """
 
+        if self.method == "simulated":
+            # the quantiles of the simulated paths take one level
+            alpha = float_like(alpha, "alpha")
+        alpha = _conf_int_alpha(alpha, np.sqrt(self.forecast_variance))
         if self.method == "simulated":
             simulated_upper_pi = np.quantile(
                 self.simulation_results, 1 - alpha / 2, axis=1

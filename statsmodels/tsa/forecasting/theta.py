@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
+from statsmodels.base.model import _conf_int_alpha
 from statsmodels.iolib.summary import Summary
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.tools._validation import (
@@ -251,6 +252,11 @@ class ThetaModel:
             a drift.  If False (the default), estimates parameters using OLS
             of a constant and a time-trend and by fitting a SES to the model
             data.
+
+            .. deprecated:: 0.16.0
+
+               A value that is not a bool, None or the integer 0 or 1 gives a
+               FutureWarning and will raise a TypeError in 0.18.
         disp : bool, optional
             Display iterative output from fitting the model.
 
@@ -280,6 +286,7 @@ class ThetaModel:
 
            \tilde{X}_{t+1} = \alpha X_{t} + (1-\alpha)\tilde{X}_{t}
         """
+        use_mle = bool_like(use_mle, "use_mle")
         if self._deseasonalize and self._use_test:
             self._test_seasonality()
         y, seasonal = self._deseasonalize_data()
@@ -468,7 +475,7 @@ class ThetaModelResults:
         if steps < 1:
             raise ValueError("steps must be a positive integer")
         theta = float_like(theta, "theta")
-        if theta < 1:
+        if not theta >= 1:
             raise ValueError("theta must be a float >= 1")
         thresh = 4.0 / np.finfo(np.double).eps
         trend_weight = (theta - 1) / theta if theta < thresh else 1.0
@@ -629,7 +636,17 @@ class ThetaModelResults:
             The theta value to use when computing the weight to combine
             the trend and the SES forecasts. Must be at least 1.
         alpha : float, optional
-            Significance level for the confidence intervals.
+            Significance level for the confidence intervals, in (0, 1).
+
+            .. versionchanged:: 0.16.0
+
+               A value outside [0, 1] raises a ValueError. It gave intervals
+               of nan or with the limits in the wrong order.
+
+            .. deprecated:: 0.16.0
+
+               0, 1 and an array with a level for each step are deprecated and
+               will raise in 0.18.
 
         Returns
         -------
@@ -665,6 +682,7 @@ class ThetaModelResults:
         if self._seasonal.size and self.model.method.startswith("mul"):
             locs = (self._nobs + np.arange(steps)) % self._seasonal.size
             sigma_h *= self._seasonal[locs]
+        alpha = _conf_int_alpha(alpha, sigma_h)
         quantile = stats.norm.ppf(alpha / 2)
         predictions = self.forecast(steps, theta)
         return pd.DataFrame(
@@ -701,6 +719,11 @@ class ThetaModelResults:
         in_sample : bool, optional
             Flag indicating whether to include the in-sample period in the
             plot.
+
+            .. deprecated:: 0.16.0
+
+               A value that is not a bool, None or the integer 0 or 1 gives a
+               FutureWarning and will raise a TypeError in 0.18.
         fig : Figure, optional
             An existing figure handle. If not provided, a new figure is
             created.
@@ -737,6 +760,7 @@ class ThetaModelResults:
         """
         from statsmodels.graphics.utils import _import_mpl, create_mpl_fig
 
+        in_sample = bool_like(in_sample, "in_sample")
         _import_mpl()
         fig = create_mpl_fig(fig, figsize)
         assert fig is not None
