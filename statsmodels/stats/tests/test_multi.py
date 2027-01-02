@@ -8,8 +8,7 @@ are tested against R:multtest
 
 'hommel' is tested against R stats p_adjust (not available in multtest
 
-'fdr_gbs', 'fdr_2sbky' I did not find them in R, currently tested for
-    consistency only
+'fdr_gbs' is tested against R:mutoss
 
 """
 
@@ -17,6 +16,7 @@ from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 from fractions import Fraction
 from math import inf
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -674,6 +674,31 @@ def test_fdr_twostage_iterated(maxiter, method):
     assert_allclose(res[1], pvals_corr, rtol=1e-12)
 
 
+@pytest.mark.parametrize("maxiter", [-1, None, True, 2, 3])
+@pytest.mark.parametrize("method, fact", [("bky", 1.05), ("bh", 1.0)])
+def test_fdr_twostage_iterated_all_rejected(method, fact, maxiter):
+    # The first stage rejects 19 hypotheses, so that one true hypothesis is
+    # estimated, and the second stage rejects all 20. The iteration ran one
+    # more stage, without true hypotheses, and all corrected p-values were 0.
+    pvals = np.r_[np.linspace(1e-5, 2e-3, 19), 0.6]
+    alpha = 0.05
+    reject, pvals_corr, m0, alpha_stages = fdrcorrection_twostage(
+        pvals, alpha=alpha, method=method, maxiter=maxiter
+    )
+    assert reject.all()
+    assert m0 == 0
+    alpha_prime = alpha / fact
+    assert_allclose(alpha_stages, [alpha_prime, alpha_prime * 20], rtol=1e-12)
+    # R: p.adjust(p, "BH") * 1 / 20 for the first, 19th and 20th p-value,
+    # the same as multtest::mt.rawp2adjp(p, proc="TSBH", alpha=0.05).
+    # "bky" has the additional factor 1 + alpha.
+    expected = np.array([1e-5, 1.052631578947e-4, 0.03]) * fact
+    assert_allclose(pvals_corr[[0, 18, 19]], expected, rtol=1e-10)
+    res = multipletests(pvals, alpha=alpha, method=f"fdr_ts{method}", maxiter=maxiter)
+    assert res[0].all()
+    assert_allclose(res[1], pvals_corr, rtol=1e-12)
+
+
 def test_fdr_twostage_iter_removed():
     with pytest.raises(TypeError, match="iter keyword is not longer allowed"):
         fdrcorrection_twostage(np.array([0.01, 0.2]), iter=True)
@@ -800,6 +825,61 @@ def test_local_fdr_null_pdf():
     keep = (fdr < 1) & (fdr * ratio < 1) & (fdr > 0)
     assert keep.sum() > 200
     assert_allclose(fdr_shift[keep], fdr[keep] * ratio[keep], rtol=1e-10)
+
+
+# R locfdr and mgcv, see results/generate_results_multitest.R
+@pytest.mark.parametrize(
+    "deg, nbins, alpha", [(7, 30, 0), (5, 30, 0), (7, 60, 0), (7, 30, 0.1), (7, 30, 1)]
+)
+def test_local_fdr_density_r(deg, nbins, alpha):
+    results = Path(__file__).parent / "results"
+    zscores = pd.read_csv(results / "local_fdr_zscores.csv")["z"].to_numpy()
+    res = pd.read_csv(results / "local_fdr_density_r.csv")
+    res = res[(res["deg"] == deg) & (res["nbins"] == nbins) & (res["alpha"] == alpha)]
+    assert len(res) == nbins - 1
+
+    fdr = local_fdr(zscores, null_proportion=0.5, deg=deg, nbins=nbins, alpha=alpha)
+    # not clipped, so that this is the estimated marginal density
+    assert fdr.max() < 1
+    density = 0.5 * norm.pdf(zscores) / fdr
+    # R has the density at the bin centers. Its logarithm is a polynomial of
+    # degree deg, which the values at the z-scores determine.
+    z, idx = np.unique(zscores, return_index=True)
+    log_density = np.polynomial.Polynomial.fit(z, np.log(density[idx]), deg)
+    # the iterations of the regularized fit stop earlier
+    rtol = 1e-7 if alpha == 0 else 2e-5
+    assert_allclose(np.exp(log_density(res["x"])), res["f"], rtol=rtol)
+
+
+@pytest.mark.parametrize(
+    "bounds, estimate, expected",
+    [
+        # mean, sd and null proportion, R locfdr locmle
+        ((-1, 1), "msp", [0.08302963481143821, 0.96382250389285895, 0.81577446360129147]),
+        ((-1, 1.5), "msp", [0.06447704889359272, 0.90500442019906380, 0.77982901429084006]),
+        # locfdr has no restricted estimates, these maximize the same likelihood
+        # with nlminb of R
+        ((-1, 1), "ms", [0.1395651391590375, 1.2500835267597128, 1]),
+        ((-1, 1), "mp", [0.08844782045312705, 1, 0.83725150290200667]),
+        ((-1, 1), "sp", [0, 0.9674161435600012, 0.8157834198632418]),
+        ((-1, 1), "m", [0.4421777090676653, 1, 1]),
+        ((-1, 1), "s", [0, 1.257890152819023, 1]),
+        ((-1, 1), "p", [0, 1, 0.8349333750551717]),
+    ],
+)
+def test_null_distribution_r(bounds, estimate, expected):
+    # see results/generate_results_multitest.R
+    path = Path(__file__).parent / "results" / "local_fdr_zscores.csv"
+    res = NullDistribution(
+        pd.read_csv(path)["z"],
+        *bounds,
+        estimate_mean="m" in estimate,
+        estimate_scale="s" in estimate,
+        estimate_null_proportion="p" in estimate,
+    )
+    # Nelder-Mead stops when the parameters change by less than 1e-4
+    actual = [res.mean, res.sd, res.null_proportion]
+    assert_allclose(actual, expected, rtol=0, atol=5e-5)
 
 
 def test_null_distribution():
@@ -1050,6 +1130,35 @@ def test_multitest_alpha_range():
     assert fdrcorrection(pvals, alpha=1.0)[0].all()
 
 
+def test_fdrcorrection_alpha_zero_deprecated():
+    pvals = np.array([0.001, 0.0, 0.04])
+    with pytest.warns(FutureWarning, match="alpha=0 in fdrcorrection"):
+        reject, corrected = fdrcorrection(pvals, alpha=0)
+    assert_equal(reject, [False, True, False])
+    assert_allclose(corrected, [0.0015, 0.0, 0.04], rtol=1e-12)
+
+
+@pytest.mark.parametrize("method", ["hs", "b", "fdr_bh", "fdr_tsbh"])
+def test_multipletests_pvalues_above_one_by_rounding(method):
+    # exact tests, such as etest_poisson_2indep, can return 1 + 4e-12
+    pvals = np.array([0.001, 0.02, 1 + 4e-12, 1.0000000000000044])
+    original = pvals.copy()
+    res = multipletests(pvals, method=method)
+    expected = multipletests(np.array([0.001, 0.02, 1.0, 1.0]), method=method)
+    assert_equal(res[0], expected[0])
+    assert_allclose(res[1], expected[1], rtol=1e-13)
+    assert_equal(pvals, original)
+    with pytest.raises(ValueError, match="p-values must be in the range"):
+        multipletests([0.001, 1 + 1e-6], method=method)
+
+
+def test_local_fdr_deg_bool_deprecated():
+    zscores = np.random.default_rng(1).standard_normal(200)
+    with pytest.warns(FutureWarning, match="deg of type bool"):
+        fdr = local_fdr(zscores, deg=True)
+    assert_allclose(fdr, local_fdr(zscores, deg=1), rtol=1e-12)
+
+
 def test_local_fdr_param_validation():
     # a non-positive deg used to leak a bare numpy error from the density
     # fit, and a degenerate nbins crashed inside numpy's histogram
@@ -1083,6 +1192,22 @@ def test_sidak_tiny_alpha(method, expected):
     assert_equal(reject, expected)
     assert_equal(reject, p_corrected <= alpha)
     assert_allclose(alpha_sidak, alpha / 3, rtol=1e-15, atol=0)
+
+
+def test_fdr_gbs_r():
+    # R mutoss multiple.down, see results/generate_results_multitest.R
+    expected = np.ones(10)
+    expected[5:] = [
+        0.2582519823821531890,
+        0.0005236842002860597,
+        0.0405754163069852458,
+        0.0012666792288569052,
+        0.0405754163069852458,
+    ]
+    pvals_corrected = multipletests(pval0, method="fdr_gbs")[1]
+    assert_allclose(pvals_corrected, expected, rtol=1e-12)
+    for alpha, n_reject in [(0.01, 2), (0.03, 2), (0.05, 4), (0.1, 4), (0.4, 5)]:
+        assert multipletests(pval0, alpha, method="fdr_gbs")[0].sum() == n_reject
 
 
 def _fdr_gbs_fraction_oracle(pvals, alpha):

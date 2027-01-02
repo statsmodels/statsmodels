@@ -1,5 +1,6 @@
 from statsmodels.compat.pandas import PD_LT_3, PD_LT_3_1_0
 
+from collections import UserDict
 import copy
 import itertools
 from pathlib import Path
@@ -13,6 +14,7 @@ import pytest
 from scipy import stats
 
 import statsmodels.api as sm
+from statsmodels.duration.hazard_regression import PHReg
 from statsmodels.imputation import mice
 from statsmodels.imputation.tests.results import results_barnard_rubin
 from statsmodels.nonparametric.smoothers_lowess import lowess
@@ -252,6 +254,20 @@ class TestMICEData:
         with pytest.raises(ValueError, match=match):
             imp_data.set_imputer("x1", perturbation_method=method)
         assert imp_data.perturbation_method["x1"] == "gaussian"
+
+    def test_unknown_perturbation_method_not_imputed(self):
+        # The method of a variable without missing values is never used
+        df = gendat()
+        df["x3"] = df["x3"].fillna(0.0)
+        expected = mice.MICEData(df, rng=np.random.default_rng(9))
+        expected.update_all(2)
+        imp_data = mice.MICEData(df, rng=np.random.default_rng(9))
+        with pytest.warns(FutureWarning, match="no missing values") as record:
+            imp_data.set_imputer("x3", perturbation_method="none")
+        assert record[0].filename == __file__
+        assert imp_data.perturbation_method["x3"] == "gaussian"
+        imp_data.update_all(2)
+        pd.testing.assert_frame_equal(imp_data.data, expected.data)
 
     @pytest.mark.parametrize(
         "default, method",
@@ -854,6 +870,26 @@ class TestMICEData:
             assert isinstance(patch, Polygon)
             assert len(np.unique(patch.get_xy()[:, 0])) == bins + 1
 
+    @pytest.mark.thread_unsafe(reason="Uses matplotlib")
+    @pytest.mark.matplotlib
+    @pytest.mark.parametrize(
+        "name", ["imp_hist_args", "obs_hist_args", "all_hist_args"]
+    )
+    def test_plot_imputed_hist_args_mapping_deprecated(self, name, close_figures):
+        imp_data = mice.MICEData(gendat(), rng=np.random.default_rng(15))
+        imp_data.update_all()
+        position = ["imp_hist_args", "obs_hist_args", "all_hist_args"].index(name)
+        args = UserDict(bins=7)
+        fig, ax = plt.subplots()
+        with pytest.warns(FutureWarning, match=f"{name} that is a Mapping") as rec:
+            imp_data.plot_imputed_hist("x1", ax=ax, **{name: args})
+        assert rec[0].filename == __file__
+        assert dict(args) == {"bins": 7}
+        _, ax2 = plt.subplots()
+        imp_data.plot_imputed_hist("x1", ax=ax2, **{name: {"bins": 7}})
+        patch, expected = ax.patches[position], ax2.patches[position]
+        assert_allclose(patch.get_xy(), expected.get_xy(), rtol=1e-12)
+
     def test_plot_imputed_hist_args_invalid(self):
         imp_data = mice.MICEData(gendat(), rng=np.random.default_rng(15))
         with pytest.raises(TypeError, match="obs_hist_args must be a dict"):
@@ -1091,7 +1127,7 @@ class TestMICE:
         dfcom = "57" if complete_df else "inf"
         datasets = results_barnard_rubin.imputed_datasets()
         r = _pooled_ols(datasets, use_t=True, complete_df=complete_df)
-        t = r.t_test(hypothesis)
+        t = r.t_test(hypothesis, future_shape=True)
         assert t.distribution == "t"
         assert_allclose(t.effect, [expected["effect"]], rtol=1e-10)
         assert_allclose(t.sd, [expected["sd"]], rtol=1e-10)
@@ -1181,8 +1217,8 @@ class TestMICE:
         assert_allclose(t.pvalue, r.pvalues, rtol=1e-12)
         z = expected["tvalue"]
         for t in (
-            r.t_test("Intercept - x1 = 1"),
-            r_t.t_test("Intercept - x1 = 1", use_t=False),
+            r.t_test("Intercept - x1 = 1", future_shape=True),
+            r_t.t_test("Intercept - x1 = 1", use_t=False, future_shape=True),
         ):
             assert t.distribution == "norm"
             assert_allclose(t.effect, [expected["effect"]], rtol=1e-10)
@@ -1203,6 +1239,28 @@ class TestMICE:
             assert w.df_denom == 2
             assert_allclose(w.pvalue, stats.chi2.sf(stat, 2), rtol=1e-9)
 
+    @pytest.mark.parametrize("use_t", [True, False])
+    def test_MICE_tests_flat(self, use_t):
+        # the shapes of 0.15 by default, with a warning
+        datasets = results_barnard_rubin.imputed_datasets()
+        r = _pooled_ols(datasets, use_t=use_t)
+        with pytest.warns(FutureWarning, match="t_test with a single") as record:
+            old = r.t_test("x1 = 0")
+        assert record[0].filename == __file__
+        new = r.t_test("x1 = 0", future_shape=True)
+        assert old.sd.shape == old.tvalue.shape == (1, 1)
+        assert new.sd.shape == new.tvalue.shape == (1,)
+        assert old.pvalue.shape == ()
+        assert new.pvalue.shape == (1,)
+        assert_allclose(old.pvalue, new.pvalue[0], rtol=1e-12)
+        with pytest.warns(FutureWarning, match="wald_test with scalar=False"):
+            old = r.wald_test("x1 = 0", scalar=False)
+        new = r.wald_test("x1 = 0", scalar=False, future_shape=True)
+        assert old.statistic.shape == (1, 1)
+        assert new.statistic.shape == (1,)
+        assert old.pvalue.shape == ()
+        assert_allclose(old.statistic, [new.statistic], rtol=1e-12)
+
     def test_MICE_wald_test_options(self):
         # cov_p, invcov, df_constraints and scalar with the chi-square
         # distribution, cov_p of t_test with the normal distribution
@@ -1221,10 +1279,10 @@ class TestMICE:
         assert_allclose(w.pvalue, stats.chi2.sf(stat, 3), rtol=1e-9)
         assert isinstance(r.wald_test(r_matrix).statistic, float)
         assert isinstance(r.wald_test(r_matrix, use_f=True).fvalue, float)
-        w = r.wald_test(r_matrix, scalar=False)
+        w = r.wald_test(r_matrix, scalar=False, future_shape=True)
         assert w.statistic.shape == w.pvalue.shape == (1,)
         assert_allclose(w.statistic, [stat], rtol=1e-10)
-        w = r.wald_test(r_matrix, use_f=True, scalar=False)
+        w = r.wald_test(r_matrix, use_f=True, scalar=False, future_shape=True)
         assert w.fvalue.shape == w.pvalue.shape == (1,)
         assert_allclose(w.fvalue, [res.d1["x1 = 0, x2 = 0"]["F"]], rtol=1e-10)
         t = r.t_test(r_matrix, cov_p=2 * cov)
@@ -1279,7 +1337,7 @@ class TestMICE:
         df_obs = 198 / 200 * 197 * (1 - lam)
         df = df_old * df_obs / (df_old + df_obs)
         pvalue = 2 * stats.t.sf(abs(r.tvalues[2]), df)
-        t = r.t_test("x2 = 0", use_t=True)
+        t = r.t_test("x2 = 0", use_t=True, future_shape=True)
         assert_allclose(t.df_denom, [df], rtol=1e-10)
         assert_allclose(t.pvalue, pvalue, rtol=1e-10)
         f = r.f_test("x2 = 0")
@@ -1574,3 +1632,186 @@ def test_k_pmm_numpy_int_scalar(int_type):
     imp = mice.MICEData(df, k_pmm=int_type(5), rng=np.random.default_rng(11))
     imp.update_all(2)
     assert_allclose(imp.data, expected.data, rtol=1e-12)
+
+
+@pytest.fixture(scope="module")
+def r_imputation():
+    # Written by results/generate_results_imputation.R
+    path = Path(__file__).parent / "results"
+    res = pd.read_csv(path / "imputation_r.csv")
+    res = {name: g["value"].to_numpy() for name, g in res.groupby("name")}
+    return pd.read_csv(path / "imputation_data.csv"), res
+
+
+class FixedDraws:
+    """
+    A random generator without randomness
+
+    The parameters are not perturbed, or are fit to the given rows, and the
+    donor at the given position is used.
+    """
+
+    def __init__(self, donor=0, rows=None):
+        self.donor = donor
+        self.rows = rows
+
+    def multivariate_normal(self, mean, cov):
+        return np.asarray(mean)
+
+    def integers(self, low, high, size=None):
+        if self.rows is not None:
+            return self.rows
+        return np.full(size, self.donor)
+
+
+def _donor_pools(imp_data, vname, k_pmm):
+    # The sorted donors of each missing value, one column for each value
+    imp_data.rng = FixedDraws()
+    imp_data.perturb_params(vname)
+    before = imp_data.data.copy()
+    donors = []
+    for donor in range(k_pmm):
+        imp_data.rng = FixedDraws(donor=donor)
+        imp_data.impute(vname)
+        donors.append(imp_data.data[vname].to_numpy()[imp_data.ix_miss[vname]])
+        imp_data.data = before.copy()
+    return np.sort(donors, axis=0)
+
+
+def test_pmm_ols_r(r_imputation):
+    # R mice: the imputation model, and the donors that matchindex draws from
+    data, res = r_imputation
+    data = data[["y", "x1", "x2", "b", "time", "status"]]
+    imp_data = mice.MICEData(data, k_pmm=5)
+    donors = _donor_pools(imp_data, "x1", 5)
+    fit = imp_data.results["x1"]
+    assert_allclose(fit.params, res["ols_params"], rtol=1e-10)
+    assert_allclose(np.ravel(fit.cov_params()), res["ols_cov"], rtol=1e-10)
+    assert_allclose(donors.ravel(order="F"), res["ols_donors"], rtol=1e-12)
+
+    imp_data = mice.MICEData(data, k_pmm=1)
+    donors = _donor_pools(imp_data, "x1", 1)
+    assert_allclose(donors[0], res["ols_match"], rtol=1e-12)
+
+
+def test_perturb_gaussian_norm_draw_r(r_imputation):
+    # mice::norm.draw also draws the residual variance, from its scaled inverse
+    # chi-square posterior with mean s2 * df / (df - 2). statsmodels keeps it at
+    # s2, so that its covariance is smaller by this factor. The R moments are
+    # from 1e5 draws, with a standard error of about 0.003 for the mean, in
+    # standard deviations, and 0.0045 for the scaled covariances.
+    data, res = r_imputation
+    imp_data = mice.MICEData(data[["y", "x1", "x2", "b", "time", "status"]])
+    imp_data.perturb_params("x1")
+    fit = imp_data.results["x1"]
+    draw_cov = res["draw_cov"].reshape(6, 6)
+    sd = np.sqrt(np.diag(draw_cov))
+    assert_allclose((fit.params - res["draw_mean"]) / sd, np.zeros(6), atol=0.015)
+    factor = fit.df_resid / (fit.df_resid - 2)
+    scale = np.outer(sd, sd)
+    cov = np.asarray(fit.cov_params())
+    assert_allclose(cov * factor / scale, draw_cov / scale, rtol=0, atol=0.015)
+
+
+@pytest.mark.parametrize("regularized", [False, True])
+def test_perturb_boot_r(r_imputation, regularized):
+    # The fit to the same resample of the observed rows by the estimator that
+    # mice.impute.norm.boot uses, and by glmnet, which does not penalize the
+    # intercept
+    data, res = r_imputation
+    data = data[["y", "x1", "x2", "b", "time", "status"]]
+    imp_data = mice.MICEData(data, perturbation_method="boot")
+    if regularized:
+        kwds = {"alpha": np.r_[0, np.full(5, 0.1)], "L1_wt": 1, "maxiter": 1000}
+        imp_data.set_imputer("x1", regularized=True, fit_kwds=kwds)
+    nobs = data["x1"].notna().sum()
+    imp_data.rng = FixedDraws(rows=7 * np.arange(nobs) // 2 % nobs)
+    imp_data.perturb_params("x1")
+    expected = res["lasso_params" if regularized else "boot_params"]
+    assert_allclose(imp_data.params["x1"], expected, rtol=1e-8, atol=1e-12)
+
+
+def test_pmm_glm_r(r_imputation):
+    # R glm for the model, and matching on its predicted probabilities. The
+    # donors are zeros and ones, so the number of ones is compared.
+    data, res = r_imputation
+    imp_data = mice.MICEData(data[["y", "x1", "x2", "bmis"]])
+    imp_data.set_imputer(
+        "bmis",
+        model_class=sm.GLM,
+        init_kwds={"family": sm.families.Binomial()},
+        fit_kwds={"tol": 1e-14},
+        k_pmm=5,
+    )
+    donors = _donor_pools(imp_data, "bmis", 5)
+    fit = imp_data.results["bmis"]
+    assert_allclose(fit.params, res["glm_params"], rtol=1e-8)
+    assert_allclose(np.ravel(fit.cov_params()), res["glm_cov"], rtol=1e-8)
+    assert_allclose(donors.sum(0), res["glm_ones"], rtol=1e-12)
+
+
+def test_pmm_phreg_r(r_imputation):
+    # R survival::coxph for the model, and matching on its log hazard ratios
+    data, res = r_imputation
+    imp_data = mice.MICEData(data[["y", "x1", "x2", "tmis", "status"]])
+    imp_data.set_imputer(
+        "tmis",
+        formula="0 + y + x1 + x2",
+        model_class=PHReg,
+        init_kwds={"status": mice.PatsyFormula("status")},
+        k_pmm=5,
+    )
+    donors = _donor_pools(imp_data, "tmis", 5)
+    fit = imp_data.results["tmis"]
+    assert_allclose(fit.params, res["ph_params"], rtol=1e-8)
+    assert_allclose(np.ravel(fit.cov_params()), res["ph_cov"], rtol=1e-8)
+    assert_allclose(donors.ravel(order="F"), res["ph_donors"], rtol=1e-12)
+
+
+@pytest.mark.parametrize("model", ["glm", "ph"])
+def test_combine_glm_phreg_r(r_imputation, model):
+    # mice::pool of the fits to the data of results_barnard_rubin. The degrees
+    # of freedom with complete data are n - p for both models; mice uses the
+    # number of events less p for coxph unless dfcom is given, as it was here.
+    _, res = r_imputation
+    fits = []
+    for data in results_barnard_rubin.imputed_datasets():
+        exog = data[["x1", "x2"]].to_numpy()
+        endog = data["y"].to_numpy()
+        if model == "glm":
+            family = sm.families.Binomial()
+            mod = sm.GLM((endog > 1) * 1.0, sm.add_constant(exog), family=family)
+            fits.append(mod.fit(tol=1e-14))
+        else:
+            status = np.arange(1, len(endog) + 1) % 4 != 0
+            fits.append(PHReg(np.exp(endog), exog, status=status * 1.0).fit())
+    mi = mice.MICE("y ~ x1 + x2", None, None)
+    mi.results_list = fits
+    mi.endog_names = "y"
+    mi.exog_names = [f"p{i}" for i in range(len(fits[0].params))]
+    r = mi.combine(use_t=True)
+    pooled = [r.params, r.bse, r.tvalues, r.df_resid_inference, r.pvalues]
+    pooled = np.vstack([*pooled, r.conf_int().T])
+    expected = res[f"pool_{model}"].reshape(pooled.shape)
+    # The precision is that of the IRLS iterations of the GLM fits
+    assert_allclose(pooled, expected, rtol=1e-6, atol=1e-8)
+
+
+@pytest.mark.slow
+def test_mice_end_to_end_r(r_imputation):
+    # mice(method="pmm", donors=20, matchtype=2) with 2000 imputations. The
+    # tolerances are about four standard errors of the simulation. mice also
+    # draws the residual variance, which has a small effect in 150 rows.
+    data, res = r_imputation
+    data = data[["y", "x1", "x2", "b", "time", "status"]]
+    imp_data = mice.MICEData(data, rng=np.random.default_rng(7123))
+    mi = mice.MICE("y ~ x1 + x2", sm.OLS, imp_data, n_skip=1)
+    n_imp = 100
+    r = mi.fit(5, n_imp, use_t=False)
+    between = res["mi_between_ols"]
+    within = res["mi_within_ols"]
+    zvalue = (r.params - res["mi_estimate_ols"]) / np.sqrt(between / n_imp)
+    assert_allclose(zvalue, np.zeros(3), atol=5)
+    assert_allclose(r.bse, np.sqrt(within + between), rtol=0.05)
+    lambda_ = (1 + 1 / n_imp) * between / (within + between)
+    assert_allclose(r.lambda_, lambda_, rtol=0, atol=0.1)

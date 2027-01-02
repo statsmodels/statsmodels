@@ -14,6 +14,7 @@ import pandas as pd
 from pandas.api.types import CategoricalDtype, is_numeric_dtype
 from scipy import optimize, stats
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.model import (
     GenericLikelihoodModel,
     GenericLikelihoodModelResults,
@@ -143,6 +144,19 @@ class OrderedModel(GenericLikelihoodModel):
 
     The model will raise a ValueError if a remaining constant is detected.
 
+    .. versionchanged:: 0.16.0
+
+       A ``SpecificationWarning`` is raised if the columns of ``exog`` are
+       linearly dependent, that is, if the design matrix is numerically rank
+       deficient.
+
+    .. versionchanged:: 0.16.0
+
+       The standard errors, also of the marginal effects, are corrected for
+       regressors with large values, for example income in dollars. The
+       numerical derivatives used steps that did not depend on the units of
+       exog.
+
     ``bootstrap`` of the results raises a ValueError if a bootstrap sample does
     not contain all levels of endog, because the thresholds of the levels that
     are not in the sample are not identified.
@@ -216,6 +230,16 @@ class OrderedModel(GenericLikelihoodModel):
             raise ValueError("There should not be a constant in the model")
 
         self._initialize_labels(labels, k_levels=k_levels)
+
+        # GenericLikelihoodModel initializes df_model to rank(exog) - 1, and
+        # to nan without exog.
+        if self.df_model + 1 < self.k_vars:
+            warnings.warn(
+                "The design matrix is numerically rank deficient. Individual "
+                "coefficients and standard errors may be unreliable.",
+                SpecificationWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
         # adjust df
         self.k_extra = self.k_levels - 1
@@ -1152,3 +1176,12 @@ class OrderedResultsWrapper(lm.RegressionResultsWrapper):
 
 
 wrap.populate_wrapper(OrderedResultsWrapper, OrderedResults)
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "LikelihoodModel": "statsmodels.base.model:LikelihoodModel",
+    },
+)

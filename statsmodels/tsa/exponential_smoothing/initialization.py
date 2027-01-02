@@ -126,7 +126,22 @@ def _initialization_heuristic(endog, trend=False, seasonal=False,
 
     Notes
     -----
-    See Section 2.6 of Hyndman et al. [1]_.
+    See Section 2.6 of Hyndman et al. [1]_. The level and trend are those of a
+    line fitted to the first 10 observations, or, with a seasonal component, to
+    the first 10 values of the centered moving average, which starts
+    ``seasonal_periods // 2`` periods after the first observation. A
+    multiplicative trend is the ratio of the first two values of the line, and
+    the level is the first value divided by the trend. If either is not
+    positive, the first two values of the data or of the moving average are
+    used.
+
+    .. versionchanged:: 0.16.0
+
+       With a seasonal component, the level was
+       ``seasonal_periods // 2`` periods of the trend off, since the line was
+       not placed where the moving average starts. A multiplicative trend used
+       the intercept of the line as the level, which can be negative for
+       positive data.
 
     References
     ----------
@@ -196,7 +211,9 @@ def _initialization_heuristic(endog, trend=False, seasonal=False,
         endog = initial_trend.dropna().values
 
     # Trend / Level
-    exog = np.c_[np.ones(10), np.arange(10) + 1]
+    # The moving average that replaces seasonal data starts later than the data
+    start = seasonal_periods // 2 if seasonal else 0
+    exog = np.c_[np.ones(10), np.arange(10) + 1 + start]
     endog = np.atleast_2d(endog).T
     beta = np.squeeze(np.linalg.pinv(exog).dot(endog[:10]))
     initial_level = beta[0]
@@ -205,6 +222,37 @@ def _initialization_heuristic(endog, trend=False, seasonal=False,
     if trend == "add":
         initial_trend = beta[1]
     elif trend == "mul":
-        initial_trend = 1 + beta[1] / beta[0]
+        # Use the first values of the line: its intercept can be negative
+        first = beta[0] + beta[1]
+        initial_trend = 1 + beta[1] / first
+        initial_level = first / initial_trend
+        if initial_level <= 0 or initial_trend <= 0:
+            initial_trend = endog[1, 0] / endog[0, 0]
+            initial_level = endog[0, 0] / initial_trend**start
 
     return initial_level, initial_trend, initial_seasonal
+
+
+def _data_scale(endog):
+    """
+    Scale in which the optimizer sees the initial states
+
+    Parameters
+    ----------
+    endog : ndarray
+        The data of the model.
+
+    Returns
+    -------
+    float
+        The standard deviation of the data around a linear trend, which is
+        proportional to the units of the data and does not depend on their
+        level, or 1 if the data are on a line.
+    """
+    time = np.arange(len(endog)) - (len(endog) - 1) / 2
+    resid = endog - np.mean(endog) - time * (time @ endog / max(time @ time, 1))
+    scale = np.std(resid)
+    # Residuals that are zero up to rounding give no scale
+    if not scale > 1e-8 * np.max(np.abs(endog)):
+        return 1.0
+    return scale

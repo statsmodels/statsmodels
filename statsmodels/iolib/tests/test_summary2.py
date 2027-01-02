@@ -810,6 +810,119 @@ def test_summary_col_r2_blank_for_other_models(ols_res, logit_res):
     assert tab.loc["R-squared Adj.", "z"] == ""
 
 
+def _multinomial_data(n=300):
+    rng = np.random.default_rng(12345)
+    x = pd.DataFrame(rng.standard_normal((n, 2)), columns=["x1", "x2"])
+    # the category labels are not 0, 1, 2
+    z = 0.4 * x["x1"] + rng.logistic(size=n)
+    y = pd.Series(np.digitize(z, [-0.7, 0.7]) + 5, name="y")
+    return y, x
+
+
+@pytest.fixture(scope="module")
+def mnlogit_res():
+    from statsmodels.discrete.discrete_model import MNLogit
+
+    y, x = _multinomial_data()
+    return MNLogit(y, add_constant(x)).fit(disp=0)
+
+
+def _expected_column(res, i):
+    # coefficients and standard errors of equation i, computed independently
+    params, bse = np.asarray(res.params), np.asarray(res.bse)
+    pvalues = np.asarray(res.pvalues)
+    out = []
+    for coef, se, pvalue in zip(params[:, i], bse[:, i], pvalues[:, i], strict=True):
+        n_stars = sum(pvalue < level for level in (0.1, 0.05, 0.01))
+        out += [f"{coef:.4f}" + "*" * n_stars, f"({se:.4f})"]
+    return out
+
+
+def test_summary_col_mnlogit(mnlogit_res):
+    tab = summary_col(mnlogit_res, stars=True).tables[0]
+    assert list(tab.index) == ["const", "", "x1", "", "x2", ""]
+    # one column for each category but the reference category 5
+    assert list(tab.columns) == ["y=6", "y=7"]
+    for i in range(2):
+        assert list(tab.iloc[:, i]) == _expected_column(mnlogit_res, i)
+    # the stars are those of the p-values of the equation
+    assert "*" not in tab["y=6"].iloc[2]
+    assert tab["y=7"].iloc[2].endswith("***")
+
+
+def test_summary_col_mnlogit_arrays(mnlogit_res):
+    from statsmodels.discrete.discrete_model import MNLogit
+
+    y, x = _multinomial_data()
+    res = MNLogit(y.to_numpy(), add_constant(x.to_numpy())).fit(disp=0)
+    tab = summary_col(res).tables[0]
+    expected = summary_col(mnlogit_res).tables[0]
+    assert list(tab.columns) == list(expected.columns)
+    assert_equal(tab.to_numpy(), expected.to_numpy())
+
+
+def test_summary_col_mnlogit_other_models(mnlogit_res):
+    y, x = _multinomial_data()
+    ols = OLS(y, add_constant(x[["x1"]])).fit()
+    info = {"N": lambda res: f"{int(res.nobs)}", "Model": lambda res: res.model_name}
+    ols.model_name, mnlogit_res.model_name = "ols", "mnl"
+    try:
+        tab = summary_col([ols, mnlogit_res, ols], info_dict=info).tables[0]
+    finally:
+        del mnlogit_res.model_name
+    assert list(tab.columns) == ["y I", "y=6 I", "y=7 I", "y II"]
+    # the R-squared rows are blank and the model info is repeated
+    assert list(tab.loc["R-squared"].iloc[1:3]) == ["", ""]
+    assert list(tab.loc["N"]) == ["300"] * 4
+    assert list(tab.loc["Model"]) == ["ols", "mnl", "mnl", "ols"]
+    alone = summary_col(mnlogit_res).tables[0]
+    assert_equal(tab.iloc[:6, 1:3].to_numpy(), alone.to_numpy())
+    assert list(tab["y I"]) == list(tab["y II"])
+    assert tab["y I"].iloc[4] == ""
+
+
+def test_summary_col_mnlogit_names(mnlogit_res, ols_res):
+    results = [mnlogit_res, ols_res, mnlogit_res]
+    tab = summary_col(results, model_names=["A", "B", "C"]).tables[0]
+    assert list(tab.columns) == ["A y=6", "A y=7", "B", "C y=6", "C y=7"]
+    tab = summary_col([mnlogit_res] * 2, model_names=["A", "A"]).tables[0]
+    assert list(tab.columns) == ["A y=6 I", "A y=7 I", "A y=6 II", "A y=7 II"]
+
+
+def test_summary_col_mnlogit_order(mnlogit_res):
+    tab = summary_col(
+        mnlogit_res, regressor_order=["x2", "const"], drop_omitted=True
+    ).tables[0]
+    assert list(tab.index) == ["x2", "", "const", ""]
+    full = summary_col(mnlogit_res).tables[0]
+    assert_equal(tab.to_numpy(), full.to_numpy()[[4, 5, 0, 1]])
+
+
+def test_summary_col_mnlogit_fixed_effects():
+    from statsmodels.discrete.discrete_model import MNLogit
+
+    y, x = _multinomial_data()
+    data = x.assign(y=y, g=np.arange(len(y)) % 3)
+    mnl = MNLogit.from_formula("y ~ x1 + C(g)", data).fit(disp=0)
+    ols = OLS.from_formula("y ~ x1", data).fit()
+    tab = summary_col([ols, mnl], fixed_effects=["g"]).tables[0]
+    assert list(tab.loc["g FE"]) == ["", "Yes", "Yes"]
+    assert not any("C(g)" in name for name in tab.index)
+
+
+def test_summary_col_conditional_mnlogit():
+    from statsmodels.discrete.conditional_models import ConditionalMNLogit
+
+    y, x = _multinomial_data(120)
+    groups = np.arange(len(y)) // 6
+    res = ConditionalMNLogit(y - 5, x, groups=groups).fit(rng=0)
+    tab = summary_col(res, stars=True).tables[0]
+    assert list(tab.columns) == ["y=1", "y=2"]
+    assert list(tab.index) == ["x1", "", "x2", ""]
+    for i in range(2):
+        assert list(tab.iloc[:, i]) == _expected_column(res, i)
+
+
 def test_summary_col_info_dict_per_model(ols_res, logit_res):
     from statsmodels.iolib.summary2 import summary_col
 
@@ -1185,3 +1298,131 @@ def test_summary2_integer_df():
     info = _info_table(res)
     assert info["Df Model:"] == "2"
     assert info["Df Residuals:"] == "37"
+
+
+@pytest.mark.parametrize("view", ["keys", "values"])
+def test_summary_params_xname_view_deprecated(ols_res, view):
+    from statsmodels.iolib.summary2 import summary_params
+
+    names = ["a", "b", "c"]
+    if view == "keys":
+        given = dict.fromkeys(names).keys()
+    else:
+        given = dict(enumerate(names)).values()
+    with pytest.warns(FutureWarning, match="as xname are deprecated"):
+        tab = summary_params(ols_res, xname=given)
+    pd.testing.assert_frame_equal(tab, summary_params(ols_res, xname=names))
+
+
+def test_summary_params_xname_tuples_deprecated(ols_res):
+    from statsmodels.iolib.summary2 import summary_params
+
+    names = [("y", "a"), ("y", "b"), ("z", "c")]
+    with pytest.warns(FutureWarning, match="Tuples as xname are deprecated"):
+        tab = summary_params(ols_res, xname=names)
+    assert tab.index.nlevels == 2
+    assert list(tab.index) == names
+    np.testing.assert_allclose(tab["Coef."], ols_res.params, rtol=1e-12)
+
+
+def test_summary_col_model_names_tuples_deprecated(ols_res):
+    names = [("a", "1"), ("a", "2")]
+    expected = summary_col([ols_res] * 2, model_names=["u", "v"]).tables[0]
+    with pytest.warns(FutureWarning, match="Tuples as model_names"):
+        tab = summary_col([ols_res] * 2, model_names=names).tables[0]
+    assert list(tab.columns) == names
+    np.testing.assert_array_equal(tab.to_numpy(), expected.to_numpy())
+    # repeated tuples raised in 0.15.0
+    with pytest.raises(ValueError, match="model_names"):
+        summary_col([ols_res] * 2, model_names=[("a", "1")] * 2)
+
+
+_CONTAINER_MSG = "A set, a dict or the keys or values of a dict as {} are"
+
+
+@pytest.mark.parametrize(
+    "make",
+    [lambda names: (name for name in names), iter],
+    ids=["generator", "iterator"],
+)
+def test_summary_col_regressor_order_iterables(ols_res, make):
+    # the same table as for a list
+    kwargs = {"drop_omitted": True, "include_r2": False}
+    expected = summary_col(ols_res, regressor_order=["x2", "x1"], **kwargs)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        tab = summary_col(ols_res, regressor_order=make(["x2", "x1"]), **kwargs)
+    assert list(tab.tables[0].index)[:4] == ["x2", "", "x1", ""]
+    pd.testing.assert_frame_equal(tab.tables[0], expected.tables[0])
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        dict.fromkeys,
+        lambda names: dict.fromkeys(names).keys(),
+        lambda names: dict(enumerate(names)).values(),
+    ],
+    ids=["dict", "keys", "values"],
+)
+def test_summary_col_regressor_order_dict_deprecated(ols_res, make):
+    # the same table as for a list, as in 0.15.0, with a warning
+    kwargs = {"drop_omitted": True, "include_r2": False}
+    expected = summary_col(ols_res, regressor_order=["x2", "x1"], **kwargs)
+    with pytest.warns(FutureWarning, match=_CONTAINER_MSG.format("regressor_order")):
+        tab = summary_col(ols_res, regressor_order=make(["x2", "x1"]), **kwargs)
+    assert list(tab.tables[0].index)[:4] == ["x2", "", "x1", ""]
+    pd.testing.assert_frame_equal(tab.tables[0], expected.tables[0])
+
+
+@pytest.mark.parametrize("container", [set, frozenset])
+def test_summary_col_regressor_order_set_deprecated(ols_res, container):
+    # a set has no order, but its names are the ones to keep
+    with pytest.warns(FutureWarning, match=_CONTAINER_MSG.format("regressor_order")):
+        tab = summary_col(
+            ols_res,
+            regressor_order=container(["x2", "x1"]),
+            drop_omitted=True,
+            include_r2=False,
+        ).tables[0]
+    assert sorted(label for label in tab.index[:4] if label) == ["x1", "x2"]
+    assert "const" not in tab.index
+
+
+@pytest.fixture(scope="module")
+def fe_res():
+    rng = np.random.default_rng(12345)
+    data = pd.DataFrame(
+        {"y": rng.standard_normal(30), "x": rng.standard_normal(30)}
+    )
+    data["group"] = np.arange(30) % 3
+    return OLS.from_formula("y ~ x + C(group)", data).fit()
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        set,
+        dict.fromkeys,
+        lambda names: dict.fromkeys(names).keys(),
+        lambda names: dict(enumerate(names)).values(),
+    ],
+    ids=["set", "dict", "keys", "values"],
+)
+def test_summary_col_fixed_effects_containers_deprecated(fe_res, make):
+    expected = summary_col(fe_res, fixed_effects=["group"]).tables[0]
+    with pytest.warns(FutureWarning, match=_CONTAINER_MSG.format("fixed_effects")):
+        tab = summary_col(fe_res, fixed_effects=make(["group"])).tables[0]
+    assert "group FE" in tab.index
+    pd.testing.assert_frame_equal(tab, expected)
+
+
+def test_summary_col_fixed_effects_generator(fe_res):
+    expected = summary_col(fe_res, fixed_effects=["group"]).tables[0]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        tab = summary_col(
+            fe_res, fixed_effects=(name for name in ["group"])
+        ).tables[0]
+    assert "group FE" in tab.index
+    pd.testing.assert_frame_equal(tab, expected)

@@ -2,6 +2,7 @@
 Test functions for models.GLM
 """
 import copy
+from decimal import Decimal
 import itertools
 from pathlib import Path
 import re
@@ -20,6 +21,7 @@ from pandas.testing import assert_index_equal, assert_series_equal
 import pytest
 from scipy import special, stats
 
+from statsmodels._options import option_context
 import statsmodels.api as sm
 from statsmodels.datasets import cpunish, longley
 from statsmodels.discrete import discrete_model as discrete
@@ -269,6 +271,7 @@ class CheckModelResultsMixin:
             warnings.simplefilter("ignore", DomainWarning)
             self.res1.summary2()
 
+    @option_context("future.pandas_predict", True)
     def test_get_distribution(self):
         res1 = self.res1
         if not hasattr(res1.model.family, "get_distribution"):
@@ -949,7 +952,7 @@ class TestGlmNegbinomial(CheckModelResultsMixin):
         # Test Precision
         cls.decimal_resid = DECIMAL_1
         cls.decimal_params = DECIMAL_3
-        cls.decimal_resids = -1  # 1 % mismatch at 0
+        cls.decimal_resids = DECIMAL_3
         cls.decimal_fittedvalues = DECIMAL_1
 
         from statsmodels.datasets.committee import load
@@ -971,6 +974,10 @@ class TestGlmNegbinomial(CheckModelResultsMixin):
 
         res2 = Committee()
         res2.aic_R += 2  # They do not count a degree of freedom for the scale
+        # the stored Anscombe residuals have another definition, see
+        # test_negbin_resid_anscombe_committee
+        res2.resids = res2.resids.copy()
+        res2.resids[:, 3] = cls.res1.resid_anscombe_unscaled
         cls.res2 = res2
         cls.has_edispersion = True
 
@@ -2433,7 +2440,8 @@ class CheckTweedie:
         )
 
     def test_bse(self):
-        assert_allclose(self.res1.bse, self.res2.bse, atol=1e-6, rtol=1e6)
+        # rtol: the fits stop at the default tolerance
+        assert_allclose(self.res1.bse, self.res2.bse, rtol=1e-4)
 
     def test_params(self):
         assert_allclose(self.res1.params, self.res2.params, atol=1e-5, rtol=1e-5)
@@ -3672,8 +3680,9 @@ def test_elastic_net_start_params_outside_domain():
     model = _elastic_net_case("invgauss-inverse", 1)
     start = np.array([0.0, -0.01, -0.02])
     assert np.any(model.predict(start) < 0)
+    # a small L1 penalty, a large one brings the estimates into the domain
     with pytest.warns(ConvergenceWarning, match="did not converge"):
-        res = model.fit_regularized(alpha=0.1, start_params=start)
+        res = model.fit_regularized(alpha=0.5, L1_wt=0.1, start_params=start)
     assert np.any(model.predict(res.params) < 0)
     assert not res.converged
 
@@ -5058,8 +5067,12 @@ def test_get_influence_gamma_log_r():
     assert_allclose(infl.hat_matrix_diag, hat, rtol=1e-10)
     resid_std = (endog - mu) / mu / np.sqrt(res.scale * (1 - hat))
     assert_allclose(infl.resid_studentized, resid_std, rtol=1e-10)
-    cooks = resid_std**2 / 3 * hat / (1 - hat)
-    assert_allclose(infl.cooks_distance[0], cooks, rtol=1e-10)
+    # The score of an observation is (endog - mu) / mu / scale * exog
+    score_obs = ((endog - mu) / mu / res.scale)[:, None] * exog
+    d_params = score_obs @ xtwx_inv * res.scale / (1 - hat)[:, None]
+    assert_allclose(infl.d_params, d_params, rtol=1e-8)
+    cooks = np.einsum("ij,ij->i", score_obs, d_params) / 3 / (1 - hat)
+    assert_allclose(infl.cooks_distance[0], cooks, rtol=1e-8)
 
 
 def test_get_influence_observed_binomial_log_zero_weights():
@@ -5092,8 +5105,13 @@ def test_get_influence_observed_binomial_log_zero_weights():
     assert_allclose(infl.hat_matrix_diag, hat, rtol=1e-10, atol=1e-12)
     resid_std = (endog - mu) / np.sqrt(mu * (1 - mu) * (1 - hat))
     assert_allclose(infl.resid_studentized, resid_std, rtol=1e-10)
-    cooks = resid_std**2 / 4 * hat / (1 - hat)
-    assert_allclose(infl.cooks_distance[0], cooks, rtol=1e-10, atol=1e-12)
+    # The derivative of the log-likelihood with respect to the linear predictor
+    # is 1 for endog 1, those observations have influence but no leverage
+    score_obs = np.where(endog == 1, 1, -mu / (1 - mu))[:, None] * exog
+    d_params = score_obs @ xtwx_inv / (1 - hat)[:, None]
+    assert_allclose(infl.d_params, d_params, rtol=1e-8)
+    cooks = np.einsum("ij,ij->i", score_obs, d_params) / 4 / (1 - hat)
+    assert_allclose(infl.cooks_distance[0], cooks, rtol=1e-8)
 
 
 @pytest.mark.parametrize("family", ["gaussian", "inverse_gaussian"])
@@ -5230,12 +5248,47 @@ def test_glm_predict_nonpositive_exposure_raises():
 
     with pytest.raises(ValueError, match="exposure must be positive"):
         res.predict(x, exposure=-np.ones(60))
+    # the linear predictor of a zero exposure is -inf
     with pytest.raises(ValueError, match="exposure must be positive"):
-        res.predict(x, exposure=np.zeros(60))
+        res.predict(x, exposure=np.zeros(60), which="linear")
 
     # positive exposure keeps working
     pred = res.predict(x, exposure=np.full(60, 2.0))
     assert np.all(np.isfinite(pred))
+
+
+@pytest.mark.parametrize("which", ["mean", "var_unscaled"])
+def test_glm_predict_zero_exposure_deprecated(which):
+    rng = np.random.default_rng(2027010104)
+    x = add_constant(rng.standard_normal(60))
+    y = rng.poisson(2, size=60)
+    res = GLM(y, x, family=sm.families.Poisson()).fit()
+    exposure = np.full(60, 2.0)
+    exposure[:3] = 0
+    with pytest.warns(FutureWarning, match="An exposure of 0 is deprecated"):
+        pred = res.predict(x, exposure=exposure, which=which)
+    assert_equal(pred[:3], 0)
+    expected = res.predict(x[3:], exposure=exposure[3:], which=which)
+    assert_allclose(pred[3:], expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "family",
+    [sm.families.Poisson(), sm.families.Gamma(link=sm.families.links.Log())],
+    ids=["Poisson", "Gamma"],
+)
+def test_glm_get_distribution_zero_exposure_raises(family):
+    # predict is deprecated for an exposure of 0, get_distribution still raises
+    rng = np.random.default_rng(2027010106)
+    x = add_constant(rng.standard_normal(60))
+    y = rng.gamma(2.0, size=60).round() + 1
+    model = GLM(y, x, family=family)
+    res = model.fit()
+    exposure = [1.5, 0, 2]
+    with pytest.raises(ValueError, match="exposure must be positive"):
+        res.get_distribution(x[:3], exposure=exposure)
+    with pytest.raises(ValueError, match="exposure must be positive"):
+        model.get_distribution(res.params, res.scale, x[:3], exposure=exposure)
 
 
 def test_glm_predict_exposure_needs_log_link():
@@ -5484,6 +5537,7 @@ def test_get_prediction_one_of_offset_exposure_keeps_other():
         assert_allclose(pred_x.predicted, res.predict(exog=x, **kwds), rtol=1e-10)
 
 
+@option_context("future.pandas_predict", True)
 def test_get_prediction_default_offset_formula_pandas():
     rng = np.random.default_rng(2468)
     nobs = 100
@@ -6116,6 +6170,18 @@ def test_glm_fixed_scale_not_a_number(scale):
         GLM(endog, exog).fit(scale=scale)
 
 
+@pytest.mark.parametrize("scale", [Decimal("2.0"), b"2.0"], ids=["Decimal", "bytes"])
+def test_glm_fixed_scale_converted_deprecated(scale):
+    rng = np.random.default_rng(2027010105)
+    exog = add_constant(rng.standard_normal((80, 2)))
+    endog = exog @ [1.0, 0.5, -0.5] + rng.standard_normal(80)
+    expected = GLM(endog, exog).fit(scale=2.0)
+    with pytest.warns(FutureWarning, match="Passing scale of type"):
+        res = GLM(endog, exog).fit(scale=scale)
+    assert res.scale == 2.0
+    assert_allclose(res.bse, expected.bse, rtol=1e-12)
+
+
 # Gamma data like the example of GH 1932, where the mean increases with x, so
 # that the inverse power link needs a mean close to zero. The reference is
 # R 4.6.2, glm(y ~ x1 + x2, family=Gamma(link="inverse"), start=c(1 / mean(y),
@@ -6357,6 +6423,56 @@ def test_pred_table_invalid_threshold(threshold):
         res.pred_table(threshold)
 
 
+@pytest.mark.parametrize("mean, alpha", [(0.05, 0.12), (0.02, 0.06)])
+def test_elastic_net_line_search_penalty(mean, alpha):
+    # The line search left out the L1 penalty, and from the unpenalized
+    # estimate the fit returned it, with converged True
+    nobs = 1000
+    endog = np.zeros(nobs)
+    endog[: int(mean * nobs)] = 1
+    model = GLM(endog, np.ones((nobs, 1)), family=sm.families.Poisson())
+    res = model.fit_regularized(
+        alpha=alpha, L1_wt=1.0, start_params=[np.log(mean)]
+    )
+    assert res.converged
+    # exp(b) - mean - alpha = 0 is the minimum for a negative coefficient b,
+    # the tolerance is that of the coordinate descent
+    assert_allclose(res.params, [np.log(mean + alpha)], rtol=1e-7)
+
+
+@pytest.mark.parametrize(
+    "family, nobs, share, coefs, alpha",
+    [
+        (sm.families.Poisson(), 1000, 0.2, [3, -4, 0.3], 0.3),
+        (sm.families.Binomial(), 500, 0.1, [-1, 4, 0.3], 0.01),
+    ],
+)
+def test_elastic_net_warm_start(family, nobs, share, coefs, alpha):
+    # a dummy of a group with a large effect, from the unpenalized estimates
+    rng = np.random.default_rng(20261231)
+    dummy = (rng.uniform(size=nobs) < share).astype(float)
+    exog = np.column_stack((np.ones(nobs), dummy, rng.normal(size=nobs)))
+    mean = family.link.inverse(exog @ coefs)
+    if isinstance(family, sm.families.Poisson):
+        endog = rng.poisson(mean)
+    else:
+        endog = (rng.uniform(size=nobs) < mean).astype(float)
+    model = GLM(endog, exog, family=family)
+    res = model.fit_regularized(
+        alpha=alpha, L1_wt=1.0, start_params=model.fit().params
+    )
+    assert res.converged
+
+    # the optimality conditions of -loglike / nobs + alpha * sum(abs(params))
+    grad = -model.score(res.params, scale=1) / nobs
+    nonzero = res.params != 0
+    # the tolerance of the coordinate descent
+    assert_allclose(
+        grad[nonzero], -alpha * np.sign(res.params[nonzero]), rtol=0, atol=1e-6
+    )
+    assert np.all(np.abs(grad[~nonzero]) <= alpha + 1e-6)
+
+
 def test_pred_table_threshold_bounds():
     data = sm.datasets.spector.load()
     endog = data.endog
@@ -6368,3 +6484,415 @@ def test_pred_table_threshold_bounds():
     # predicts every observation as 0.
     assert_equal(res.pred_table(0.0), np.array([[0.0, n0], [0.0, n1]]))
     assert_equal(res.pred_table(1.0), np.array([[n0, 0.0], [n1, 0.0]]))
+
+
+# Reference values from R for a grid of family, link and weights, and for the
+# post-estimation results. The scripts results/generate_results_glm_grid.R and
+# results/generate_results_glm_extra.R state the packages and versions.
+_RESULTS_DIR = Path(__file__).resolve().parent / "results"
+_R_DATA = pd.read_csv(_RESULTS_DIR / "glm_grid_data.csv")
+_R_GRID = pd.read_csv(
+    _RESULTS_DIR / "glm_grid_r.csv", index_col=["family", "link", "weights"]
+)
+_R_EXTRA = pd.read_csv(
+    _RESULTS_DIR / "glm_extra_r.csv", index_col=["stat", "case", "weights"]
+).sort_index()
+_R_LINKS = {
+    "identity": sm.families.links.Identity,
+    "log": sm.families.links.Log,
+    "inverse": sm.families.links.InversePower,
+    "inverse_squared": sm.families.links.InverseSquared,
+    "sqrt": sm.families.links.Sqrt,
+    "power_m0.5": lambda: sm.families.links.Power(-0.5),
+    "power_m1.5": lambda: sm.families.links.Power(-1.5),
+    "logit": sm.families.links.Logit,
+    "probit": sm.families.links.Probit,
+    "cauchit": sm.families.links.Cauchy,
+    "cloglog": sm.families.links.CLogLog,
+    "loglog": sm.families.links.LogLog,
+    "logc": sm.families.links.LogC,
+    "nbinom": lambda: sm.families.links.NegativeBinomial(alpha=0.6),
+}
+_R_FAMILIES = {
+    "gaussian": sm.families.Gaussian,
+    "gamma": sm.families.Gamma,
+    "invgauss": sm.families.InverseGaussian,
+    "poisson": sm.families.Poisson,
+    "negbin": lambda link: sm.families.NegativeBinomial(link, alpha=0.6),
+    "binomial": sm.families.Binomial,
+    "tweedie1.5": lambda link: sm.families.Tweedie(link, var_power=1.5),
+    "tweedie2.5": lambda link: sm.families.Tweedie(link, var_power=2.5),
+}
+_R_FIXED_SCALE = ("poisson", "negbin", "binomial")
+
+
+def _r_model(family, link, weights="none", exog=None):
+    # weights "freq" are freq_weights, which are repeated rows in R, "var" are
+    # var_weights, the weights of R glm, and "all" has both and an offset
+    data = _R_DATA
+    if family == "binomial":
+        successes = data["binomial"]
+        endog = np.column_stack((successes, data["trials"] - successes))
+    else:
+        column = {"tweedie1.5": "tweedie", "tweedie2.5": "gamma"}.get(family, family)
+        endog = data[column].to_numpy(dtype=float)
+    if exog is None:
+        exog = add_constant(data[["x1", "x2"]].to_numpy())
+    kwds = {}
+    if weights in ("freq", "all"):
+        kwds["freq_weights"] = data["fw"].to_numpy()
+    if weights in ("var", "all", "var_offset"):
+        kwds["var_weights"] = data["vw"].to_numpy()
+    if weights in ("all", "var_offset"):
+        kwds["offset"] = data["off"].to_numpy()
+    with warnings.catch_warnings():
+        # links that do not respect the domain of the mean
+        warnings.simplefilter("ignore", DomainWarning)
+        if (family, link) == ("negbin", "sqrt"):
+            link = sm.families.links.Power(0.5)
+        else:
+            link = _R_LINKS[link]()
+        return GLM(endog, exog, family=_R_FAMILIES[family](link), **kwds)
+
+
+def _r_case(case, weights="none", exog=None):
+    family, link = case.rsplit("_", 1)
+    return _r_model(family, link, weights, exog)
+
+
+def _r_extra(stat, case, weights="none"):
+    return _R_EXTRA.loc[(stat, case, weights)].dropna().to_numpy()
+
+
+def _r_fit(mod, **kwds):
+    # The error of the estimates at the default tolerance is larger than that
+    # of the reference values
+    return mod.fit(tol=1e-12, tol_criterion="params", maxiter=300, **kwds)
+
+
+def _r_ids(index):
+    return ["-".join(key) for key in index]
+
+
+@pytest.mark.parametrize("case", _R_GRID.index, ids=_r_ids(_R_GRID.index))
+def test_glm_grid_r(case):
+    # estimates, nonrobust standard errors with expected and observed
+    # information, and goodness of fit
+    family, link, weights = case
+    res_r = _R_GRID.loc[case]
+    params, eim, oim = (
+        res_r.filter(regex=f"^{name}[0-2]$").to_numpy()
+        for name in ("params", "eim", "oim")
+    )
+    mod = _r_model(family, link, weights)
+    res = _r_fit(mod)
+    # relative to the standard errors, some parameters are close to zero
+    assert_allclose(res.params, params, rtol=0, atol=1e-6 * eim.min())
+    assert_allclose(res.bse, eim, rtol=1e-6)
+    with warnings.catch_warnings():
+        # the log-likelihood of Tweedie with power > 2 is nan, so that the
+        # convergence is not checked
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        res_newton = mod.fit(method="newton", start_params=res.params)
+    assert_allclose(res_newton.bse, oim, rtol=1e-6)
+    # Hessian at the estimates of R
+    for observed, bse in ((True, oim), (False, eim)):
+        hess = mod.hessian(params, scale=res_r["scale"], observed=observed)
+        assert_allclose(np.sqrt(np.diag(np.linalg.inv(-hess))), bse, rtol=1e-7)
+
+    assert_equal(res.df_resid, res_r["df_resid"])
+    assert_allclose(res.deviance, res_r["deviance"], rtol=1e-9)
+    assert_allclose(res.null_deviance, res_r["null_deviance"], rtol=1e-9)
+    assert_allclose(res.pearson_chi2, res_r["pearson"], rtol=1e-7)
+    assert_allclose(res.scale, res_r["scale"], rtol=1e-7)
+    if family != "tweedie2.5":
+        # llf in R is the sum of the log densities at the Pearson scale. It is
+        # the default llf, except for the Gaussian family with identity link,
+        # whose llf is concentrated.
+        assert_allclose(res.llf_scaled(res.scale), res_r["llf"], rtol=1e-8)
+        if (family, link) != ("gaussian", "identity"):
+            assert_allclose(res.llf, res_r["llf"], rtol=1e-8)
+
+
+@pytest.mark.parametrize("case", _R_GRID.index, ids=_r_ids(_R_GRID.index))
+def test_glm_grid_robust_cov_r(case):
+    # R sandwich has the expected information as bread. The values with the
+    # observed information, the default here, use the meat of R sandwich.
+    res_r = _R_GRID.loc[case]
+    mod = _r_model(*case)
+    unit = _R_DATA["unit"].to_numpy()
+    two_way = _R_DATA[["unit", "time"]].to_numpy()
+    cluster = {"groups": unit, "use_correction": False}
+    start_params = _r_fit(mod).params
+    with warnings.catch_warnings():
+        # cov_type not fully supported with var_weights
+        warnings.simplefilter("ignore", SpecificationWarning)
+        # the log-likelihood of Tweedie with power > 2 is nan
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        for name, cov_type, cov_kwds in (
+            ("hc0", "HC0", None),
+            ("cl", "cluster", cluster),
+            ("cl2", "cluster", {"groups": two_way, "use_correction": False}),
+        ):
+            expected = res_r.filter(regex=f"^{name}_oim[0-2]$").to_numpy()
+            res = _r_fit(
+                mod, start_params=start_params, cov_type=cov_type, cov_kwds=cov_kwds
+            )
+            with np.errstate(invalid="ignore"):
+                # variances with two-way clusters can be negative, and nan in R
+                bse = res.bse
+            assert_allclose(bse, expected, rtol=1e-6)
+        # the default correction is the one of vcovCL with type="HC1"
+        for name, cov_type, cov_kwds in (
+            ("hc0", "HC0", None),
+            ("cl", "cluster", {"groups": unit}),
+        ):
+            expected = res_r.filter(regex=f"^{name}_eim[0-2]$").to_numpy()
+            res = mod.fit(
+                method="newton",
+                optim_hessian="eim",
+                start_params=start_params,
+                cov_type=cov_type,
+                cov_kwds=cov_kwds,
+            )
+            assert_allclose(res.bse, expected, rtol=1e-6)
+
+
+_R_AIC = _R_GRID.index[_R_GRID["aic"].notna()]
+_R_AIC = [key for key in _R_AIC if not key[0].startswith("tweedie")]
+
+
+@pytest.mark.parametrize("case", _R_AIC, ids=_r_ids(_R_AIC))
+def test_glm_grid_info_criteria_r(case):
+    res_r = _R_GRID.loc[case]
+    res = _r_fit(_r_model(*case))
+    if case[0] in _R_FIXED_SCALE:
+        assert_allclose(res.aic, res_r["aic"], rtol=1e-8)
+        assert_allclose(res.bic, res_r["bic"], rtol=1e-8)
+        return
+    # R differs from the default if the scale is estimated: it uses the
+    # deviance / nobs as scale of the log-likelihood instead of the Pearson
+    # chi2 / df_resid, and it counts the scale as a parameter, dk_params=1
+    nobs = res.model.wnobs
+    dllf = res.llf_scaled(res.deviance / nobs) - res.llf
+    for crit in ("aic", "bic"):
+        value = res.info_criteria(crit, dk_params=1) - 2 * dllf
+        assert_allclose(value, res_r[crit], rtol=1e-8)
+
+
+def test_glm_qaic_aic_tweedie_eql_r():
+    for case in ("poisson_log", "negbin_log"):
+        res = _r_fit(_r_case(case))
+        # MuMIn::QAIC counts the given chat as a parameter
+        value = res.info_criteria("qaic", scale=1.7, dk_params=1)
+        assert_allclose(value, _r_extra("qaic", case), rtol=1e-8)
+
+    # tweedie_AIC has the conventions of R for the scale, see above
+    res = _r_fit(_r_case("tweedie1.5_log"))
+    llf = res.llf_scaled(res.deviance / res.nobs)
+    aic = -2 * llf + 2 * (res.df_model + 2)
+    assert_allclose(aic, _r_extra("aic_tweedie", "tweedie1.5_log"), rtol=1e-8)
+
+    # The extended quasi-likelihood is the saddlepoint density
+    mod = _r_case("tweedie1.5_log")
+    family = sm.families.Tweedie(mod.family.link, var_power=1.5, eql=True)
+    res = _r_fit(GLM(mod.endog, mod.exog, family=family))
+    assert_allclose(res.llf, _r_extra("llf_eql", "tweedie1.5_log"), rtol=1e-8)
+
+
+@pytest.mark.parametrize("case", ["negbin_log", "tweedie1.5_log", "tweedie2.5_log"])
+def test_glm_resid_anscombe_r(case):
+    # The reference is the definition, integrated numerically in R
+    res = _r_fit(_r_case(case))
+    expected = _r_extra("anscombe", case)
+    assert_allclose(res.resid_anscombe_unscaled[:6], expected, rtol=1e-6)
+
+
+def test_negbin_resid_anscombe_committee():
+    # The stored Anscombe residuals do not have the factors y^(2/3) and
+    # mu^(2/3) of the hypergeometric function in the integral of V(t)^(-1/3),
+    # and add the term for V(t) = t. They are not a transformation of endog to
+    # normality, so they are not a reference for resid_anscombe.
+    from .results.results_glm import Committee
+
+    y = sm.datasets.committee.load().endog.to_numpy(dtype=float)
+    res2 = Committee()
+    mu = y - res2.resids[:, 4]
+    hyp_y, hyp_mu = (special.hyp2f1(2 / 3, 1 / 3, 5 / 3, -x) for x in (y, mu))
+    stored = hyp_y - hyp_mu + 1.5 * (y ** (2 / 3) - mu ** (2 / 3))
+    stored /= (mu + mu**2) ** (1 / 6)
+    assert_allclose(stored, res2.resids[:, 3], rtol=1e-5)
+
+
+@pytest.mark.parametrize("weights", ["none", "freq"])
+@pytest.mark.parametrize("case", ["poisson_log", "negbin_log", "binomial_logit"])
+def test_glm_pseudo_rsquared_r(case, weights):
+    # families with a fixed scale
+    res = _r_fit(_r_case(case, weights))
+    value = [res.pseudo_rsquared("cs"), res.pseudo_rsquared("mcf")]
+    assert_allclose(value, _r_extra("prsq", case, weights), rtol=1e-7)
+
+
+@pytest.mark.parametrize("case", ["gamma_log", "poisson_log", "binomial_cloglog"])
+@pytest.mark.parametrize("cov_type", ["hac", "hac_panel", "hac_groupsum"])
+def test_glm_hac_r(case, cov_type):
+    unit, time = _R_DATA["unit"].to_numpy(), _R_DATA["time"].to_numpy()
+    cov_kwds = {
+        "hac": {"maxlags": 3},
+        "hac_panel": {"groups": unit, "maxlags": 2},
+        "hac_groupsum": {"time": time, "maxlags": 2},
+    }[cov_type]
+    # R sandwich has the expected information as bread
+    res = _r_case(case).fit(
+        method="newton",
+        optim_hessian="eim",
+        cov_type=cov_type.replace("_", "-"),
+        cov_kwds={"use_correction": False, **cov_kwds},
+    )
+    assert_allclose(res.bse, _r_extra(cov_type, case), rtol=1e-6)
+
+
+@pytest.mark.parametrize("case", ["gamma_log", "invgauss_log", "tweedie1.5_log"])
+def test_glm_use_t_scale_dev_r(case):
+    # R uses the t distribution if the dispersion is estimated
+    mod = _r_case(case)
+    res = _r_fit(mod, use_t=True)
+    assert_allclose(res.pvalues, _r_extra("pvalues_t", case), rtol=1e-6)
+    conf_int = res.conf_int().ravel(order="F")
+    assert_allclose(conf_int, _r_extra("conf_int_t", case), rtol=1e-6)
+    res = _r_fit(mod, scale="dev")
+    assert_allclose(res.bse, _r_extra("bse_dev", case), rtol=1e-6)
+
+
+_R_MARGEFF = [key for key in _R_EXTRA.index if key[0].startswith("margeff")]
+
+
+@pytest.mark.parametrize("key", _R_MARGEFF, ids=_r_ids(_R_MARGEFF))
+def test_glm_margeff_r(key):
+    stat, case, weights = key
+    res = _r_fit(_r_case(case, weights))
+    margeff = res.get_margeff(method=stat.split("_")[1])
+    value = np.r_[margeff.margeff, margeff.margeff_se]
+    assert_allclose(value, _r_extra(*key), rtol=1e-6)
+
+
+@pytest.mark.parametrize("case", ["gamma_log", "gamma_inverse", "binomial_cloglog"])
+def test_glm_get_prediction_r(case):
+    # models with var_weights and offset
+    res = _r_fit(_r_case(case, "var_offset"))
+    exog = np.array([[1, -0.5, 0.1], [1, 0, 0.9], [1, 0.8, 0.4]])
+    expected = _r_extra("predict", case, "var_offset")
+    for which in (None, "mean"):
+        pred = res.get_prediction(exog, offset=[0.1, -0.2, 0.3], which=which)
+        value = np.r_[pred.predicted_mean if which is None else pred.predicted, pred.se]
+        assert_allclose(value, expected, rtol=1e-6)
+
+    # agg_weights are not normalized, wts of avg_predictions are
+    agg_weights = (_R_DATA["vw"] / _R_DATA["vw"].mean()).to_numpy()
+    pred = res.get_prediction(which="mean", average=True, agg_weights=agg_weights)
+    value = np.r_[pred.predicted, pred.se]
+    expected = _r_extra("predict_average", case, "var_offset")
+    assert_allclose(value, expected, rtol=1e-6)
+
+
+_R_SCORE = [key[1:] for key in _R_EXTRA.index if key[0] == "score_joint"]
+
+
+@pytest.mark.parametrize("case, weights", _R_SCORE, ids=_r_ids(_R_SCORE))
+def test_glm_score_test_r(case, weights):
+    # The scale is that of the restricted model, as in glm.scoretest. It is
+    # given as dispersion to anova, which has that of the full model by default.
+    extra = np.column_stack((_R_DATA["x1"] ** 2, _R_DATA["x1"] * _R_DATA["x2"]))
+    res = _r_fit(_r_case(case, weights))
+    expected = _r_extra("score_joint", case, weights)
+    expected_z = _r_extra("score_separate", case, weights)
+    with warnings.catch_warnings():
+        # score test has not been verified with weights
+        warnings.simplefilter("ignore", UserWarning)
+        joint = res.score_test(extra, observed=False)
+        separate = res.score_test(extra, observed=False, hypothesis="separate")
+    assert_allclose([joint.statistic, joint.pvalue], expected, rtol=1e-6)
+    assert_allclose(separate.statistic[-2:], expected_z, rtol=1e-6)
+    assert_allclose(
+        res.model.score_test(res.params, exog_extra=extra, observed=False)[:2],
+        expected,
+        rtol=1e-6,
+    )
+
+
+@pytest.mark.parametrize("case", ["gamma_log", "binomial_cloglog"])
+def test_glm_score_test_observed_r(case):
+    # rtol: the derivatives in R are numerical
+    extra = np.column_stack((_R_DATA["x1"] ** 2, _R_DATA["x1"] * _R_DATA["x2"]))
+    res = _r_fit(_r_case(case))
+    expected = _r_extra("score_joint_oim", case)[0]
+    assert_allclose(res.score_test(extra).statistic, expected, rtol=1e-6)
+    stat = res.model.score_test(res.params, exog_extra=extra)[0]
+    assert_allclose(stat, expected, rtol=1e-6)
+
+
+@pytest.mark.parametrize("case", ["gamma_log", "poisson_log"])
+def test_glm_score_test_hc0_r(case):
+    # generalized score test of mmmgee, which uses the uncentered outer product
+    # of the scores and the expected information
+    extra = np.column_stack((_R_DATA["x1"] ** 2, _R_DATA["x1"] * _R_DATA["x2"]))
+    res = _r_fit(_r_case(case))
+    stat = res.score_test(extra, cov_type="HC0", demean=False, observed=False)
+    expected = _r_extra("score_hc0", case)
+    assert_allclose([stat.statistic, stat.pvalue], expected, rtol=1e-6)
+
+
+def test_glm_influence_var_weights_r():
+    res_r = pd.read_csv(_RESULTS_DIR / "glm_influence_r.csv")
+    res = _r_fit(_r_case("gamma_log", "var"))
+    # R uses the expected information
+    infl = res.get_influence(observed=False)
+    # atol: some values are close to zero
+    kwds = {"rtol": 1e-6, "atol": 1e-9}
+    dfbeta = res_r.filter(regex="^dfbeta[0-2]$")
+    assert_allclose(infl.d_params, dfbeta, **kwds)
+    assert_allclose(infl.hat_matrix_diag, res_r["hat"], rtol=1e-6)
+    assert_allclose(infl.cooks_distance[0], res_r["cooks"], **kwds)
+    assert_allclose(infl.resid_studentized, res_r["rstandard"], **kwds)
+    # R scales with sigma of the fit without the observation, we use the scale
+    # of the full sample
+    factor = np.sqrt(res.scale) / res_r["sigma_i"].to_numpy()
+    dfbetas = res_r.filter(regex="^dfbetas")
+    assert_allclose(infl.dfbetas * factor[:, None], dfbetas, **kwds)
+    # DFFITS on the scale of the linear predictor. The delta method standard
+    # error of the mean gives the same ratio.
+    assert_allclose(infl.d_linpred_scaled * factor, res_r["dffits"], **kwds)
+    assert_allclose(infl.d_fittedvalues_scaled * factor, res_r["dffits"], **kwds)
+
+
+_R_ENET = [key for key in _R_EXTRA.index if key[0].startswith("enet")]
+
+
+@pytest.mark.parametrize("key", _R_ENET, ids=_r_ids(_R_ENET))
+def test_glm_fit_regularized_glmnet(key):
+    stat, case, weights = key
+    data = _R_DATA
+    x1, x2 = data["x1"], data["x2"]
+    exog = np.column_stack((x1, x2, x1**2, x1 * x2, data["time"] / 8))
+    mod = _r_case(case, weights, add_constant(exog))
+    l1_wt = {"enet_lasso": 1, "enet_half": 0.5, "enet_ridge": 0}[stat]
+    # glmnet does not penalize the constant, and it divides the weights by
+    # their sum, while var_weights are not normalized in fit_regularized
+    alpha = 0.01 * np.r_[0, np.ones(5)] * np.mean(mod.var_weights)
+    if l1_wt == 0:
+        # the default, bfgs, stops at a gradient of 1e-5
+        kwds = {"opt_method": "newton-cg"}
+    else:
+        kwds = {"maxiter": 5000, "cnvrg_tol": 1e-8}
+    res = mod.fit_regularized(alpha=alpha, L1_wt=l1_wt, **kwds)
+    expected = _r_extra(*key)
+    # atol: tolerance of the optimizers
+    assert_allclose(res.params, expected, rtol=0, atol=1e-5)
+    if l1_wt == 1:
+        assert_equal(res.params == 0, expected == 0)
+    if (stat, case) == ("enet_lasso", "gamma_log"):
+        # unpenalized fit of the selected variables
+        refit = mod.fit_regularized(alpha=alpha, L1_wt=1, refit=True, **kwds)
+        keep = np.flatnonzero(expected)
+        value = np.r_[refit.params[keep], refit.bse[keep]]
+        assert_allclose(value, _r_extra("refit", case), rtol=1e-6)

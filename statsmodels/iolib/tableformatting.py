@@ -9,6 +9,21 @@ import warnings
 
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
+# The names of a star import. It includes the deprecated names fmt_1_right,
+# fmt2 and fmt3, which warn through __getattr__
+__all__ = [
+    "fmt2",  # noqa: F822
+    "fmt3",  # noqa: F822
+    "fmt_1_right",  # noqa: F822
+    "fmt_2",
+    "fmt_2cols",
+    "fmt_base",
+    "fmt_latex",
+    "fmt_params",
+    "fmt_txt",
+    "gen_fmt",
+]
+
 gen_fmt = {
     "data_fmts": ["%s", "%s", "%s", "%s", "%s"],
     "empty_cell": "",

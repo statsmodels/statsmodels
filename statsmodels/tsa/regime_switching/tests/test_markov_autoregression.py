@@ -16,7 +16,10 @@ from scipy.special import logsumexp
 
 from statsmodels.tools import add_constant
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
-from statsmodels.tsa.regime_switching import markov_autoregression
+from statsmodels.tsa.regime_switching import (
+    markov_autoregression,
+    markov_regression,
+)
 from statsmodels.tsa.regime_switching.tests.test_markov_regression import mumpspc
 
 current_path = Path(__file__).resolve().parent
@@ -612,12 +615,36 @@ class TestHamiltonAR2Switch(MarkovAutoregression):
         actual = self.result.predict(probabilities=None)
         assert_allclose(actual, self.true["predict_smoothed"], atol=1e-6)
 
+    def test_predict_stata_definition(self):
+        # The other predictions of Stata are not conditional means. The
+        # prediction for regime i, yhat_i, is not divided by the probability
+        # of the regime and its weights are those of the next period,
+        #   sum_jk P(S_t+1=i, S_t=j, S_t-1=k | Y_t-1)
+        #          * E(y_t | S_t=i, S_t-1=j, S_t-2=k, Y_t-1)
+        # in place of P(S_t=i, S_t-1=j, S_t-2=k | Y_t-1), as in predict. Then
+        # they are averaged with the predicted or the filtered probabilities.
+        params = self.true["params"]
+        conditional = self.model.predict_conditional(params)
+        transition = self.result.regime_transition[..., 0]
+        filtered = np.asarray(self.result.filtered_marginal_probabilities).T
+        initial = self.model.initial_probabilities(params)
+        lagged = np.column_stack([initial, filtered[:, :-1]])
+        yhat = np.einsum(
+            "ij,jk,kt,ijkt->it", transition, transition, lagged, conditional)
+        assert_allclose(yhat[0], self.true["predict0"], atol=2e-6)
+        assert_allclose(yhat[1], self.true["predict1"], atol=2e-6)
+        predicted = transition @ lagged
+        assert_allclose(np.sum(predicted * yhat, 0),
+                        self.true["predict_predicted"], atol=2e-6)
+        assert_allclose(np.sum(filtered * yhat, 0),
+                        self.true["predict_filtered"], atol=2e-6)
+
     def test_bse(self):
         # Cannot compare middle element of bse because we estimate sigma^2
         # rather than sigma
         bse = self.result.cov_params_approx.diagonal()**0.5
         assert_allclose(bse[:4], self.true["bse_oim"][:4], atol=1e-7)
-        assert_allclose(bse[6:], self.true["bse_oim"][6:], atol=1e-7)
+        assert_allclose(bse[5:], self.true["bse_oim"][5:], atol=1e-7)
 
 
 hamilton_ar1_switch_filtered = [
@@ -891,6 +918,11 @@ class TestFilardo(MarkovAutoregression):
         assert_allclose(self.result.expected_durations,
                         self.mar_filardo[["duration0", "duration1"]].iloc[5:],
                         rtol=1e-5, atol=1e-7)
+
+    def test_regime_transition(self):
+        assert_allclose(self.result.regime_transition[0].T,
+                        self.mar_filardo[["transition_00", "transition_10"]].iloc[5:],
+                        atol=1e-6)
 
 
 class TestFilardoPandas(MarkovAutoregression):
@@ -1350,6 +1382,117 @@ def test_transform_params_round_trip():
     assert_allclose(mod.untransform_params(constrained), desired, rtol=1e-10)
 
 
+PARTLY_SWITCHING_AR = [
+    (2, [False, True]),
+    (2, [True, False]),
+    (2, [True, False, False]),
+    (2, [False, True, False]),
+    (2, [True, True, False]),
+    (3, [False, True, False, True]),
+]
+
+
+def partly_switching_model(k_regimes, switching_ar):
+    endog, _ = two_regime_ar_data()
+    mod = markov_autoregression.MarkovAutoregression(
+        endog, k_regimes=k_regimes, order=len(switching_ar), switching_ar=switching_ar
+    )
+    is_ar = np.array([name.startswith("ar.") for name in mod.param_names])
+    return mod, is_ar
+
+
+@pytest.mark.parametrize("k_regimes, switching_ar", PARTLY_SWITCHING_AR)
+def test_transform_params_partly_switching(k_regimes, switching_ar):
+    mod, is_ar = partly_switching_model(k_regimes, switching_ar)
+    rng = np.random.default_rng(20261229)
+    unconstrained = mod.untransform_params(mod.start_params)
+    for scale in (0, 0.01, 1, 1, 1, 5):
+        unconstrained[is_ar] = scale * rng.standard_normal(is_ar.sum())
+        constrained = mod.transform_params(unconstrained)
+        for i in range(k_regimes):
+            ar_params = constrained[mod.parameters[i, "autoregressive"]]
+            assert np.all(np.abs(np.roots(np.r_[1, -ar_params])) < 1)
+        assert_allclose(
+            mod.untransform_params(constrained), unconstrained, rtol=1e-9, atol=1e-12
+        )
+
+
+@pytest.mark.parametrize("k_regimes, switching_ar", PARTLY_SWITCHING_AR)
+def test_transform_params_partly_switching_onto(k_regimes, switching_ar):
+    # Any coefficients that are stationary in every regime can be reached
+    mod, is_ar = partly_switching_model(k_regimes, switching_ar)
+    rng = np.random.default_rng(20261230)
+    params = mod.start_params
+    n_stationary = 0
+    while n_stationary < 5:
+        params[is_ar] = rng.uniform(-1.2, 1.2, is_ar.sum())
+        roots = [
+            np.roots(np.r_[1, -params[mod.parameters[i, "autoregressive"]]])
+            for i in range(k_regimes)
+        ]
+        if np.abs(roots).max() < 0.99:
+            n_stationary += 1
+            unconstrained = mod.untransform_params(params)
+            assert_allclose(mod.transform_params(unconstrained), params, rtol=1e-9)
+
+
+@pytest.mark.parametrize("k_regimes, switching_ar", PARTLY_SWITCHING_AR)
+def test_transform_params_partly_switching_derivative(k_regimes, switching_ar):
+    # The score is computed by complex steps through transform_params
+    mod, is_ar = partly_switching_model(k_regimes, switching_ar)
+    unconstrained = mod.untransform_params(mod.start_params)
+    unconstrained[is_ar] = np.random.default_rng(5).standard_normal(is_ar.sum())
+    for i in np.flatnonzero(is_ar):
+        step = np.zeros(is_ar.shape[0])
+        step[i] = 1
+        actual = mod.transform_params(unconstrained + 1e-20j * step).imag / 1e-20
+        upper = mod.transform_params(unconstrained + 1e-5 * step)
+        lower = mod.transform_params(unconstrained - 1e-5 * step)
+        assert_allclose(actual, (upper - lower) / 2e-5, rtol=1e-6, atol=1e-8)
+
+
+def test_fit_partly_switching_stationary():
+    # The coefficients of regime 0 are not stationary in the simulation.
+    # Before, neither were its estimates, although the fit converged.
+    ar_params = np.array([[0.5, 0.62], [0.5, -0.6]])
+    mean = np.array([0.0, 2.0])
+    rng = np.random.default_rng(1)
+    nobs = 202
+    regime = np.zeros(nobs, dtype=int)
+    endog = np.zeros(nobs)
+    for t in range(2, nobs):
+        stay = rng.random() < 0.95
+        regime[t] = regime[t - 1] if stay else 1 - regime[t - 1]
+        lags = np.array([t - 1, t - 2])
+        endog[t] = (
+            mean[regime[t]]
+            + ar_params[regime[t]] @ (endog[lags] - mean[regime[lags]])
+            + rng.standard_normal()
+        )
+    mod = markov_autoregression.MarkovAutoregression(
+        endog[2:], k_regimes=2, order=2, switching_ar=[False, True]
+    )
+    res = mod.fit(disp=0, maxiter=300, em_iter=0)
+    assert res.mle_retvals["converged"]
+    moduli = [
+        np.abs(np.roots(np.r_[1, -res.params[mod.parameters[i, "autoregressive"]]]))
+        for i in range(2)
+    ]
+    # The maximum is at the stationarity bound of regime 0
+    assert 0.99 < np.max(moduli[0]) < 1
+    assert np.max(moduli[1]) < 0.9
+
+
+def test_transform_params_partly_switching_nan():
+    mod, is_ar = partly_switching_model(2, [False, True])
+    params = mod.start_params
+    params[-1] = np.nan
+    unconstrained = mod.untransform_params(params)
+    assert np.all(np.isnan(unconstrained[is_ar]))
+    assert np.all(np.isfinite(unconstrained[~is_ar]))
+    assert np.all(np.isnan(mod.transform_params(unconstrained)[is_ar]))
+
+
 @pytest.mark.parametrize(
     "order, regime, ar", [(1, 0, [1.5]), (1, 1, [-1.0]), (2, 1, [1.2, 0.0])]
 )
@@ -1710,7 +1853,7 @@ def test_predict_conditional_zero_probability():
     assert_allclose(unconditional, (joint * means).sum(axis=(0, 1)), rtol=1e-12)
 
 
-@pytest.mark.parametrize("order", [0, -1])
+@pytest.mark.parametrize("order", [-1])
 @pytest.mark.parametrize("switching_ar", [True, False, []])
 def test_order_below_one(order, switching_ar):
     # An autoregression needs at least one lag
@@ -1719,6 +1862,34 @@ def test_order_below_one(order, switching_ar):
         markov_autoregression.MarkovAutoregression(
             endog, k_regimes=2, order=order, switching_ar=switching_ar
         )
+
+
+@pytest.mark.parametrize("dates", [False, True])
+@pytest.mark.parametrize("switching_ar", [True, []])
+def test_order_zero_deprecated(dates, switching_ar):
+    # Without autoregressive lags the model is MarkovRegression. fit fails
+    endog, _ = two_regime_ar_data()
+    if dates:
+        index = pd.date_range("2000-01-01", periods=len(endog), freq="MS")
+        endog = pd.Series(endog, index=index)
+    with pytest.warns(FutureWarning, match="order=0 is deprecated"):
+        mod = markov_autoregression.MarkovAutoregression(
+            endog, k_regimes=2, order=0, switching_ar=switching_ar
+        )
+    ref = markov_regression.MarkovRegression(endog, k_regimes=2)
+    params = ref.start_params
+    assert_allclose(mod.loglike(params), ref.loglike(params), rtol=1e-12)
+    assert_allclose(mod.filter(params).llf, ref.filter(params).llf, rtol=1e-12)
+    res, res_ref = mod.smooth(params), ref.smooth(params)
+    assert_allclose(
+        res.smoothed_marginal_probabilities,
+        res_ref.smoothed_marginal_probabilities,
+        atol=1e-12,
+    )
+    assert_allclose(res.predict(), res_ref.predict(), rtol=1e-12)
+    assert_allclose(res.resid, res_ref.resid, atol=1e-12)
+    with pytest.raises(ValueError, match="Companion matrix"):
+        mod.fit()
 
 
 def msar_reference_loglikeobs(endog, mu, phi, sigma2, transition, order):

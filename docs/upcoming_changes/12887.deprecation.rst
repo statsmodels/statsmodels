@@ -1,0 +1,64 @@
+- A bool where an integer is checked raises a ``TypeError``, except where
+  statsmodels 0.15 used it as 1 or 0. There it gives a ``FutureWarning``, is
+  used as before, and will raise a ``TypeError`` in statsmodels 0.18; pass an
+  int instead. The next two bullets list these arguments. :pr:`12887`
+- ``True`` and NumPy bools still work, with the warning, for ``order`` of
+  ``yule_walker``; ``axis`` of ``iqr`` and ``omni_normtest``; ``maxiter`` of
+  ``QIF.fit``, ``cov_tyler`` and ``cov_tyler_regularized``, and
+  ``maxiter=True`` of ``CovM.fit``; ``ncomp`` of ``PCA`` and ``plot_scree`` of
+  factor results; ``k_pmm`` of ``MICEData.set_imputer``; ``nar`` and ``nma`` of
+  ``MLEGLS``; the ranks given to ``multivariate_stats``; ``nsupp`` of
+  ``gof_binning_discrete``; ``deg`` of ``local_fdr``; the number of lags of the
+  HAC covariances, such as ``maxlags`` of ``cov_type="HAC"``; ``K`` of
+  ``bkfilter``; ``period`` of ``seasonal_decompose``; ``steps`` of
+  ``HoltWintersResults.forecast``; ``nobs`` of ``arma_acovf`` and
+  ``ArmaProcess.acovf``, ``lags`` of ``ArmaProcess.acf`` and ``nobs=True`` of
+  ``ArmaProcess.periodogram``; ``k_bins`` of
+  ``BernsteinDistribution.from_data``; and ``subplots`` of
+  ``seasonal_diagnostic_plot``. :pr:`12887`
+- NumPy bools, such as ``np.True_``, but not ``True``, still work, with the
+  warning, for the lags of ``AutoReg`` and ``hold_back`` of ``AutoReg`` and
+  ``ardl_select_order``; the lag and order arguments of the functions of
+  ``statsmodels.tsa.stattools``, ``statsmodels.tsa.tsatools`` and
+  ``arma_order_select_ic``; the deterministic terms; ``ThetaModel``;
+  ``LocalProjections``; ``k_endog_monthly`` of ``DynamicFactorMQ``; ``varsim``;
+  ``min_nobs`` and ``reset`` of the rolling regressions; ``max_iter`` and
+  ``max_em_iter`` of ``PCA``; ``ntop`` of ``Description``; ``acorr_ljungbox``;
+  ``test_heteroskedasticity`` of ``AutoReg`` results; ``anderson_statistic``;
+  and ``maxiter`` of the ``fit_regularized`` of the hurdle models. :pr:`12887`
+- Names that statsmodels 0.15 had and that moved, or that statsmodels no longer
+  uses, can again be used from their old module, with a ``FutureWarning`` that
+  says what to import or write instead. They will be removed in statsmodels
+  0.18. They include ``cache_readonly`` of ``statsmodels.compat.pandas`` and
+  ``np_new_unique`` of ``statsmodels.compat.numpy``. These are names that a
+  module had imported from elsewhere, such as ``ValueWarning`` from
+  ``statsmodels.regression.linear_model`` and ``aic`` from
+  ``statsmodels.tsa.statespace.mlemodel``, the version flags and other names of
+  ``statsmodels.compat``, and module constants such as ``variable_names`` of
+  some datasets. :pr:`12887`
+- Submodules that an import of statsmodels 0.15 had loaded, such as
+  ``statsmodels.sandbox`` after ``import statsmodels.api``, are again imported
+  when they are used as an attribute, with a ``FutureWarning``. This will stop
+  in statsmodels 0.18; import the submodule that you use. :pr:`12887`
+- ``statsmodels.iolib.stata_summary_examples``, which defines no names, is
+  deprecated and will be removed in statsmodels 0.18. :pr:`12887`
+- With pandas data, ``results.predict()`` without ``exog`` returns an array
+  again, as in statsmodels 0.15.0, with a ``FutureWarning``. This includes
+  ``MNLogit``, also with a formula. It will return a Series or DataFrame with
+  the index of the data in statsmodels 0.18. The new option
+  ``future.pandas_predict``, set with ``sm.set_option`` or the environment
+  variable ``STATSMODELS_FUTURE_PANDAS_PREDICT``, returns the pandas object
+  now. The time series models return pandas objects with either value.
+  :pr:`12887`
+- ``t_test`` of a single restriction returns the shapes of statsmodels 0.15
+  again: ``sd``, ``tvalue`` and ``statistic`` have shape (1, 1) and ``pvalue``
+  is a 0-d array. These shapes are deprecated and give a ``FutureWarning``. In
+  statsmodels 0.18 they will be 1-d arrays of shape (1,). The new keyword
+  ``future_shape`` selects the shapes: ``future_shape=True`` returns the new
+  ones now, and ``future_shape=False`` keeps the old ones until then without
+  the warning. Several restrictions are unchanged. :pr:`12887`
+- ``wald_test`` with ``scalar=False`` returns a statistic of shape (1, 1) and a
+  0-d p-value again, as statsmodels 0.15, with a ``FutureWarning``. In
+  statsmodels 0.18 both will be 1-d arrays of shape (1,).
+  ``future_shape=True`` returns these now, and ``future_shape=False`` keeps
+  the old shapes without the warning. :pr:`12887`

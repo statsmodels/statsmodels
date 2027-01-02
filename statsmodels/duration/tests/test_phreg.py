@@ -11,6 +11,7 @@ from pandas.testing import assert_frame_equal, assert_index_equal, assert_series
 import pytest
 from scipy.special import logsumexp
 
+from statsmodels._options import option_context
 from statsmodels.discrete.conditional_models import ConditionalLogit
 from statsmodels.duration.hazard_regression import PHReg, PHRegResults
 from statsmodels.formula._manager import FormulaManager
@@ -215,6 +216,7 @@ class TestPHReg:
         )
         assert_equal(model1.exog.shape, [9, 8])
 
+    @option_context("future.pandas_predict", True)
     def test_predict_formula(self):
 
         n = 100
@@ -504,6 +506,70 @@ strata_f = (False, True)
 )
 def test_r(fname, ties, entry_f, strata_f):
     TestPHReg.do1(fname, ties, entry_f, strata_f)
+
+
+# Keyword arguments of PHReg, alpha and L1_wt for each fit in
+# results/generate_results_phreg_regularized.R
+_reg_weights = np.tile([1, 2, 0.5, 1.5], 25)
+_reg_strata = np.tile([1, 2], 50)
+_reg_offset = np.tile([-0.2, 0.1, 0.3, 0, 0.4], 20)
+regularized_cases = {
+    "none": ((), 0, 1),
+    "none_coxph": ((), 0, 1),
+    "lasso": ((), 0.1, 1),
+    "enet": ((), 0.05, 0.5),
+    "ridge": ((), 0.05, 0),
+    "ridge_coxph": ((), 0.05, 0),
+    "entry": (("entry",), 0.05, 0.5),
+    "strata": (("strata",), 0.05, 0.5),
+    "entry_strata": (("entry", "strata"), 0.05, 0.5),
+    "offset": (("offset",), 0.05, 0.5),
+    # glmnet divides the log-likelihood by the sum of the weights, not by the
+    # number of observations; the R script rescales its penalty accordingly
+    "weights": (("weights",), 0.05, 0.5),
+    "vector": ((), np.array([0.02, 0.1, 0.05, 0, 0.2]), 0.5),
+}
+
+
+@pytest.fixture(scope="module")
+def regularized_r():
+    res = pd.read_csv(rdir / "phreg_regularized.csv")
+    res = {name: g["coef"].to_numpy() for name, g in res.groupby("name")}
+    data = np.loadtxt(rdir / "survival_data_100_5.csv")
+    return data, res
+
+
+@pytest.mark.parametrize("ties", ["breslow", "efron"])
+@pytest.mark.parametrize("case", list(regularized_cases))
+def test_fit_regularized_r(regularized_r, case, ties):
+    # R glmnet, and survival::coxph for the cases with the suffix coxph
+    data, res = regularized_r
+    names, alpha, L1_wt = regularized_cases[case]
+    kwds = {
+        "entry": data[:, 2],
+        "strata": _reg_strata,
+        "offset": _reg_offset,
+        "weights": _reg_weights,
+    }
+    kwds = {name: kwds[name] for name in names}
+    model = PHReg(data[:, 0], data[:, 3:], status=data[:, 1], ties=ties, **kwds)
+    result = model.fit_regularized(alpha=alpha, L1_wt=L1_wt, maxiter=500)
+    assert result.converged
+    expected = res[f"{ties}_{case}"]
+    # The convergence criterion of glmnet limits its precision to about 1e-8
+    atol = 1e-10 if case.endswith("coxph") else 1e-7
+    assert_allclose(result.params, expected, rtol=0, atol=atol)
+    assert_equal(np.asarray(result.params) == 0, expected == 0)
+
+
+@pytest.mark.parametrize("ties", ["breslow", "efron"])
+def test_fit_regularized_refit_r(regularized_r, ties):
+    # The variables that glmnet selects, fit by survival::coxph
+    data, res = regularized_r
+    model = PHReg(data[:, 0], data[:, 3:], status=data[:, 1], ties=ties)
+    result = model.fit_regularized(alpha=0.1, L1_wt=1, refit=True, maxiter=500)
+    assert_allclose(result.params, res[f"{ties}_refit"], rtol=1e-8)
+    assert_allclose(result.bse, res[f"{ties}_refit_bse"], rtol=1e-8)
 
 
 @pytest.mark.parametrize("stratified", [False, True])
@@ -936,7 +1002,6 @@ def test_groups_missing_rows(use_formula):
         model(data).fit(groups=data["cluster"][:-1])
 
 
-
 def test_predict_arguments():
     # The predictions from their definitions
     time, status, exog, entry, strata, offset = _baseline_hazard_data()
@@ -978,6 +1043,89 @@ def test_predict_arguments():
         res.predict(exog=exog, pred_type="surv")
     with pytest.raises(ValueError, match="`strata` must be provided"):
         res.predict(exog=exog, endog=time, pred_type="surv")
+
+
+@pytest.mark.parametrize("pred_type", ["lhr", "hr"])
+@pytest.mark.parametrize("use_exog", [False, True])
+def test_predict_params_columns_deprecated(pred_type, use_exog):
+    # Each column of a 2-d params is one parameter vector
+    time, status, exog, _, _, _ = _baseline_hazard_data()
+    mod = PHReg(time, exog, status)
+    params = np.array([[0.1, 0.2, -0.3], [0.3, 0.4, 0.5]])
+    kwds = {"pred_type": pred_type, "exog": exog if use_exog else None}
+    with pytest.warns(FutureWarning, match="2-d params is deprecated") as record:
+        pred = mod.predict(params, **kwds).predicted_values
+    assert record[0].filename == __file__
+    expected = [mod.predict(col, **kwds).predicted_values for col in params.T]
+    assert_allclose(pred, np.column_stack(expected), rtol=1e-12)
+
+
+@pytest.mark.parametrize("use_model_offset", [False, True])
+def test_predict_params_columns_offset_raises(use_model_offset):
+    # With an offset the values were added along the parameter vectors and
+    # not along the rows: as many vectors as rows gave wrong results
+    time, status, exog, _, _, offset = _baseline_hazard_data()
+    params = np.ones((2, len(time)))
+    if use_model_offset:
+        mod, kwds = PHReg(time, exog, status, offset=offset), {}
+    else:
+        mod, kwds = PHReg(time, exog, status), {"offset": offset}
+    with pytest.raises(ValueError, match="params is required to have ndim 1"):
+        mod.predict(params, **kwds)
+
+
+@pytest.mark.parametrize("pred_type", ["hr", "surv", "cumhaz"])
+def test_predict_cov_params_3d_deprecated(pred_type):
+    # cov_params is only used for the standard errors of lhr
+    time, status, exog, _, _, _ = _baseline_hazard_data()
+    mod = PHReg(time, exog, status)
+    params = [0.1, 0.2]
+    with pytest.warns(FutureWarning, match="cov_params with more than 2"):
+        pred = mod.predict(params, cov_params=np.eye(2)[None], pred_type=pred_type)
+    expected = mod.predict(params, pred_type=pred_type)
+    assert_allclose(pred.predicted_values, expected.predicted_values, rtol=1e-12)
+    assert pred.standard_errors is None
+
+
+@pytest.mark.parametrize("name", ["endog", "strata"])
+@pytest.mark.parametrize("pred_type", ["lhr", "hr"])
+def test_predict_unused_two_columns_deprecated(name, pred_type):
+    # endog and strata are not used for lhr and hr
+    time, status, exog, _, strata, _ = _baseline_hazard_data()
+    mod = PHReg(time, exog, status, strata=strata)
+    params = [0.1, 0.2]
+    value = time if name == "endog" else strata
+    with pytest.warns(FutureWarning, match=f"{name} with more than one column"):
+        pred = mod.predict(
+            params, exog=exog, pred_type=pred_type, **{name: np.c_[value, value]}
+        )
+    expected = mod.predict(params, exog=exog, pred_type=pred_type)
+    assert_allclose(pred.predicted_values, expected.predicted_values, rtol=1e-12)
+
+
+@pytest.mark.parametrize("pred_type", ["surv", "cumhaz"])
+def test_predict_strata_row_deprecated(pred_type):
+    time, status, exog, _, strata, _ = _baseline_hazard_data()
+    mod = PHReg(time, exog, status, strata=strata)
+    params = [0.1, 0.2]
+    with pytest.warns(FutureWarning, match="strata with one row"):
+        pred = mod.predict(params, strata=strata[None, :], pred_type=pred_type)
+    expected = mod.predict(params, strata=strata, pred_type=pred_type)
+    assert_allclose(pred.predicted_values, expected.predicted_values, rtol=1e-12)
+    # a row without a value for each observation gave nan
+    with pytest.raises(ValueError, match="strata is required to have ndim 1"):
+        mod.predict(params, strata=strata[None, :-1], pred_type=pred_type)
+    with pytest.raises(ValueError, match="strata is required to have ndim 1"):
+        mod.predict(params, strata=np.c_[strata, strata], pred_type=pred_type)
+    # more endog values than rows gave nan
+    with pytest.raises(ValueError, match="strata is required to have ndim 1"):
+        mod.predict(
+            params,
+            exog=exog[:7],
+            endog=time[:9],
+            strata=strata[None, :7],
+            pred_type=pred_type,
+        )
 
 
 def test_get_distribution_exog():
@@ -1225,8 +1373,9 @@ def test_predict_invalid_arguments():
     # pred_type is not case sensitive
     pred = res.predict(pred_type="LHR").predicted_values
     assert_allclose(pred, exog @ res.params, rtol=1e-12)
+    # several parameter vectors have no meaning for the survival function
     with pytest.raises(ValueError, match="params"):
-        mod.predict(np.ones((2, 2)))
+        mod.predict(np.ones((2, 2)), pred_type="surv")
     with pytest.raises(ValueError, match="cov_params"):
         mod.predict(res.params, cov_params=np.ones((2, 2, 2)))
     with pytest.raises(ValueError, match="endog"):
@@ -1704,6 +1853,25 @@ def test_exact_r(name):
     assert_allclose(res.martingale_residuals, case["resid_martingale"], rtol=1e-7)
 
 
+@pytest.mark.parametrize("ties", ["breslow", "efron"])
+def test_get_distribution_r(ties):
+    # R survival::survfit.coxph, see results/generate_results_survfunc.R. The
+    # mass that is left after the last failure time is put on that time, so
+    # the mean is the restricted mean up to the last failure time.
+    res = pd.read_csv(rdir / "survfunc_r.csv")
+    res = {name: g["value"].to_numpy() for name, g in res.groupby("name")}
+    data = np.loadtxt(rdir / "survival_data_100_5.csv")
+    model = PHReg(data[:, 0], data[:, 3:], status=data[:, 1], ties=ties)
+    result = model.fit()
+    for dist in (result.get_distribution(), model.get_distribution(result.params)):
+        assert_allclose(dist.mean()[:20], res[f"dist_mean_{ties}"], rtol=1e-10)
+        assert_allclose(dist.xk[0], res[f"dist_times_{ties}"], rtol=1e-12)
+        surv = 1 - np.cumsum(dist.pk[:3], axis=1)
+        expected = res[f"dist_surv_{ties}"].reshape(3, -1)
+        assert_allclose(surv[:, :-1], expected[:, :-1], rtol=0, atol=1e-12)
+        assert_allclose(surv[:, -1], 0, atol=1e-12)
+
+
 def test_exact_no_ties():
     # Without tied failure times the exact partial likelihood, the Breslow and
     # the Efron approximation are the same.
@@ -1866,7 +2034,7 @@ def test_exact_not_implemented():
 
 
 def test_exact_fit_regularized_not_implemented():
-    # fit_regularized maximizes the Breslow likelihood, not the exact one
+    # fit_regularized is not available for the exact likelihood
     d = exact_results.data
     exog = np.column_stack([d["x"], d["z"]])
     mod = PHReg(d["time"], exog, d["status"], ties="exact")

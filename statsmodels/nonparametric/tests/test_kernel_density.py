@@ -11,6 +11,7 @@ from scipy import optimize, stats
 import statsmodels.api as sm
 from statsmodels.nonparametric._kernel_base import gpke
 from statsmodels.nonparametric.kernel_density import KDEMultivariate
+from statsmodels.nonparametric.tests.results.r_results import NP
 
 nparam = sm.nonparametric
 
@@ -2269,9 +2270,7 @@ def _product_gaussian(points, data, bw):
 @pytest.mark.parametrize("n_points", [2, 3])
 def test_kdemultivariate_data_predict_rows_are_points(n_points):
     # GH 608: a 2-D data_predict has one row per point and one column per
-    # variable.  One with one row per variable was transposed, except with as
-    # many points as variables, so that its orientation depended on the
-    # number of points.  It raises now.
+    # variable, also with as many points as variables.
     rng = np.random.default_rng(608)
     data = rng.standard_normal((50, 2))
     bw = np.array([0.5, 0.4])
@@ -2280,11 +2279,31 @@ def test_kdemultivariate_data_predict_rows_are_points(n_points):
     kern, kern_cdf = _product_gaussian(points, data, bw)
     assert_allclose(dens.pdf(points), kern.mean(1), rtol=1e-12)
     assert_allclose(dens.cdf(points), kern_cdf.mean(1), rtol=1e-12)
-    # one row per variable, with three points or one point
-    for shape in [(2, 3), (2, 1)]:
-        for method in (dens.pdf, dens.cdf):
-            with pytest.raises(ValueError, match="data_predict must have one row"):
-                method(rng.standard_normal(shape))
+    # neither one column nor one row per variable
+    for method in (dens.pdf, dens.cdf):
+        with pytest.raises(ValueError, match="data_predict must have one row"):
+            method(rng.standard_normal((3, 5)))
+
+
+@pytest.mark.parametrize("n_points", [1, 3, 50])
+@pytest.mark.parametrize("form", ["ndarray", "list of variables"])
+@pytest.mark.parametrize("method", ["pdf", "cdf"])
+def test_kdemultivariate_data_predict_with_one_column_per_point(method, form, n_points):
+    # A 2-D data_predict with one row per variable and another number of
+    # columns is read with one column per point, with a FutureWarning
+    rng = np.random.default_rng(608)
+    data = rng.standard_normal((50, 2))
+    bw = np.array([0.5, 0.4])
+    dens = KDEMultivariate(data, "cc", bw=bw, rng=0)
+    points = rng.standard_normal((n_points, 2))
+    kern, kern_cdf = _product_gaussian(points, data, bw)
+    expected = (kern if method == "pdf" else kern_cdf).mean(1).squeeze()
+    by_column = points.T if form == "ndarray" else [points[:, 0], points[:, 1]]
+    match = rf"data_predict of shape \(2, {n_points}\) is read as {n_points} points"
+    with pytest.warns(FutureWarning, match=match) as record:
+        estimate = getattr(dens, method)(by_column)
+    assert record[0].filename == __file__
+    assert_allclose(estimate, expected, rtol=1e-12)
 
 
 def test_kdemultivariate_data_predict_of_single_variable():
@@ -2299,8 +2318,10 @@ def test_kdemultivariate_data_predict_of_single_variable():
     assert_allclose(dens.pdf(points[:, None]), kern.mean(1), rtol=1e-12)
     assert_allclose(dens.pdf(points[0]), kern.mean(1)[0], rtol=1e-12)
     assert_allclose(dens.cdf(points[0]), kern_cdf.mean(1)[0], rtol=1e-12)
-    with pytest.raises(ValueError, match="data_predict must have one row per"):
-        dens.pdf(points[None, :])
+    match = r"data_predict of shape \(1, 3\) is read as 3 points of 1 variable,"
+    with pytest.warns(FutureWarning, match=match):
+        estimate = dens.pdf(points[None, :])
+    assert_allclose(estimate, kern.mean(1), rtol=1e-12)
 
 
 @pytest.mark.parametrize("method", ["pdf", "cdf"])
@@ -2324,9 +2345,17 @@ def test_conditional_predict_rows_are_points(method):
     assert_allclose(estimate(y, x), expected, rtol=1e-12)
     assert_allclose(estimate(y[:, 0], x), expected, rtol=1e-12)
     with pytest.raises(ValueError, match="exog_predict must have one row per"):
-        estimate(np.zeros(3), rng.standard_normal((2, 3)))
-    with pytest.raises(ValueError, match="endog_predict must have one row per"):
-        estimate(np.zeros((1, 3)), rng.standard_normal((3, 2)))
+        estimate(np.zeros(3), rng.standard_normal((3, 5)))
+    # one column per point is read as before, with a FutureWarning
+    y = rng.standard_normal((3, 1))
+    x = rng.standard_normal((3, 2))
+    expected = estimate(y, x)
+    with pytest.warns(FutureWarning, match=r"_predict of shape") as record:
+        transposed = estimate(y.T, x.T)
+    names = [str(w.message).split()[0] for w in record]
+    assert names == ["endog_predict", "exog_predict"]
+    assert all(w.filename == __file__ for w in record)
+    assert_allclose(transposed, expected, rtol=1e-12)
 
 
 @pytest.mark.parametrize("model", ["kde", "conditional"])
@@ -2546,3 +2575,184 @@ def test_rng_warning_only_if_generator_is_used(construct, recwarn):
     # change the results
     construct()
     assert not [w for w in recwarn if "After 0.18 or January 2028" in str(w.message)]
+
+
+# Comparisons with np 0.70.5 at fixed bandwidths, see
+# results/generate_results_np.R.  The keys of NP name the variables, the
+# dependent variable first for the conditional estimators.
+_NP_BW = {"x1": 0.6, "x2": 0.5, "o": 0.3, "u": 0.4}
+
+
+def _np_reference_data():
+    # the data of generate_results_np.R, two continuous variables, an ordered
+    # and an unordered variable
+    i = np.arange(1, 31)
+    data = {
+        "x1": 2 * np.sin(1.3 * i),
+        "x2": np.cos(0.7 * i),
+        "o": i % 3,
+        "u": (7 * i) % 4,
+    }
+    return pd.DataFrame(data).astype(float)
+
+
+def _np_types(names):
+    return "".join({"x1": "c", "x2": "c"}.get(name, name) for name in names)
+
+
+def _np_kde(names):
+    data = _np_reference_data()[names].to_numpy()
+    bw = np.array([_NP_BW[name] for name in names])
+    return KDEMultivariate(data, _np_types(names), bw=bw, rng=0)
+
+
+def _np_kde_conditional(names):
+    data = _np_reference_data()[names].to_numpy()
+    bw = np.array([_NP_BW[name] for name in names])
+    return nparam.KDEMultivariateConditional(
+        data[:, :1],
+        data[:, 1:],
+        _np_types(names[:1]),
+        _np_types(names[1:]),
+        bw=bw,
+        rng=0,
+    )
+
+
+_NP_UNCONDITIONAL = {
+    "cc": ["x1", "x2"],
+    "u": ["u"],
+    "o": ["o"],
+    "co": ["x1", "o"],
+    "cu": ["x1", "u"],
+    "ccou": ["x1", "x2", "o", "u"],
+}
+_NP_CONDITIONAL = {
+    "c_u": ["x1", "u"],
+    "c_o": ["x1", "o"],
+    "c_c": ["x1", "x2"],
+    "u_c": ["u", "x1"],
+    "o_c": ["o", "x1"],
+    "u_co": ["u", "x1", "o"],
+    "o_uc": ["o", "u", "x1"],
+}
+
+
+@pytest.mark.parametrize("key", list(_NP_UNCONDITIONAL))
+def test_cv_ml_criterion_np(key):
+    # npudensbw returns the log likelihood, loo_likelihood is its negative
+    # without the constant nobs * log(nobs - 1)
+    model = _np_kde(_NP_UNCONDITIONAL[key])
+    loglike = -model.loo_likelihood(model.bw, np.log)
+    loglike -= model.nobs * np.log(model.nobs - 1)
+    assert_allclose(loglike, NP[f"udens cv.ml {key}"][0], rtol=1e-12)
+
+
+@pytest.mark.parametrize("key", ["cc", "u", "cu"])
+def test_cv_ls_criterion_np(key):
+    # npudensbw maximizes the negative of the criterion.  np's normal density
+    # convolution agrees with the closed form to about 1e-10.
+    model = _np_kde(_NP_UNCONDITIONAL[key])
+    expected = -NP[f"udens cv.ls {key}"][0]
+    assert_allclose(model.imse(model.bw), expected, rtol=2e-9)
+
+
+@pytest.mark.parametrize("key", ["o", "co"])
+def test_cv_ls_criterion_ordered_np(key):
+    # The Wang-Ryzin kernel has mass at all integers.  npudensbw sums the
+    # squared density over all integers, statsmodels over the observed levels,
+    # which is the first term of the least squares criterion for a variable
+    # with this support.  The reference is this sum of np's densities.
+    model = _np_kde(_NP_UNCONDITIONAL[key])
+    loo = -model.loo_likelihood(model.bw, lambda x: x)
+    loo /= model.nobs * (model.nobs - 1)
+    expected = NP[f"udens squared {key}"][0] - 2 * loo
+    assert_allclose(model.imse(model.bw), expected, rtol=1e-10)
+    # np adds the squares at the integers that are not levels
+    assert model.imse(model.bw) < -NP[f"udens cv.ls {key}"][0]
+
+
+@pytest.mark.parametrize("key", ["co", "cu"])
+def test_cdf_discrete_np(key):
+    # The cdf of a discrete variable is the sum of the kernel estimates over
+    # the observed levels up to the evaluation point, computed here with
+    # npksum.  npudist also counts the mass of the Wang-Ryzin kernel below the
+    # lowest level (and np 0.70.5 has a wrong kernel cdf above its center, 0.7
+    # at one level above it and 0.85 at the center for bw = 0.3), and it does
+    # not support unordered variables.
+    model = _np_kde(_NP_UNCONDITIONAL[key])
+    # rtol: np's normal cdf agrees with the exact one to about 1e-10
+    assert_allclose(model.cdf(), NP[f"udist {key}"], rtol=1e-9)
+
+
+@pytest.mark.parametrize("key", list(_NP_CONDITIONAL))
+def test_conditional_pdf_np(key):
+    model = _np_kde_conditional(_NP_CONDITIONAL[key])
+    assert_allclose(model.pdf(), NP[f"cdens {key}"], rtol=1e-11)
+
+
+@pytest.mark.parametrize("key", ["c_u", "u_c", "o_c", "u_co", "o_uc"])
+def test_conditional_cdf_np(key):
+    # npcdist for the continuous dependent variable, the sum of npcdens over
+    # the observed levels for the discrete ones, see test_cdf_discrete_np
+    model = _np_kde_conditional(_NP_CONDITIONAL[key])
+    assert_allclose(model.cdf(), NP[f"cdist {key}"], rtol=1e-9)
+
+
+@pytest.mark.parametrize("key", list(_NP_CONDITIONAL))
+def test_conditional_criteria_np(key):
+    # The criteria computed from the leave-one-out densities of npcdens.  The
+    # value of cv.ls in npcdensbw differs, since it does not leave out the
+    # observation in the integrated squared density.
+    model = _np_kde_conditional(_NP_CONDITIONAL[key])
+    loglike = -model.loo_likelihood(model.bw, np.log)
+    assert_allclose(loglike, NP[f"cdens cv.ml {key}"][0], rtol=1e-11)
+    assert_allclose(model.imse(model.bw), NP[f"cdens cv.ls {key}"][0], rtol=1e-11)
+
+
+def test_normal_reference_np():
+    # npudensbw uses the constant 1.059224, (4 / 3)**0.2 rounded, in place of
+    # 1.06 and the standard deviation with ddof=1.  Its spread is the smaller of the
+    # standard deviation and robust measures, the standard deviation here.
+    data = _np_reference_data()[["x1", "x2"]].to_numpy()
+    model = KDEMultivariate(data, "cc", bw="normal_reference", rng=0)
+    nobs = data.shape[0]
+    factor = 1.059224 / 1.06 * np.sqrt(nobs / (nobs - 1))
+    assert_allclose(factor * model.bw, NP["normal-reference"], rtol=1e-10)
+
+
+@pytest.mark.parametrize("efficient", [False, True])
+@pytest.mark.parametrize("conditional", [False, True])
+def test_bw_cv_ls_case_deprecated(efficient, conditional):
+    rng = np.random.default_rng(1915)
+    data = rng.standard_normal((60, 2))
+    settings = sm.nonparametric.EstimatorSettings(
+        efficient=efficient, randomize=False, n_sub=30, n_jobs=1
+    )
+
+    def fit(bw):
+        if conditional:
+            return sm.nonparametric.KDEMultivariateConditional(
+                data[:, 0], data[:, 1], "c", "c", bw, defaults=settings
+            )
+        return KDEMultivariate(data, "cc", bw=bw, defaults=settings)
+
+    expected = fit("cv_ls")
+    with pytest.warns(FutureWarning, match="It is read as 'cv_ls'"):
+        res = fit("CV_LS")
+    assert_allclose(res.bw, expected.bw, rtol=1e-10)
+    assert res._bw_method == "cv_ls"
+
+
+@pytest.mark.parametrize("efficient", [False, True])
+def test_bw_cv_ls_case_regression_raises(efficient):
+    # KernelReg ran aic for "CV_LS", so there is no value to keep
+    rng = np.random.default_rng(1915)
+    x = rng.standard_normal((60, 1))
+    settings = sm.nonparametric.EstimatorSettings(
+        efficient=efficient, randomize=False, n_sub=30, n_jobs=1
+    )
+    with pytest.raises(ValueError, match="bw must be one of"):
+        sm.nonparametric.KernelReg(
+            x[:, 0], x, "c", bw="CV_LS", defaults=settings
+        )

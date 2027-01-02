@@ -9,11 +9,15 @@ from scipy import optimize
 
 from statsmodels.robust import norms
 from statsmodels.robust.resistant_linear_model import RLMDetSMM
+from statsmodels.robust.tools import _var_normal_jump
 from statsmodels.tools.numdiff import (  # _approx_fprime_cs_scalar,  # not yet
     _approx_fprime_scalar,
 )
 
 from .results import results_norms as res_r
+from .results.results_robust_r import results_r
+
+chem = results_r["chem"]["data"]
 
 cases = [
     (norms.Hampel, (1.5, 3.5, 8.), res_r.res_hampel),
@@ -350,6 +354,11 @@ def set_constant(cls, name, value, way):
 def test_invalid_constant_raises(cls, name, value, way):
     # zero, negative or nan constants previously constructed degenerate norms
     # whose psi is identically zero or nan
+    if cls is norms.StudentT and -np.inf < value < 0:
+        # see test_studentt_negative_c_deprecated
+        with pytest.warns(FutureWarning, match="A negative c is deprecated"):
+            set_constant(cls, name, value, way)
+        return
     with pytest.raises(ValueError, match=f"{name} must be positive, got "):
         set_constant(cls, name, value, way)
 
@@ -359,7 +368,7 @@ def test_invalid_constant_inplace_keeps_state(cls, name):
     norm = default_norm(cls)
     old = getattr(norm, name)
     with pytest.raises(ValueError, match=f"{name} must be positive"):
-        norm._set_tuning_param(-1.0, inplace=True)
+        norm._set_tuning_param(0.0, inplace=True)
     assert getattr(norm, name) == old
 
 
@@ -369,7 +378,6 @@ def test_invalid_constant_inplace_keeps_state(cls, name):
     [
         (None, TypeError, "must be float_like"),
         ("2", TypeError, "must be float_like"),
-        (True, TypeError, "must be float_like"),
         (1 + 1j, TypeError, "must be float_like"),
         (1 + 0j, TypeError, "must be float_like"),
         (np.complex128(2), TypeError, "must be float_like"),
@@ -549,7 +557,7 @@ def test_tukeyquartic_invalid_k_raises(k):
         norms.TukeyQuartic(k=k)
 
 
-@pytest.mark.parametrize("k", [None, "4", True, 2.5, np.nan, np.inf, 4 + 0j])
+@pytest.mark.parametrize("k", [None, "4", 2.5, np.nan, np.inf, 4 + 0j])
 def test_tukeyquartic_wrong_type_k_raises(k):
     with pytest.raises(TypeError, match="k must be integer_like"):
         norms.TukeyQuartic(k=k)
@@ -579,11 +587,10 @@ def test_studentt_invalid_df_raises(df):
     [
         (None, TypeError, "df must be float_like"),
         ("4", TypeError, "df must be float_like"),
-        (True, TypeError, "df must be float_like"),
         (4 + 1j, TypeError, "df must be float_like"),
         # df is a scalar
         ([4.0, 5.0], TypeError, "df must be float_like"),
-        (np.array([4.0]), TypeError, "df must be float_like"),
+        (np.array([4.0, 5.0]), TypeError, "df must be float_like"),
     ],
 )
 def test_studentt_wrong_type_df_raises(df, exc, msg):
@@ -678,9 +685,7 @@ def test_mquantile_invalid_q_raises(q):
         norms.MQuantileNorm(q, norms.HuberT())
 
 
-@pytest.mark.parametrize(
-    "q", [None, "0.5", True, 0.5 + 0j, [0.5], np.array([0.5, 0.5])]
-)
+@pytest.mark.parametrize("q", [None, "0.5", 0.5 + 0j, [0.5], np.array([0.5, 0.5])])
 def test_mquantile_wrong_type_q_raises(q):
     with pytest.raises(TypeError, match="q must be float_like"):
         norms.MQuantileNorm(q, norms.HuberT())
@@ -756,11 +761,10 @@ def test_hampel_inf_constants(a, b, c):
     [
         None,
         "2",
-        True,
         1 + 1j,
         [],
         # arrays do not work in the methods of the norm, a scalar is required
-        np.array([2.0]),
+        [2.0],
         [2.0, 2.0, 2.0, 2.0],
         np.ones(4),
     ],
@@ -807,7 +811,7 @@ def test_hampel_set_tuning_param_invalid(c, inplace):
 
 
 @pytest.mark.parametrize("inplace", [False, True])
-@pytest.mark.parametrize("c", [None, "8", True, 1 + 1j, [], np.ones(3)])
+@pytest.mark.parametrize("c", [None, "8", 1 + 1j, [], np.ones(3)])
 def test_hampel_set_tuning_param_wrong_type(c, inplace):
     norm = norms.Hampel()
     with pytest.raises(TypeError, match="c must be "):
@@ -818,6 +822,92 @@ def test_hampel_set_tuning_param_wrong_type(c, inplace):
 def test_hampel_set_tuning_param_inf():
     norm = norms.Hampel()._set_tuning_param(np.inf, inplace=True)
     assert (norm.a, norm.b, norm.c) == (np.inf, np.inf, np.inf)
+
+
+def assert_same_norm(norm, expected):
+    z = np.array([-9.0, -2.5, -0.5, 0.0, 0.5, 2.5])
+    # the length of z fits an array valued constant with two elements
+    for method in ("rho", "psi", "weights", "psi_deriv"):
+        for points in (z[:2], z[2:4], z[4:]):
+            actual = getattr(norm, method)(points)
+            assert_allclose(actual, getattr(expected, method)(points), rtol=1e-14)
+
+
+@pytest.mark.parametrize("way", set_ways)
+@pytest.mark.parametrize("cls, name", norms_one_constant)
+def test_bool_constant_raises(cls, name, way):
+    with pytest.raises(TypeError, match=f"{name} must be float_like"):
+        set_constant(cls, name, True, way)
+
+
+@pytest.mark.parametrize("way", set_ways)
+@pytest.mark.parametrize(
+    "value",
+    [np.array([True, True]), np.array([1.5, 2], dtype=object)],
+    ids=["bool", "object"],
+)
+@pytest.mark.parametrize("cls, name", norms_one_constant)
+def test_bool_object_array_constant_deprecated(cls, name, value, way):
+    with pytest.warns(FutureWarning, match=f"as {name} is deprecated") as rec:
+        norm = set_constant(cls, name, value, way)
+    assert rec[0].filename == __file__
+    assert getattr(norm, name).dtype == np.double
+    assert_same_norm(norm, set_constant(cls, name, value.astype(float), way))
+
+
+def test_bool_array_constant_with_false_raises():
+    with pytest.raises(ValueError, match="t must be positive"):
+        norms.HuberT(np.array([True, False]))
+
+
+@pytest.mark.parametrize("pos", ["a", "b", "c"])
+def test_hampel_size_one_array_deprecated(pos):
+    constants = dict(a=2.0, b=4.0, c=8.0)
+    expected = norms.Hampel(**constants)
+    constants[pos] = np.array([constants[pos]])
+    with pytest.warns(FutureWarning, match=f"one element as {pos}") as rec:
+        norm = norms.Hampel(**constants)
+    assert rec[0].filename == __file__
+    assert type(getattr(norm, pos)) is float
+    assert_same_norm(norm, expected)
+
+
+@pytest.mark.parametrize("inplace", [False, True])
+def test_hampel_set_tuning_param_size_one_array_deprecated(inplace):
+    with pytest.warns(FutureWarning, match="one element as c") as rec:
+        norm = norms.Hampel()._set_tuning_param(np.array([6]), inplace=inplace)
+    assert rec[0].filename == __file__
+    assert (norm.a, norm.b, norm.c) == (1.5, 3.0, 6.0)
+
+
+@pytest.mark.parametrize("df", [np.array([4.0]), np.array([[4]])])
+def test_studentt_size_one_array_df_deprecated(df):
+    with pytest.warns(FutureWarning, match="one element as df") as rec:
+        norm = norms.StudentT(c=2.0, df=df)
+    assert rec[0].filename == __file__
+    assert norm.df == 4.0
+    assert_same_norm(norm, norms.StudentT(c=2.0, df=4.0))
+
+
+@pytest.mark.parametrize("way", set_ways)
+@pytest.mark.parametrize("c", [-1.0, -2, np.float32(-1.5), np.array(-3.0)])
+def test_studentt_negative_c_deprecated(c, way):
+    with pytest.warns(FutureWarning, match="A negative c is deprecated") as rec:
+        norm = set_constant(norms.StudentT, "c", c, way)
+    assert rec[0].filename == __file__
+    assert norm.c == -float(c)
+    assert_same_norm(norm, set_constant(norms.StudentT, "c", -float(c), way))
+
+
+@pytest.mark.parametrize("q", [np.array([0.3]), np.array([[0.3]])])
+def test_mquantile_size_one_array_q_deprecated(q):
+    with pytest.warns(FutureWarning, match="one element as q") as rec:
+        norm = norms.MQuantileNorm(q, norms.HuberT())
+    assert rec[0].filename == __file__
+    assert norm.q == 0.3
+    z = np.array([-9.0, -0.5, 0.5, 9.0])
+    expected = norms.MQuantileNorm(0.3, norms.HuberT())
+    assert_allclose(norm.psi(z), expected.psi(z), rtol=1e-15)
 
 
 @pytest.mark.parametrize("initial", [None, 0.5, [0.5]])
@@ -905,3 +995,47 @@ def test_least_squares_rho_small_integers(dtype):
     rho = norms.LeastSquares().rho(z)
     assert_allclose(rho, 0.5 * z.astype(float) ** 2, rtol=1e-15)
     assert_allclose(norms.LeastSquares().rho(z[1]), 200.0, rtol=1e-15)
+
+
+@pytest.mark.parametrize(
+    "norm, case",
+    [
+        (norms.HuberT(), "huber"),
+        (norms.HuberT(), "huberM"),
+        (norms.Hampel(), "hampel"),
+        (norms.TukeyBiweight(), "biweight"),
+        (norms.AndrewWave(), "andrew"),
+        (norms.RamsayE(), "ramsay"),
+        (norms.TukeyQuartic(), "quartic"),
+        (norms.StudentT(df=1), "t1"),
+        (norms.TrimmedMean(), "trimmed"),
+        (norms.MQuantileNorm(0.2, norms.HuberT()), "mq20"),
+    ],
+)
+def test_estimate_location_r(norm, case):
+    # robustbase::huberM and MASS::rlm on a constant, at the scale of R.
+    # MASS::chem has an outlier, 28.95
+    expected = results_r[f"location_{case}"]
+    mu = norms.estimate_location(chem, expected["scale"], norm, maxiter=500, tol=1e-13)
+    assert_allclose(mu, expected["mu"], rtol=1e-11)
+    # default convergence tolerance
+    mu = norms.estimate_location(chem, expected["scale"], norm, maxiter=500)
+    assert_allclose(mu, expected["mu"], rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "norm, case",
+    [
+        (norms.HuberT(), "huber"),
+        (norms.TukeyBiweight(), "biweight"),
+        (norms.RamsayE(), "ramsay"),
+        (norms.TukeyQuartic(), "quartic"),
+        (norms.StudentT(df=1), "t1"),
+        (norms.StudentT(c=1.5, df=4), "t4"),
+        (norms.TrimmedMean(), "trimmed"),
+    ],
+)
+def test_efficiency_r(norm, case):
+    # numerical integration in R of the weights used in rlm
+    eff = 1 / _var_normal_jump(norm)
+    assert_allclose(eff, results_r[f"efficiency_{case}"]["eff"], rtol=1e-6)

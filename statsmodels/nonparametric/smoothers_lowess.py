@@ -7,6 +7,7 @@ Author : Josef Perktold
 
 """
 
+from decimal import Decimal
 import warnings
 
 import numpy as np
@@ -17,6 +18,7 @@ from statsmodels.tools._validation import (
     float_like,
     int_like,
     is_bool_like,
+    is_float_like,
     string_like,
 )
 from statsmodels.tools._validation.labels import _match_to_first
@@ -36,6 +38,17 @@ def _number(value, name, validator):
             stacklevel=_stacklevel_outside_statsmodels(),
         )
         value = int(value)
+    elif (
+        validator is float_like and isinstance(value, Decimal) and value.is_finite()
+    ):
+        warnings.warn(
+            f"A decimal.Decimal {name} is deprecated and will raise a TypeError "
+            f"in statsmodels 0.18. It is converted to a float for now. Pass "
+            f"{name}={float(value)} instead.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        value = float(value)
     return validator(value, name)
 
 
@@ -93,6 +106,12 @@ def lowess(
 
            With ``missing="raise"``, an error is raised only if xvals
            contains nan or inf. It was raised for any xvals before.
+
+        .. deprecated:: 0.16.0
+
+           A finite scalar is used as an array with one element and emits a
+           ``FutureWarning``. It will raise a ``ValueError`` in statsmodels
+           0.18.
     is_sorted : bool, optional
         If False (default), then the data will be sorted by exog before
         calculating lowess. If True, then it is assumed that the data is
@@ -208,7 +227,9 @@ def lowess(
 
        A bool `frac`, `it` or `delta` emits a ``FutureWarning`` and is used
        as 0 or 1 as before. It will raise a ``TypeError`` after statsmodels
-       0.18 is released.
+       0.18 is released. A :class:`decimal.Decimal` `frac` or `delta` is
+       converted to a float with a ``FutureWarning``, and will raise a
+       ``TypeError`` in statsmodels 0.18.
 
     .. deprecated:: 0.16.0
 
@@ -257,6 +278,16 @@ def lowess(
     ).arrays
     endog = array_like(endog, "endog", mindim=0, shape=(None,))
     exog = array_like(exog, "exog", mindim=0, shape=(None,))
+    # 0.15.0 fitted at a scalar xvals. A nan or inf is not fitted and raises
+    if is_float_like(xvals, strict=True) and np.isfinite(xvals):
+        warnings.warn(
+            "A scalar xvals is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. It is used as an array with one element, and "
+            f"the result has one element. Pass xvals=[{xvals}] instead.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        xvals = [xvals]
     # xvals is converted to float before it is passed to _lowess
     xvals = array_like(xvals, "xvals", mindim=0, shape=(None,), optional=True)
     frac = _number(frac, "frac", float_like)

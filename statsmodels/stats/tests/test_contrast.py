@@ -1,9 +1,11 @@
+import pickle
 import re
 import warnings
 
 import numpy as np
 import numpy.random
 from numpy.testing import assert_allclose, assert_almost_equal, assert_equal
+import pandas as pd
 import pytest
 from scipy import stats
 
@@ -463,7 +465,7 @@ def test_t_test_shapes(k_constraints, use_t):
     exog = sm.add_constant(rng.standard_normal((50, 2)))
     res = sm.OLS(exog.sum(1) + rng.standard_normal(50), exog).fit()
 
-    tt = res.t_test(np.eye(3)[:k_constraints], use_t=use_t)
+    tt = res.t_test(np.eye(3)[:k_constraints], use_t=use_t, future_shape=True)
     for name in ("effect", "sd", "tvalue", "statistic", "pvalue"):
         assert np.shape(getattr(tt, name)) == (k_constraints,), name
     assert tt.conf_int().shape == (k_constraints, 2)
@@ -474,6 +476,203 @@ def test_t_test_shapes(k_constraints, use_t):
     table = tt.summary_frame()
     assert table.shape == (k_constraints, 6)
     assert_allclose(table["std err"], tt.sd, rtol=1e-12)
+
+
+def _one_restriction_results():
+    rng = np.random.default_rng(12345)
+    exog = sm.add_constant(rng.standard_normal((50, 2)))
+    return sm.OLS(exog.sum(1) + rng.standard_normal(50), exog).fit()
+
+
+def _no_warning(func, *args, **kwargs):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        return func(*args, **kwargs)
+
+
+def _assert_shapes(results, names, future_shape):
+    # future_shape: 1-d arrays. Otherwise (1, 1) and a 0-d p-value, as in 0.15
+    for name in names:
+        value = getattr(results, name)
+        assert type(value) is np.ndarray, name
+        if future_shape:
+            assert value.shape == (1,), name
+        elif name == "pvalue":
+            assert value.shape == ()
+        else:
+            assert value.shape == (1, 1), name
+
+
+@pytest.mark.parametrize("r_matrix", [[0, 1, 0], "x1 = 0"], ids=["array", "str"])
+@pytest.mark.parametrize("use_t", [True, False])
+def test_t_test_one_restriction_default_warns(use_t, r_matrix):
+    res = _one_restriction_results()
+    msg = "t_test with a single restriction are deprecated.*Pass future_shape=True"
+    with pytest.warns(FutureWarning, match=msg) as record:
+        tt = res.t_test(r_matrix, use_t=use_t)
+    assert len(record) == 1
+    assert record[0].filename == __file__
+
+    names = ("sd", "tvalue", "statistic", "pvalue")
+    _assert_shapes(tt, names, future_shape=False)
+    assert tt.effect.shape == (1,)
+    assert_allclose(tt.sd[0][0], res.bse[1], rtol=1e-12)
+    assert_allclose(tt.tvalue[0][0], res.tvalues[1], rtol=1e-12)
+    assert_allclose(tt.statistic[0, 0], res.tvalues[1], rtol=1e-12)
+    dist = stats.t(res.df_resid) if use_t else stats.norm
+    pvalue = 2 * dist.sf(np.abs(res.tvalues[1]))
+    assert_allclose(_no_warning(float, tt.pvalue), pvalue, rtol=1e-12)
+    assert _no_warning(format, tt.pvalue, ".3f") == f"{pvalue:.3f}"
+
+
+@pytest.mark.parametrize("use_t", [True, False])
+def test_t_test_flat_one_restriction(use_t):
+    res = _one_restriction_results()
+    r_matrix = [0, 1, 0]
+    with pytest.warns(FutureWarning, match="Pass future_shape=True"):
+        default = res.t_test(r_matrix, use_t=use_t)
+    old = _no_warning(res.t_test, r_matrix, use_t=use_t, future_shape=False)
+    new = _no_warning(res.t_test, r_matrix, use_t=use_t, future_shape=True)
+    names = ("sd", "tvalue", "statistic", "pvalue")
+    _assert_shapes(old, names, future_shape=False)
+    _assert_shapes(new, names, future_shape=True)
+    for name in ("effect",) + names:
+        value = getattr(new, name)
+        assert_allclose(np.squeeze(getattr(old, name)), value[0], rtol=1e-12)
+        assert_allclose(getattr(default, name), getattr(old, name), rtol=1e-12)
+
+    # the same tables for both shapes
+    assert old.conf_int().shape == new.conf_int().shape == (1, 2)
+    assert_allclose(old.conf_int(), new.conf_int(), rtol=1e-12)
+    frame = _no_warning(new.summary_frame)
+    assert frame.shape == (1, 6)
+    assert_allclose(_no_warning(old.summary_frame), frame, rtol=1e-12)
+    assert str(_no_warning(old.summary)) == str(_no_warning(new.summary))
+
+    for tt in (old, new):
+        loaded = pickle.loads(pickle.dumps(tt))
+        for name in names:
+            value = getattr(loaded, name)
+            assert type(value) is np.ndarray
+            assert value.shape == getattr(tt, name).shape
+
+
+@pytest.mark.parametrize("future_shape", [None, True, False])
+@pytest.mark.parametrize("use_t", [True, False])
+def test_t_test_several_restrictions_unchanged(use_t, future_shape):
+    res = _one_restriction_results()
+    tt = _no_warning(res.t_test, np.eye(3)[:2], use_t=use_t, future_shape=future_shape)
+    for name in ("effect", "sd", "tvalue", "statistic", "pvalue"):
+        value = getattr(tt, name)
+        assert type(value) is np.ndarray
+        assert value.shape == (2,), name
+    assert_allclose(tt.sd, res.bse[:2], rtol=1e-12)
+
+
+@pytest.mark.parametrize("use_f", [True, False])
+@pytest.mark.parametrize("k_constraints", [1, 2])
+def test_wald_test_array_flat(use_f, k_constraints):
+    # a Wald test has one statistic also with several restrictions. In 0.15
+    # it had shape (1, 1) with scalar=False and the p-value was a 0-d array
+    res = _one_restriction_results()
+    r_matrix = np.eye(3)[:k_constraints]
+    ref = _no_warning(res.wald_test, r_matrix, use_f=use_f)
+    msg = "wald_test with scalar=False are deprecated.*Pass future_shape=True"
+    with pytest.warns(FutureWarning, match=msg) as record:
+        default = res.wald_test(r_matrix, use_f=use_f, scalar=False)
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    old = _no_warning(
+        res.wald_test, r_matrix, use_f=use_f, scalar=False, future_shape=False
+    )
+    new = _no_warning(
+        res.wald_test, r_matrix, use_f=use_f, scalar=False, future_shape=True
+    )
+
+    names = ["statistic", "pvalue", "fvalue" if use_f else "tvalue"]
+    for wt, future_shape in [(default, False), (old, False), (new, True)]:
+        _assert_shapes(wt, names, future_shape)
+        assert_allclose(np.squeeze(wt.statistic), ref.statistic, rtol=1e-12)
+        assert_allclose(np.squeeze(wt.pvalue), ref.pvalue, rtol=1e-12)
+    assert _no_warning(float, default.pvalue) == float(np.squeeze(old.pvalue))
+    assert str(pickle.loads(pickle.dumps(old))) == str(old)
+
+
+@pytest.mark.parametrize("future_shape", [None, True, False])
+def test_wald_test_scalar_ignores_future_shape(future_shape):
+    res = _one_restriction_results()
+    wt = _no_warning(res.wald_test, [0, 1, 0], future_shape=future_shape)
+    assert type(wt.statistic) is float
+    assert type(wt.pvalue) is float
+    ft = _no_warning(res.f_test, [0, 1, 0])
+    assert type(ft.statistic) is float
+
+
+@pytest.mark.parametrize("method", ["t_test", "wald_test"])
+def test_flat_invalid(method):
+    res = _one_restriction_results()
+    with pytest.raises(TypeError, match="future_shape must be"):
+        getattr(res, method)([0, 1, 0], future_shape="yes")
+
+
+def test_contrast_conf_int_alpha_array_one_restriction():
+    # 0.15 returned the lower limits of all levels, then the upper limits
+    res = _one_restriction_results()
+    alpha = np.array([0.05, 0.1, 0.2])
+    new = res.t_test([0, 1, 0], future_shape=True)
+    old = res.t_test([0, 1, 0], future_shape=False)
+    expected = np.vstack([new.conf_int(alpha=a) for a in alpha])
+    with pytest.warns(FutureWarning, match="will raise a TypeError"):
+        assert_allclose(new.conf_int(alpha=alpha), expected, rtol=1e-12)
+    with pytest.warns(FutureWarning, match="will raise a TypeError"):
+        assert_allclose(
+            old.conf_int(alpha=alpha), expected.T.reshape(1, 6), rtol=1e-12
+        )
+
+
+def test_internal_callers_do_not_warn():
+    # a factor with two levels has one pairwise restriction
+    rng = np.random.default_rng(12345)
+    data = pd.DataFrame({"y": rng.standard_normal(20), "g": ["a", "b"] * 10})
+    res = sm.formula.ols("y ~ C(g)", data).fit()
+    pairwise = _no_warning(res.t_test_pairwise, "C(g)")
+    assert_allclose(pairwise.result_frame["pvalue-hs"], res.pvalues.iloc[1:])
+
+    # wald_test_terms keeps the shapes of 0.15 with scalar=False, with one
+    # warning of its own and none from its calls of wald_test
+    msg = "wald_test_terms with scalar=False are deprecated"
+    with pytest.warns(FutureWarning, match=msg) as record:
+        table = res.wald_test_terms(scalar=False).table
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    for statistic, pvalue in zip(table["statistic"], table["pvalue"], strict=True):
+        assert statistic.shape == (1, 1)
+        assert pvalue.shape == ()
+
+
+@pytest.mark.parametrize("future_shape", [True, False])
+def test_wald_test_terms_future_shape(future_shape):
+    rng = np.random.default_rng(12345)
+    data = pd.DataFrame(
+        {
+            "y": rng.standard_normal(30),
+            "x": rng.standard_normal(30),
+            "g": ["a", "b", "c"] * 10,
+        }
+    )
+    res = sm.formula.ols("y ~ x + C(g)", data).fit()
+    expected = res.wald_test_terms().table
+    wtt = _no_warning(res.wald_test_terms, scalar=False, future_shape=future_shape)
+    shapes = ((1,), (1,)) if future_shape else ((1, 1), ())
+    for name, shape in zip(["statistic", "pvalue"], shapes, strict=True):
+        for value, scalar in zip(wtt.table[name], expected[name], strict=True):
+            assert value.shape == shape
+            assert_allclose(np.ravel(value), [scalar], rtol=1e-12)
+    # no effect and no warning with the scalars of the default
+    table = _no_warning(res.wald_test_terms, future_shape=future_shape).table
+    pd.testing.assert_frame_equal(table, expected)
+    with pytest.raises(TypeError, match="future_shape must be"):
+        res.wald_test_terms(scalar=False, future_shape=1)
 
 
 @pytest.mark.parametrize("use_f", [True, False])
@@ -488,7 +687,7 @@ def test_wald_test_shapes(k_constraints, use_f):
     wt = res.wald_test(r_matrix, use_f=use_f)
     assert type(wt.statistic) is float
     assert type(wt.pvalue) is float
-    wt_arr = res.wald_test(r_matrix, use_f=use_f, scalar=False)
+    wt_arr = res.wald_test(r_matrix, use_f=use_f, scalar=False, future_shape=True)
     assert wt_arr.statistic.shape == (1,)
     assert wt_arr.pvalue.shape == (1,)
     assert_allclose(wt_arr.statistic, wt.statistic, rtol=1e-12)
@@ -505,8 +704,9 @@ def test_f_test_infinite_df(k_constraints, scalar):
     assert np.isinf(res.df_resid)
     r_matrix = np.eye(3)[:k_constraints]
 
-    ft = res.wald_test(r_matrix, use_f=True, scalar=scalar)
-    wt = res.wald_test(r_matrix, use_f=False, scalar=scalar)
+    kwds = {"scalar": scalar, "future_shape": True}
+    ft = res.wald_test(r_matrix, use_f=True, **kwds)
+    wt = res.wald_test(r_matrix, use_f=False, **kwds)
     assert ft.distribution == "F"
     assert np.shape(ft.pvalue) == np.shape(wt.pvalue)
     assert_allclose(ft.statistic * k_constraints, wt.statistic, rtol=1e-12)
@@ -767,3 +967,56 @@ def test_contrastfromcols_bad_shape(shape):
     D = rng.standard_normal((8, 3))
     with pytest.raises(ValueError, match="L must be 2-d"):
         smc.contrastfromcols(np.ones(shape), D)
+
+
+@pytest.fixture(scope="module")
+def t_test_res():
+    rng = np.random.default_rng(918276)
+    exog = sm.add_constant(rng.standard_normal((40, 2)))
+    endog = exog @ [1.0, 0.5, 0.0] + rng.standard_normal(40)
+    return sm.OLS(endog, exog).fit().t_test(np.eye(3))
+
+
+def test_contrast_conf_int_alpha_array_warns(t_test_res):
+    alpha = np.array([0.05, 0.1, 0.2])
+    expected = [t_test_res.conf_int(alpha=a)[i] for i, a in enumerate(alpha)]
+    with pytest.warns(FutureWarning, match="will raise a TypeError"):
+        res = t_test_res.conf_int(alpha=alpha)
+    assert_allclose(res, expected)
+
+
+@pytest.mark.parametrize("alpha", [[0.05, 1.5, 0.1], [0.05, 0.0, 0.1]])
+def test_contrast_conf_int_alpha_array_invalid(t_test_res, alpha):
+    with pytest.raises(TypeError, match="alpha must be float_like"):
+        t_test_res.conf_int(alpha=np.array(alpha))
+
+
+@pytest.mark.parametrize("method", ["summary", "summary_frame"])
+@pytest.mark.parametrize("r_matrix", [np.eye(3), np.eye(3)[:1]])
+def test_contrast_summary_alpha_array_raises(t_test_res, method, r_matrix):
+    # the table has one pair of limits for each constraint
+    res = smc.ContrastResults(
+        effect=t_test_res.effect[: len(r_matrix)],
+        sd=t_test_res.sd[: len(r_matrix)],
+        t=t_test_res.statistic[: len(r_matrix)],
+        df_denom=t_test_res.df_denom,
+    )
+    with pytest.raises(TypeError, match="alpha must be float_like"):
+        getattr(res, method)(alpha=np.array([0.05, 0.1, 0.2]))
+
+
+@pytest.mark.parametrize(
+    "effect, sd, df_denom",
+    [
+        # no residual degrees of freedom, the limits would be nan
+        (np.ones(3), np.ones(3), 0),
+        (np.ones(3), np.array([1.0, np.nan, 1.0]), 10),
+        # a column of effects does not give one interval per row
+        (np.ones((3, 1)), np.ones((3, 1)), 10),
+        (np.ones(2), np.ones(2), 10),
+    ],
+)
+def test_contrast_conf_int_alpha_array_no_intervals(effect, sd, df_denom):
+    res = smc.ContrastResults(effect=effect, sd=sd, t=effect, df_denom=df_denom)
+    with pytest.raises(TypeError, match="alpha must be float_like"):
+        res.conf_int(alpha=np.array([0.05, 0.1, 0.2]))

@@ -1,0 +1,4 @@
+- ``cov_nearest_factor_homog`` computes ``k`` in closed form. It was searched
+  in ``[0, 1e5]`` with an absolute tolerance, so that the result was wrong
+  without a warning for large variances, for example of data in currency
+  units, and wrong or an error for very small ones. :pr:`12727`

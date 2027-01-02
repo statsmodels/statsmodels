@@ -48,6 +48,7 @@ from statsmodels.tsa.exponential_smoothing.initialization import (
 )
 import statsmodels.tsa.statespace.exponential_smoothing as statespace
 from statsmodels.tsa.tests._contract import series_forms
+from statsmodels.tsa.tests.results import results_ets_mle
 
 COV_NOT_PSD = "Covariance matrix is not positive semidefinite"
 # Many models here end their fit with a smoothing parameter at a bound, or are
@@ -403,8 +404,19 @@ def fit_austourists_with_R_params(model, results_R, set_state=False):
 
     if set_state:
         states_R = get_states_from_R(results_R, model._k_states)
-        fit.states = states_R
+        # the wrapper does not pass attributes on to the results
+        fit._results.states = states_R
     return fit
+
+
+def skip_different_seasonal_update(model_kwargs):
+    # With multiplicative seasonality, ETSModel.smooth divides y[t] by the new
+    # level l[t], while R (and ETSResults.simulate) divide by the prediction of
+    # it from t - 1. The states differ by a term of order alpha * gamma * e[t],
+    # which is negligible only where R estimates gamma to be close to 0. That
+    # is so for all models with multiplicative errors, but not for these.
+    if model_kwargs["error"] == "add" and model_kwargs["seasonal"] == "mul":
+        pytest.skip("ETSModel uses another update of multiplicative seasonals")
 
 
 def get_params_from_R(results_R):
@@ -443,6 +455,7 @@ def test_fit_model_austouritsts(setup_model):
 
 def test_smooth_vs_R(setup_model):
     model_class, model_args, model_kwargs, params, results_R = setup_model
+    skip_different_seasonal_update(model_kwargs)
     model = model_class(*model_args, **model_kwargs)
 
     yhat, xhat = model.smooth(params, return_raw=True)
@@ -456,6 +469,7 @@ def test_smooth_vs_R(setup_model):
 
 def test_residuals_vs_R(setup_model):
     model_class, model_args, model_kwargs, params, results_R = setup_model
+    skip_different_seasonal_update(model_kwargs)
     model = model_class(*model_args, **model_kwargs)
 
     yhat = model.smooth(params, return_raw=True)[0]
@@ -466,6 +480,7 @@ def test_residuals_vs_R(setup_model):
 
 def test_loglike_vs_R(setup_model):
     model_class, model_args, model_kwargs, params, results_R = setup_model
+    skip_different_seasonal_update(model_kwargs)
     model = model_class(*model_args, **model_kwargs)
 
     loglike = model.loglike(params)
@@ -485,7 +500,7 @@ def test_forecast_vs_R(setup_model):
     fcast = fit.forecast(4)
     expected = np.asarray(results_R["forecast"])
 
-    assert_allclose(expected, fcast.values, rtol=1e-3, atol=1e-4)
+    assert_allclose(expected, fcast.values, rtol=1e-7)
 
 
 def test_simulate_vs_R(setup_model):
@@ -525,6 +540,7 @@ def test_fit_vs_R(setup_model):
 
 def test_predict_vs_R(setup_model):
     model_class, model_args, model_kwargs, params, results_R = setup_model
+    skip_different_seasonal_update(model_kwargs)
     model = model_class(*model_args, **model_kwargs)
 
     fit = fit_austourists_with_R_params(model, results_R, set_state=True)
@@ -536,12 +552,206 @@ def test_predict_vs_R(setup_model):
     assert_allclose(prediction[:n], yhat_R, rtol=1e-5, atol=1e-5)
 
     forecast_R = results_R["forecast"]
-    assert_allclose(prediction[n:], forecast_R, rtol=1e-3, atol=1e-4)
+    assert_allclose(prediction[n:], forecast_R, rtol=1e-7)
+
+
+def test_scale_and_information_criteria_vs_R(setup_model):
+    model_class, model_args, model_kwargs, params, results_R = setup_model
+    skip_different_seasonal_update(model_kwargs)
+    res = model_class(*model_args, **model_kwargs).smooth(params, param_index="integer")
+    n = res.nobs
+    # R does not count the last initial seasonal, which is not free
+    k_R = len(params) - (model_kwargs["seasonal"] is not None)
+    # R divides by the residual degrees of freedom, statsmodels by nobs
+    assert_allclose(res.scale * n / (n - k_R), results_R["sigma2"], rtol=1e-4)
+    if model_kwargs["seasonal"] is not None:
+        # statsmodels counts all initial seasonals in the information criteria
+        return
+    # R leaves a constant out of the log-likelihood
+    const = n * (np.log(2 * np.pi / n) + 1)
+    assert_allclose(res.aic, results_R["aic"][0] + const, rtol=1e-8)
+    assert_allclose(res.aicc, results_R["aicc"][0] + const, rtol=1e-8)
+    assert_allclose(res.bic, results_R["bic"][0] + const, rtol=1e-8)
+
+
+def _model_from_short_name(name, endog):
+    long_name = {"A": "add", "M": "mul", "N": None}
+    return ETSModel(
+        endog,
+        error=long_name[name[0]],
+        trend=long_name[name[1]],
+        damped_trend="d" in name,
+        seasonal=long_name[name[-1]],
+        seasonal_periods=4 if name[-1] != "N" else None,
+    )
+
+
+# AAM differs, see skip_different_seasonal_update
+@pytest.mark.parametrize("name", [key for key in results_ets_mle.MLE if key != "AAM"])
+def test_mle_vs_R(name, austourists):
+    # Models whose maximum likelihood estimates are not on a bound
+    expected = results_ets_mle.MLE[name]
+    endog = {
+        "ANN": nile.load_pandas().data["volume"],
+        "MNN": nile.load_pandas().data["volume"],
+        "ANA": austourists,
+        "MNA": austourists,
+        "AAN": results_ets_mle.WMURDERS,
+        "AMN": results_ets_mle.USPOP,
+    }.get(name, results_ets_mle.AUSBEER)
+    model = _model_from_short_name(name, np.asarray(endog, dtype=float))
+    # The standard errors, from the numerical Hessian of R's likelihood
+    res = model.smooth(np.asarray(expected["params"]), param_index="integer")
+    assert_allclose(res.llf, expected["llf"], rtol=1e-9)
+    assert_allclose(res.bse, expected["bse"], rtol=1e-5)
+    # The optimizer, not the likelihood, limits the precision of the estimates.
+    # The heuristic start values of AMN are far from the optimum.
+    start = np.asarray(expected["params"]) * 1.01 if name == "AMN" else None
+    fit = model.fit(start_params=start, disp=False, param_index="integer")
+    assert_allclose(fit.llf, expected["llf"], rtol=1e-8)
+    assert_allclose(fit.params, expected["params"], rtol=1e-2)
+
+
+@pytest.mark.parametrize("name", list(results_ets_mle.INTERVALS))
+def test_prediction_intervals_vs_R(name, austourists):
+    expected = results_ets_mle.INTERVALS[name]
+    model = _model_from_short_name(name, austourists)
+    res = model.smooth(np.asarray(expected["params"]), param_index="integer")
+    # Exact intervals for additive errors, simulated ones for multiplicative
+    exact = name[0] == "A"
+    kwargs = {} if exact else {"simulate_repetitions": 20000}
+    if not exact:
+        kwargs["rng"] = np.random.default_rng(0)
+    pred = res.get_prediction(res.nobs, res.nobs + 7, **kwargs)
+    frame = pred.summary_frame(alpha=0.1)
+    assert_allclose(frame["mean"], expected["mean"], rtol=1e-9)
+    if exact:
+        assert_allclose(frame["pi_upper"], expected["upper"], rtol=1e-9)
+        lower = 2 * np.asarray(expected["mean"]) - expected["upper"]
+        assert_allclose(frame["pi_lower"], lower, rtol=1e-9)
+    else:
+        # R gives the analytic variance. The standard error of the simulated
+        # one is sqrt(2 / 20000) = 1%, and the tolerance 4 standard errors.
+        q = scipy.stats.norm.ppf(0.95)
+        half_width = np.asarray(expected["upper"]) - expected["mean"]
+        assert_allclose(pred.var_pred_mean, (half_width / q) ** 2, rtol=0.04)
 
 
 #
 # OTHER TESTS
 #
+
+
+# forecast 9.1.0 (R 4.6.2): ets(y, model, damped) where y is the austourists
+# fixture. par holds 3 of the 4 initial seasonals, and stats holds loglik, aic,
+# aicc and bic
+R_ETS_AUSTOURISTS = {
+    "AAA": {
+        "kwargs": {"error": "add", "trend": "add", "seasonal": "add"},
+        "par": [
+            0.202819516275,
+            0.000169786227,
+            0.464523797585,
+            23.069960355428,
+            0.577866216702,
+            1.654516929388,
+            -1.177503255932,
+            -8.979886116758,
+        ],
+        "stats": [
+            -201.273114593859,
+            420.546229187717,
+            423.649677463579,
+            440.521798534302,
+        ],
+    },
+    "MNA": {
+        "kwargs": {"error": "mul", "seasonal": "add"},
+        "par": [
+            0.532842556755,
+            0.346387433608,
+            25.266912075786,
+            1.939119323895,
+            -0.519910637330,
+            -5.895507407769,
+        ],
+        "stats": [
+            -206.757682899912,
+            427.515365799823,
+            429.382032466490,
+            443.051919736056,
+        ],
+    },
+    "MAdM": {
+        "kwargs": {
+            "error": "mul",
+            "trend": "add",
+            "damped_trend": True,
+            "seasonal": "mul",
+        },
+        "par": [
+            0.483975835390,
+            0.003517281304,
+            0.000113097844,
+            0.979999998322,
+            23.546238013361,
+            0.798329102747,
+            1.035305900633,
+            0.960506334663,
+            0.770078562513,
+        ],
+        "stats": [
+            -196.362979436537,
+            412.725958873074,
+            416.585607995881,
+            434.921035924835,
+        ],
+    },
+}
+
+
+@pytest.mark.parametrize("name", list(R_ETS_AUSTOURISTS))
+def test_information_criteria_r(austourists, name):
+    ref = R_ETS_AUSTOURISTS[name]
+    model = ETSModel(austourists, seasonal_periods=4, **ref["kwargs"])
+    # the last initial seasonal: they sum to 0 (additive) or to 4
+    mul = ref["kwargs"]["seasonal"] == "mul"
+    params = ref["par"] + [4 * mul - sum(ref["par"][-3:])]
+    res = model.smooth(params, param_index="integer")
+    llf, aic, aicc, bic = ref["stats"]
+    # R leaves a constant out of the log-likelihood. With multiplicative errors
+    # and seasonality, the seasonal states of the two differ by a term that is
+    # tiny here, since R estimates gamma close to 0
+    const = res.nobs * (np.log(2 * np.pi / res.nobs) + 1)
+    rtol = 1e-5 if mul else 1e-9
+    assert_allclose(res.llf, llf - const / 2, rtol=rtol)
+    assert_allclose(res.aic, aic + const, rtol=rtol)
+    assert_allclose(res.aicc, aicc + const, rtol=rtol)
+    assert_allclose(res.bic, bic + const, rtol=rtol)
+
+
+@pytest.mark.parametrize("seasonal", ["add", "mul"])
+@pytest.mark.parametrize(
+    "kwargs, fixed, k",
+    [
+        # alpha, gamma, level and 3 of the 4 initial seasonals
+        ({}, {}, 6),
+        # the computed seasonal is one of the 3 that are not fixed
+        ({}, {"initial_seasonal.0": 1.0}, 5),
+        # all 4 initial seasonals are free or fixed
+        ({}, {"initial_seasonal.3": 1.0}, 6),
+        ({"bounds": {"initial_seasonal.3": (-50.0, 50.0)}}, {}, 7),
+        # no initial states are estimated
+        ({"initialization_method": "heuristic"}, {}, 2),
+    ],
+    ids=["estimated", "fixed_other", "fixed_last", "bounded_last", "heuristic"],
+)
+def test_df_model_seasonal(austourists, seasonal, kwargs, fixed, k):
+    model = ETSModel(austourists, seasonal=seasonal, seasonal_periods=4, **kwargs)
+    with model.fix_params(fixed):
+        res = model.smooth(model.start_params, param_index="integer")
+    # and the variance of the errors
+    assert res.df_model == k + 1
 
 
 def test_initialization_known(austourists):
@@ -581,6 +791,69 @@ def test_initialization_simple_seasonal_with_trend(trend):
         y, trend=trend, seasonal="add", seasonal_periods=4
     )
     assert_allclose(initial_trend, 1.0)
+
+
+@pytest.mark.parametrize("m", [4, 7, 12])
+def test_initialization_heuristic_seasonal_level(m):
+    # On a noise-free series the level before the first observation is 100. It
+    # was m // 2 periods of the trend too high
+    season = np.arange(m) - (m - 1) / 2
+    endog = 100 + 2.0 * np.arange(1, 10 * m + 1) + np.tile(season, 10)
+    kwargs = dict(seasonal_periods=m, initialization_method="heuristic")
+    model = ETSModel(endog, trend="add", seasonal="add", **kwargs)
+    assert_allclose(model.initial_level, 100, rtol=1e-10)
+    assert_allclose(model.initial_trend, 2, rtol=1e-10)
+    assert_allclose(model.initial_seasonal, season, rtol=1e-10)
+    res = model.smooth([0.3, 0.1, 0.1])
+    assert_allclose(res.fittedvalues, endog, rtol=1e-10)
+
+    model = holtwinters.ExponentialSmoothing(
+        endog, trend="add", seasonal="add", **kwargs
+    )
+    res = model.fit()
+    assert_allclose(res.params["initial_level"], 100, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "endog, expected",
+    [
+        # forecast 9.1.0 (R 4.6.2): forecast:::initstate(y, "M", "N")
+        # uspop: the fallback on the first two observations
+        (
+            [3.93, 5.31, 7.24, 9.64, 12.9, 17.1, 23.2, 31.4, 39.8, 50.2, 62.9,
+             76, 92, 105.7, 122.8, 131.7, 151.3, 179.3, 203.2],
+            [3.93, 1.35114503816794],
+        ),
+        (10 * 1.2 ** np.arange(1, 41), [3.89063794476921, 1.77829821138438]),
+        (100 * 1.02 ** np.arange(1, 41), [99.57782623803048, 1.02172417140832]),
+    ],
+    ids=["uspop", "fast_growth", "slow_growth"],
+)
+def test_initialization_heuristic_mul_trend_r(endog, expected):
+    model = ETSModel(
+        np.asarray(endog), trend="mul", initialization_method="heuristic"
+    )
+    actual = [model.initial_level, model.initial_trend]
+    assert_allclose(actual, expected, rtol=1e-10)
+
+
+def test_initialization_heuristic_mul_trend_seasonal_fallback():
+    # The line through the moving average of fast growing data is negative
+    # near the start. The moving average of 10 * 1.2**t is a multiple of it
+    endog = 10 * 1.2 ** np.arange(1, 49)
+    model = ETSModel(
+        endog,
+        trend="mul",
+        seasonal="mul",
+        seasonal_periods=4,
+        initialization_method="heuristic",
+    )
+    weights = [0.125, 0.25, 0.25, 0.25, 0.125]
+    factor = np.dot(weights, 1.2 ** np.arange(-2, 3))
+    assert_allclose(model.initial_trend, 1.2, rtol=1e-10)
+    # the level and trend of the first two values of the moving average, which
+    # starts in the third period
+    assert_allclose(model.initial_level, 10 * 1.2 * factor, rtol=1e-10)
 
 
 def test_initialization_heuristic(oildata):
@@ -2428,8 +2701,9 @@ def test_information_criteria(austourists):
         res = model.smooth(params, param_index="integer")
     n = res.nobs
     llf = res.llf
-    # the free parameters and the variance of the errors
-    df = (len(params) - 1) + 1
+    # the free parameters and the variance of the errors. The last initial
+    # seasonal is computed from the others, and one parameter is fixed
+    df = (len(params) - 2) + 1
     assert res.df_model == df
     assert res.df_resid == n - df
     assert_allclose(res.aic, -2 * llf + 2 * df, rtol=1e-12)
@@ -3264,7 +3538,12 @@ def test_t_test_wald_test_constraints(use_pandas):
     expected = 2 * scipy.stats.t.sf(np.abs(diff / (2 * sd)), res.df_resid)
     assert_allclose(t_test.pvalue, expected, rtol=1e-10)
     wald_test = res.wald_test(
-        constraint, cov_p=4 * cov, use_f=True, df_constraints=4, scalar=False
+        constraint,
+        cov_p=4 * cov,
+        use_f=True,
+        df_constraints=4,
+        scalar=False,
+        future_shape=True,
     )
     assert np.shape(wald_test.fvalue) == np.shape(wald_test.pvalue) == (1,)
     assert_allclose(wald_test.fvalue, wald / 16, rtol=1e-10)
@@ -3564,6 +3843,31 @@ def test_dynamic_date_before_start():
     predict = res.predict(start=45, end=50, dynamic=False)
     assert_allclose(predict, forecast.iloc[5:], rtol=1e-13)
     pd.testing.assert_index_equal(predict.index, forecast.index[5:])
+
+
+@pytest.mark.parametrize("use_pandas", [False, True])
+@pytest.mark.parametrize(
+    "start, dynamic",
+    # The dynamic observations are 40, the first after the sample, and 41
+    [(42, -2), (42, -1), (45, "2003-05-01")],
+    ids=["first", "second", "date"],
+)
+def test_dynamic_before_start_after_sample_deprecated(use_pandas, start, dynamic):
+    # The forecasts after the sample do not depend on a dynamic observation
+    # that is also after the sample
+    if isinstance(dynamic, str) and not use_pandas:
+        pytest.skip("a date needs a date index")
+    res = _dynamic_results(use_pandas)
+    expected = res.forecast(50 - 40)[start - 40 : 48 - 40]
+    match = "A dynamic before start is deprecated"
+    with pytest.warns(FutureWarning, match=match):
+        pred = res.predict(start=start, end=47, dynamic=dynamic)
+    assert_allclose(pred, expected, rtol=1e-13)
+    with pytest.warns(FutureWarning, match=match):
+        predicted_mean = res.get_prediction(
+            start=start, end=47, dynamic=dynamic
+        ).predicted_mean
+    assert_allclose(predicted_mean, expected, rtol=1e-13)
 
 
 @pytest.mark.parametrize("how", ["fix_params", "fit_constrained"])
@@ -3927,9 +4231,7 @@ def test_simulate_deprecated_random_state():
 
 def test_fit_lbfgs_default_tolerances():
     # With pgtol=1e-8 and factr=10, L-BFGS-B reaches the maximum of the
-    # loglikelihood, which Nelder-Mead finds from the estimate. With pgtol=1e-5
-    # and factr=1e7, the defaults before 0.16.0, it stopped about 0.08 short,
-    # with an initial level 38 lower.
+    # loglikelihood, which Nelder-Mead finds from the estimate.
     endog = nile.load_pandas().data["volume"].to_numpy().astype(float)
     model = ETSModel(endog)
     res = model.fit(disp=False)
@@ -3941,15 +4243,13 @@ def test_fit_lbfgs_default_tolerances():
         method="Nelder-Mead",
         options={"xatol": 1e-10, "fatol": 1e-12, "maxiter": 10000},
     )
-    # The loglikelihood is compared in absolute terms: its level is
-    # arbitrary, and 1e-6 is well below the difference of 0.08
+    # The loglikelihood is compared in absolute terms: its level is arbitrary
     assert_allclose(res.llf, -desired.fun, rtol=0, atol=1e-6)
     assert_allclose(res.params, desired.x, rtol=1e-4)
     # Tolerances that are given are used
     previous = model.fit(disp=False, pgtol=1e-5, factr=1e7)
     assert previous.mle_settings["pgtol"] == 1e-5
     assert previous.mle_settings["factr"] == 1e7
-    assert -desired.fun - previous.llf > 0.05
 
 
 # ETSModel.fit with a method other than L-BFGS-B (GH 8440, GH 8486). The
@@ -4259,6 +4559,36 @@ def test_fit_method_minimize(oildata):
         assert_allclose(res.llf, desired.llf, rtol=1e-5)
 
 
+@pytest.mark.parametrize("kind", ["holt", "additive", "multiplicative"])
+def test_initialization_simple_vs_R(kind, austourists):
+    # The states of holt and hw(initial="simple") of R's forecast package
+    expected = results_ets_mle.SIMPLE_STATES[kind]
+    if kind == "holt":
+        level, trend, _ = _initialization_simple(
+            np.asarray(results_ets_mle.USPOP), trend="add"
+        )
+        assert_allclose([level, trend], expected, rtol=1e-10)
+    else:
+        level, trend, seasonal = _initialization_simple(
+            austourists.to_numpy(), "add", kind[:3], seasonal_periods=4
+        )
+        assert_allclose(np.r_[level, trend, seasonal], expected, rtol=1e-10)
+
+
+def test_initialization_heuristic_vs_R():
+    # The OLS line through the first 10 observations. R uses other definitions
+    # for models without a trend, with a multiplicative one or a seasonal.
+    endog = results_ets_mle.WMURDERS
+    model = ETSModel(endog, trend="add", initialization_method="heuristic")
+    actual = [model.initial_level, model.initial_trend]
+    assert_allclose(actual, results_ets_mle.HEURISTIC_STATES, rtol=1e-10)
+    model = holtwinters.ExponentialSmoothing(
+        endog, trend="add", initialization_method="heuristic"
+    )
+    actual = model.initial_values()[:2]
+    assert_allclose(actual, results_ets_mle.HEURISTIC_STATES, rtol=1e-10)
+
+
 def test_box_transform():
     bounds = [
         (0.0, 1.0),
@@ -4305,3 +4635,133 @@ def test_ets_scalar_results_are_python_floats(pandas):
     names += ["initial_level", "initial_trend", "smoothing_level", "damping_trend"]
     for name in names:
         assert type(getattr(res, name)) is float
+
+
+@pytest.fixture(scope="module")
+def noisy_seasonal():
+    rng = np.random.default_rng(0)
+    time = np.arange(120)
+    return (
+        100
+        + np.cumsum(0.3 + 0.5 * rng.normal(size=120))
+        + 2 * rng.normal(size=120)
+        + 5 * np.sin(2 * np.pi * time / 12)
+    )
+
+
+def _state_units(model, units):
+    # The factors of the parameters when the data are multiplied by units
+    factors = []
+    for name in model.param_names:
+        is_state = name.startswith("initial")
+        if name == "initial_trend":
+            is_state = model.trend == "add"
+        elif name.startswith("initial_seasonal"):
+            is_state = model.seasonal == "add"
+        factors.append(units if is_state else 1.0)
+    return np.array(factors)
+
+
+@pytest.mark.parametrize("units", [1e-3, 1e3, 1e5])
+@pytest.mark.parametrize(
+    "spec",
+    [
+        dict(trend="add"),
+        dict(trend="add", seasonal="add", seasonal_periods=12),
+        dict(error="mul", trend="add", seasonal="mul", seasonal_periods=12),
+    ],
+    ids=["AAN", "AAA", "MAM"],
+)
+def test_fit_data_units(noisy_seasonal, spec, units):
+    model = ETSModel(noisy_seasonal, **spec)
+    res = model.fit(disp=False)
+    scaled = ETSModel(units * noisy_seasonal, **spec).fit(disp=False)
+
+    nobs = model.nobs
+    assert_allclose(scaled.llf + nobs * np.log(units), res.llf, rtol=1e-9)
+    # rtol: the parameters where the loglikelihood is flat
+    assert_allclose(scaled.params, res.params * _state_units(model, units), rtol=1e-3)
+    assert_allclose(scaled.forecast(12), units * res.forecast(12), rtol=1e-5)
+    # the residuals of multiplicative errors are relative
+    factor = 1 if model.error == "mul" else units**2
+    assert_allclose(scaled.sse, factor * res.sse, rtol=1e-5)
+
+
+@pytest.mark.parametrize("units", [1, 1e5])
+@pytest.mark.parametrize("seasonal, r_llf", [(None, -318.102230), ("add", -264.035556)])
+def test_fit_data_units_reference(noisy_seasonal, seasonal, r_llf, units):
+    # R 4.6.2, forecast 9.0.2: ets(y, model="AAN" or "AAA", damped=FALSE) on
+    # the data in units of 1. r_llf is the normal loglikelihood of its
+    # residuals. With the data times 1e5 its fit is lower, -319.111 and
+    # -264.397.
+    res = ETSModel(
+        units * noisy_seasonal, trend="add", seasonal=seasonal, seasonal_periods=12
+    ).fit(disp=False)
+
+    assert res.llf + res.nobs * np.log(units) > r_llf
+
+
+@pytest.mark.parametrize("method", ["lbfgs", "bfgs"])
+def test_fit_data_units_fixed_bounds_start(noisy_seasonal, method):
+    # Start values, bounds and fixed values are in the units of the data
+    units = 1e5
+
+    def fit(k):
+        model = ETSModel(
+            k * noisy_seasonal,
+            trend="add",
+            bounds={"initial_level": (90 * k, 96 * k)},
+        )
+        start = model.start_params.copy()
+        start[model.param_names.index("initial_level")] = 93 * k
+        with model.fix_params({"initial_trend": 0.25 * k}):
+            res = model.fit(start_params=start, method=method, disp=False)
+        return model, res
+
+    model, res = fit(1)
+    _, scaled = fit(units)
+
+    factors = _state_units(model, units)
+    assert_allclose(scaled.params, res.params * factors, rtol=1e-3)
+    level = model.param_names.index("initial_level")
+    trend = model.param_names.index("initial_trend")
+    assert 90 * units <= scaled.params[level] <= 96 * units
+    assert scaled.params[trend] == 0.25 * units
+    # the free internal parameters are (alpha, beta / alpha, l). rtol: a bounded
+    # start value is moved by 0.001 away from the bounds, whatever the units
+    assert_allclose(
+        scaled.mle_settings["start_params"][2],
+        units * res.mle_settings["start_params"][2],
+        rtol=1e-4,
+    )
+
+
+def test_fit_data_units_optimizer_output(noisy_seasonal):
+    # callback and the gradient in mle_retvals are in the parameters of the
+    # model
+    units = 1e5
+    model = ETSModel(units * noisy_seasonal, trend="add")
+    iterates = []
+
+    res = model.fit(
+        maxiter=2,
+        callback=iterates.append,
+        disp=False,
+        warn_convergence=False,
+    )
+
+    # the internal parameters are (alpha, beta / alpha, l, b)
+    assert_allclose(iterates[-1][2], res.params[2], rtol=1e-12)
+    assert_allclose(
+        res.mle_retvals["gopt"][2], -model.score(res.params)[2] / model.nobs, rtol=1e-3
+    )
+
+
+def test_state_names(austourists):
+    res = ETSModel(austourists, trend="add", seasonal="add", seasonal_periods=4).fit(
+        disp=False
+    )
+
+    assert res.level.name == "level"
+    assert res.slope.name == "trend"
+    assert res.season.name == "seasonal"

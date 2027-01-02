@@ -12,6 +12,10 @@ from statsmodels.stats.covariance import (
     transform_corr_normal,
 )
 
+from .results.results_covariance_tools import data as data_cov, results_r
+
+VARIABLES = ["y1", "y2", "y3", "x1", "x2"]
+
 
 @pytest.mark.parametrize("method", ["kendall", "quadrant", "spearman"])
 def test_transform_corr_normal_list(method):
@@ -35,37 +39,35 @@ def test_transform_corr_normal_list(method):
     assert_allclose(res.to_numpy(), expected, rtol=1e-13)
 
 
-def test_transform_corr_normal():
-
-    # numbers from footnote of Table 1 Boudt, Cornelissen, Croux 2012
-    vp, vgr, vs, vk, vmcd = np.array(
-        [[0.92, 0.92, 1.02, 1.01, 1.45], [0.13, 0.13, 0.16, 0.15, 0.20]]
-    ).T
-
+@pytest.mark.parametrize(
+    "method, expected",
+    [
+        ("pearson", [0.92, 0.13]),
+        ("gauss_rank", [0.92, 0.13]),
+        ("spearman", [1.02, 0.16]),
+        ("kendall", [1.01, 0.15]),
+        ("kendal", [1.01, 0.15]),  # accepted for "kendall"
+        ("quadrant", [None, 0.58]),
+    ],
+)
+def test_transform_corr_normal_var_published(method, expected):
+    # Asymptotic variances at a normal distribution with correlation 0.2 and
+    # 0.8. Footnote of Table 1 of Boudt, Cornelissen and Croux (2012), and
+    # Croux and Dehon (2010) for the quadrant correlation. The input is the
+    # population value of each correlation measure at that distribution.
     rho = np.array([0.2, 0.8])
-    for method in ["pearson", "gauss_rank"]:
-        r, v = transform_corr_normal(rho, method, return_var=True)
-        assert_equal(r, rho)
-        assert_allclose(v, vp, atol=0.05)
-
-    method = "kendal"
-    r, v = transform_corr_normal(rho, method, return_var=True)
-    # hardcoded transformation from BCC 2012 (round trip test)
-    assert_allclose(2 / np.pi * np.arcsin(r), rho, atol=0.05)
-    assert_allclose(v, vk, atol=0.05)
-
-    method = "quadrant"
-    rho_ = 0.8  # Croux, Dehon 2010
-    r, v = transform_corr_normal(rho_, method, return_var=True)
-    # hardcoded transformation from BCC 2012 (round trip test)
-    assert_allclose(2 / np.pi * np.arcsin(r), rho_, atol=0.05)
-    assert_allclose(v, 0.58, atol=0.05)
-
-    method = "spearman"
-    r, v = transform_corr_normal(rho, method, return_var=True)
-    # hardcoded transformation from BCC 2012 (round trip test)
-    assert_allclose(6 / np.pi * np.arcsin(r / 2), rho, atol=0.05)
-    assert_allclose(v, vs, atol=0.05)
+    if method in ("pearson", "gauss_rank"):
+        corr = rho
+    elif method == "spearman":
+        corr = 6 / np.pi * np.arcsin(rho / 2)
+    else:
+        corr = 2 / np.pi * np.arcsin(rho)
+    res = transform_corr_normal(corr, method, return_var=True)
+    assert_allclose(res.corr, rho, rtol=1e-12)
+    for var, value in zip(res.var, expected, strict=True):
+        if value is not None:
+            # atol: the published values are rounded to 2 decimals
+            assert_allclose(var, value, rtol=0, atol=0.0051)
 
 
 @pytest.mark.parametrize(
@@ -249,9 +251,6 @@ def test_transform_corr_normal_spearman_var_matrix():
     for r in [0.2, -0.5, 0.8]:
         var_r = transform_corr_normal(r, "spearman", return_var=True).var
         assert_allclose(res.var[corr == r], var_r, rtol=1e-5)
-    # Boudt, Cornelissen and Croux (2012), see test_transform_corr_normal
-    assert_allclose(res.var[0, 2], 1.02, atol=0.05)
-    assert_allclose(res.var[1, 2], 0.16, atol=0.05)
     # the variance at a correlation of one is zero up to the integration error
     assert np.all(np.diag(res.var) < 1e-3)
 
@@ -262,3 +261,65 @@ def test_transform_corr_normal_spearman_var_matrix():
         for r in [0.5, 0.2]
     ]
     assert_allclose(res.var, expected, rtol=1e-5)
+
+
+@pytest.mark.parametrize("method", ["kendall", "spearman", "quadrant"])
+def test_transform_corr_normal_r(method):
+    # R ccaPP: corKendall, corSpearman and corQuadrant with consistent=FALSE and
+    # TRUE for data with ties
+    corr = np.array(results_r[f"{method}_raw"])
+    expected = results_r[f"{method}_consistent"]
+    assert_allclose(transform_corr_normal(corr, method), expected, rtol=1e-12)
+    if method != "quadrant":
+        # R copula: iTau and iRho of the normal copula
+        res = results_r["transform"]
+        assert_allclose(
+            transform_corr_normal(res["corr"], method), res[method], rtol=1e-12
+        )
+
+
+@pytest.mark.parametrize(
+    "method, rtol",
+    [
+        ("kendall", 1e-12),
+        # rtol: the variance is integrated with the default tolerance of odeint
+        ("spearman", 1e-4),
+    ],
+)
+def test_transform_corr_normal_var_influence_function(method, rtol):
+    # R: numerical integral of the squared influence function at the bivariate
+    # normal distribution, with the normal probabilities of pbivnorm
+    res = results_r["transform"]
+    rho = np.array(res["corr"])
+    if method == "spearman":
+        corr = 6 / np.pi * np.arcsin(rho / 2)
+    else:
+        corr = 2 / np.pi * np.arcsin(rho)
+    var = transform_corr_normal(corr, method, return_var=True).var
+    assert_allclose(var, res[f"var_{method}"], rtol=rtol)
+
+
+def test_corr_normal_scores_r():
+    # R rococo::gauss.cor for each pair of variables, the data have ties
+    corr = corr_normal_scores(data_cov[VARIABLES])
+    assert_allclose(corr, results_r["gauss_rank"], rtol=1e-12)
+
+
+@pytest.mark.parametrize("nobs, name", [(60, "quadrant"), (59, "quadrant_odd")])
+def test_corr_quadrant_r(nobs, name):
+    # R ccaPP::corQuadrant for each pair of variables. It divides the sum of the
+    # signs by the number of observations with neither variable at its median,
+    # corr_quadrant divides by nobs.
+    x = data_cov[VARIABLES].to_numpy()[:nobs]
+    off_median = (x != np.median(x, 0)).astype(float)
+    nobs_pairs = off_median.T @ off_median
+    assert nobs_pairs.min() < nobs
+    corr = corr_quadrant(x) * nobs / nobs_pairs
+    assert_allclose(corr, results_r[name], rtol=1e-12, atol=1e-15)  # atol for zeros
+
+
+@pytest.mark.parametrize("normalize, name", [(False, "tanh_cov"), (True, "tanh_corr")])
+def test_corr_quadrant_transform_r(normalize, name):
+    # R cov.wt(center=FALSE, method="ML") of tanh(x - median)
+    corr = corr_quadrant(data_cov[VARIABLES], transform=np.tanh, normalize=normalize)
+    assert_allclose(corr, results_r[name], rtol=1e-12)

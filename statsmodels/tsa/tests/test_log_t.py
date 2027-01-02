@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 
 from statsmodels.datasets import grunfeld
+from statsmodels.tools._testing import is_python_float
 from statsmodels.tools.sm_exceptions import MissingDataError
 from statsmodels.tsa.stattools import LogTResult, log_t_test
 
@@ -115,7 +116,7 @@ def test_result(panels):
     assert pvalue == res.pvalue
     # 20 periods without the first 6
     assert res.nobs == 14
-    assert all(type(getattr(res, field)) is float for field in FIELDS)
+    assert all(is_python_float(getattr(res, field)) for field in FIELDS)
 
 
 def test_scale_of_period_does_not_matter(panels):

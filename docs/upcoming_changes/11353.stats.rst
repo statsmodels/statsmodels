@@ -2,5 +2,7 @@
   solvers in ``statsmodels.stats.power``, looks inside the starting
   interval for an upper bound where the function is not NaN, as
   it does for the lower bound; raises a ``ValueError`` for a zero
-  start bound (it failed inside ``brentq``); and takes at most
+  start bound if the root is not found by expanding the other bound
+  (it failed inside ``brentq``), and otherwise warns that it will
+  raise in statsmodels 0.18; and takes at most
   ``max_it`` expansion steps (it took one more). :pr:`11353`

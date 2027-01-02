@@ -1,0 +1,355 @@
+- Calls that worked in statsmodels 0.15.0 and that checks added since then
+  reject give a ``FutureWarning`` and the result of 0.15.0 instead of raising,
+  where that result is right. They will raise in statsmodels 0.18. The bullets
+  below list them; they replace the notes of this release that say that such a
+  call raises. :pr:`12875`
+- Scalar results such as ``rsquared`` or a test statistic are Python floats.
+  The attributes of the NumPy scalars of earlier releases, such as ``round``,
+  ``item``, ``dtype`` and ``shape``, still work on them and give a
+  ``FutureWarning``. They will raise an ``AttributeError`` in statsmodels 0.18.
+  The new option ``future.python_scalars``, set with ``sm.set_option`` or the
+  environment variable ``STATSMODELS_FUTURE_PYTHON_SCALARS``, returns plain
+  floats now. :pr:`12875`
+- ``RegressionFDR`` gives a ``FutureWarning`` for ``method`` in another case,
+  such as ``"Knockoff"``, and will raise a ``ValueError`` in statsmodels 0.18.
+  :pr:`12875`
+- ``pairwise_tukeyhsd`` and ``MultiComparison.tukeyhsd`` give a
+  ``FutureWarning`` for ``alpha`` of 0 or 1, and
+  ``MultiComparison.allpairtest`` for a ``testfunc`` that needs the integer or
+  boolean data. Both will raise in statsmodels 0.18. :pr:`12875`
+- ``anova_lm`` gives a ``FutureWarning`` for ``robust="nonrobust"`` in Type I
+  tables and model comparisons, and will raise a ``ValueError`` in statsmodels
+  0.18. :pr:`12875`
+- ``Table2x2`` and ``StratifiedTable`` odds ratio (and ``Table2x2`` risk ratio)
+  confidence intervals with ``alpha`` of 0 or 1 or, for the pooled odds ratio,
+  an array ``alpha``, and ``mcnemar`` with nan on the diagonal of the table,
+  give a ``FutureWarning`` and will raise in statsmodels 0.18. :pr:`12875`
+- ``conf_int`` of the contrast results, such as ``t_test(...).conf_int``, gives
+  a ``FutureWarning`` for an array ``alpha``, and will raise a ``TypeError`` in
+  statsmodels 0.18. :pr:`12875`
+- ``kernel_covariance`` gives a ``FutureWarning`` for a ``kernel`` that needs
+  integer or string ``loc``, and will raise in statsmodels 0.18. :pr:`12875`
+- ``sign_test`` gives a ``FutureWarning`` for datetime64 or timedelta64 data
+  and for a 2-d array with a single row, and will raise in statsmodels 0.18.
+  :pr:`12875`
+- ``het_goldfeldquandt`` gives a ``FutureWarning`` for a negative integer
+  ``split``, and ``linear_rainbow``, ``recursive_olsresiduals`` and
+  ``linear_harvey_collier`` for the negative positions -nobs, ..., -1 in
+  ``order_by``. Both will raise a ``ValueError`` in statsmodels 0.18.
+  :pr:`12875`
+- ``distance_statistics`` gives a ``FutureWarning`` for non-numeric ``x``
+  (``y``) that is passed with ``x_dist`` (``y_dist``), and will raise a
+  ``ValueError`` in statsmodels 0.18. :pr:`12875`
+- ``chisquare`` and ``powerdiscrepancy`` give a ``FutureWarning`` for several
+  expected series with a single observed series, and ``gof_binning_discrete``
+  for a non-integer ``nsupp``. All will raise in statsmodels 0.18. :pr:`12875`
+- ``cohens_kappa`` with ``return_results=False`` gives a ``FutureWarning`` for
+  a table with a single row or column, and will raise a ``ValueError`` in
+  statsmodels 0.18. :pr:`12875`
+- ``combine_effects``: an ``alpha`` that is an array or a number outside (0,
+  1), which is not used, and a negative ``tau2_start`` that is smaller in
+  absolute value than every variance give a ``FutureWarning`` and will raise in
+  statsmodels 0.18. :pr:`12875`
+- ``fdrcorrection`` gives a ``FutureWarning`` for ``alpha=0``; it will raise a
+  ``ValueError`` in statsmodels 0.18. :pr:`12875`
+- ``confint_mvmean_fromstats``: ``alpha`` equal to 1, an array ``alpha`` and,
+  in the pointwise interval of the means, one ``nobs`` for each variable give a
+  ``FutureWarning`` and will raise in statsmodels 0.18. :pr:`12875`
+- ``OaxacaBlinder`` drops rows with nan in the ``bifurcate`` column with a
+  ``FutureWarning``; they will raise a ``ValueError`` in statsmodels 0.18.
+  :pr:`12875`
+- ``anova_oneway`` and ``equivalence_oneway``: a Series ``groups`` with more
+  labels than a Series ``data`` gives a ``FutureWarning``; it will raise a
+  ``ValueError`` in statsmodels 0.18. :pr:`12875`
+- ``confint_noncentrality`` and ``confint_effectsize_oneway``: ``alpha`` equal
+  to 1, a 1-d array ``alpha`` with a float ``f_stat``, ``f_stat`` with more
+  than two dimensions and a column of ``nobs`` give a ``FutureWarning`` and
+  will raise in statsmodels 0.18. :pr:`12875`
+- ``effectsize_oneway`` with ``use_var="unequal"`` gives a ``FutureWarning``
+  for a sample with ``nobs=0``; it will raise a ``ValueError`` in statsmodels
+  0.18. :pr:`12875`
+- With ``margin_type="wellek"``, ``equivalence_oneway_generic`` and
+  ``equivalence_oneway`` give a ``FutureWarning`` for a negative
+  ``equiv_margin``; it will raise a ``ValueError`` in statsmodels 0.18.
+  :pr:`12875`
+- ``variance_inflation_factor`` gives a ``FutureWarning`` for an ``exog_idx``
+  that is a list or tuple with one index; it will raise a ``TypeError`` in
+  statsmodels 0.18. :pr:`12875`
+- The power functions and classes of ``statsmodels.stats.power`` give a
+  ``FutureWarning`` instead of raising for nan elements of an array ``alpha``
+  (not the t-test power) and for F test degrees of freedom of which only some
+  elements are not positive. They will raise in 0.18. :pr:`12875`
+- ``solve_power`` gives a ``FutureWarning`` for an invalid ``alternative`` that
+  is not used because ``effect_size`` is 0, which will raise in 0.18.
+  :pr:`12875`
+- ``proportion_confint`` gives a ``FutureWarning`` for ``nobs=0``, for counts
+  outside [0, ``nobs``] by rounding error and for an ``alpha`` of 0 or 1 where
+  the limit of the interval exists. These will raise in 0.18. :pr:`12875`
+- ``confint_proportions_2indep`` gives a ``FutureWarning`` for samples with
+  ``nobs=0`` among samples with data and for an array ``alpha``. These will
+  raise in 0.18. :pr:`12875`
+- ``binom_test``, ``binom_tost``, ``binom_tost_reject_interval``,
+  ``power_binom_tost`` and ``power_ztost_prop`` give a ``FutureWarning`` for
+  nan elements, ``binom_tost`` also for ``low`` equal to ``upp``, and
+  ``power_ztost_prop`` also for an ``alpha`` of 0 or 1.
+  ``binom_tost_reject_interval``, ``binom_test_reject_interval``,
+  ``power_binom_tost`` and ``power_ztost_prop`` give a ``FutureWarning`` for
+  ``nobs=0``. These will raise in 0.18. :pr:`12875`
+- ``proportions_ztest`` and ``proportions_ztost`` give a ``FutureWarning`` for
+  a one-sample bound that is a little outside [0, 1], for nan elements of
+  ``value``, for ``low`` equal to ``upp`` and for a count above ``nobs`` by
+  rounding error. These will raise in 0.18. :pr:`12875`
+- ``proportion_effectsize``, ``samplesize_confint_proportion``,
+  ``power_proportions_2indep`` and ``samplesize_proportions_2indep_onetail``
+  give a ``FutureWarning`` for nan elements, and ``proportion_effectsize`` also
+  for elements outside [0, 1]. These will raise in 0.18. :pr:`12875`
+- A ``nobs1`` of 0 in ``power_poisson_ratio_2indep``,
+  ``power_poisson_diff_2indep`` and ``power_negbin_ratio_2indep`` with
+  ``method_var="alt"`` is deprecated. It gives the power, which is alpha, with
+  a ``FutureWarning`` and will raise a ``ValueError`` in statsmodels 0.18.
+  :pr:`12875`
+- ``method_var="score"`` in another case, such as "Score", in
+  ``power_poisson_diff_2indep`` is deprecated. It gives a ``FutureWarning`` and
+  will raise a ``ValueError`` in statsmodels 0.18. :pr:`12875`
+- ``scale_transform(center=False)``, which is used as 0, is deprecated. It
+  gives a ``FutureWarning`` and will raise a ``ValueError`` in statsmodels
+  0.18. :pr:`12875`
+- A ``Decimal`` ``cutoff`` of ``runstest_1samp`` is deprecated. It gives a
+  ``FutureWarning`` and will raise a ``TypeError`` in statsmodels 0.18.
+  :pr:`12875`
+- ``TableDist`` with ``min_nobs > max_nobs``, and the critical values of a
+  sample size between ``max_nobs`` and ``max(size)`` without an asymptotic
+  distribution, are deprecated. They give a ``FutureWarning`` and will raise a
+  ``ValueError`` in statsmodels 0.18. :pr:`12875`
+- A probability below 0 by rounding error in ``DescrStatsW.quantile`` is
+  deprecated. It gives a ``FutureWarning`` and will raise a ``ValueError`` in
+  statsmodels 0.18. :pr:`12875`
+- ``PHReg.predict`` with a 2-d ``params`` for ``lhr`` and ``hr`` without an
+  offset, an unused ``cov_params`` with more than two dimensions, an unused
+  ``endog`` or ``strata`` with more than one column, or a ``strata`` row gives
+  a ``FutureWarning``. These will raise a ``ValueError`` in statsmodels 0.18.
+  :pr:`12875`
+- ``emplikeAFT`` results' ``test_beta`` with a bool mask that selects every
+  parameter as ``param_nums`` gives a ``FutureWarning`` and will raise a
+  ``TypeError`` in statsmodels 0.18. :pr:`12875`
+- ``MICEData.set_imputer`` with an unknown ``perturbation_method`` for a
+  variable without missing values, and ``MICEData.plot_imputed_hist`` with a
+  Mapping that is not a dict, give a ``FutureWarning``. They will raise in
+  statsmodels 0.18. :pr:`12875`
+- ``impute_ros`` with missing values only among uncensored observations, when
+  ROS is not used, returns them as NaN with a ``FutureWarning``. It will raise
+  a ``ValueError`` in statsmodels 0.18. :pr:`12875`
+- ``uniq_stderr`` of factor results with ``kurt`` as a (1, k) row gives a
+  ``FutureWarning`` and will raise a ``ValueError`` in statsmodels 0.18.
+  :pr:`12875`
+- ``PCA`` with ``ncomp=0``, data that is not a pandas object and finite
+  ``rsquare`` and ``ic`` gives a ``FutureWarning`` and will raise a
+  ``ValueError`` in statsmodels 0.18. :pr:`12875`
+- ``conf_int`` of prediction results with an array of levels as ``alpha`` gives
+  a ``FutureWarning`` and will raise a ``TypeError`` in statsmodels 0.18.
+  :pr:`12875`
+- ``GLSAR`` with ``rho`` as True or False, or as a negative 0-d integer array,
+  gives a ``FutureWarning``. A bool will raise a ``TypeError`` and a negative
+  array a ``ValueError`` in statsmodels 0.18. :pr:`12875`
+- ``burg`` with ``order`` given as bytes, such as ``b"2"``, gives a
+  ``FutureWarning`` and will raise a ``TypeError`` in statsmodels 0.18.
+  :pr:`12875`
+- The deprecated ``statsmodels.sandbox.regression.penalized.TheilGLS`` again
+  accepts, with a ``FutureWarning``, a model without restrictions and
+  ``use_t=0`` or ``1``. They will raise in 0.18. :pr:`12875`
+- ``MixedLM`` warns for a list of tuples as ``groups``, which will raise in
+  0.18. Each distinct tuple is a group. :pr:`12875`
+- ``mahalanobis`` with a sparse ``cov_inv``, ``CovM.fit`` with a scalar or one
+  row ``start_mean``, ``cov_tyler`` with rows of zeros and ``maxiter=0``, and
+  ``CovDetS`` and ``CovDetMM`` with ``breakdown_point=None`` warn and will
+  raise in 0.18. :pr:`12875`
+- For the norms in ``statsmodels.robust.norms``, a negative ``c`` of
+  ``StudentT``, bool and object arrays as tuning constants and arrays with one
+  element where a scalar is required warn and will raise in 0.18. :pr:`12875`
+- ``TreatmentEffect`` warns for a treatment with two codes of which the larger
+  is 1, such as -1 and 1, which will raise in 0.18. Only ``ra`` for all
+  observations and ``ipw_ra`` can use it. :pr:`12875`
+- ``conf_int`` of model results and prediction results accepts an array with
+  one level for each value, and ``alpha`` equal to 0 or 1 except in the mean
+  predictions of ``GLM`` and ``RLM``, with a ``FutureWarning``. These will
+  raise in 0.18. :pr:`12875`
+- With ``missing="drop"``, ``groups`` with more than two dimensions and a
+  ``time`` or ``groups`` of the wrong length that the covariance type does not
+  use give a ``FutureWarning`` and will raise a ``ValueError`` in 0.18.
+  :pr:`12875`
+- An unknown ``missing`` option of a model that is built from arrays without
+  missing values gives a ``FutureWarning`` and will raise in 0.18. :pr:`12875`
+- ``predict`` of results with ``pd.NA`` in an object ``exog``, and with other
+  non-numeric ``exog`` for a model with its own ``predict``, gives a
+  ``FutureWarning`` and will raise in 0.18. :pr:`12875`
+- A ``(1, k)`` ``start_params`` of ``fit_regularized`` with
+  ``method="l1_slsqp"`` of the elastic net gives a ``FutureWarning`` and will
+  raise in 0.18. Pass a 1-dim array. :pr:`12875`
+- ``seed=np.random`` of ``fit(method="basinhopping")`` gives a
+  ``FutureWarning`` and will raise in 0.18. Leave ``seed`` out. :pr:`12875`
+- ``fit`` of the conditional models with ``cov_type=None`` or another spelling
+  of "nonrobust", and ``ConditionalLogit.loglike`` with one parameter vector in
+  each column, give a ``FutureWarning`` and will raise in 0.18. :pr:`12875`
+- ``score``, ``score_obs`` and ``hessian`` of ``MNLogit`` with ``params`` of
+  shape ``(K, J - 1, 1)`` give a ``FutureWarning`` and will raise in 0.18.
+  :pr:`12875`
+- ``alpha=None`` of ``NegativeBinomial`` gives a ``FutureWarning`` and will
+  raise in 0.18. :pr:`12875`
+- ``GLMGam`` results ``predict`` with a design matrix of another formula that
+  has the variables of the model, or with ``pd.NA`` in an object ``exog``,
+  gives a ``FutureWarning`` and will raise in 0.18. :pr:`12875`
+- ``BinomialBayesMixedGLM`` and ``PoissonBayesMixedGLM`` accept a 1-dim sparse
+  ``exog_vc`` for one random effect, a Series as ``vc_formulas`` and
+  ``minim_opts`` with keys that are not a ``Mapping`` with a ``FutureWarning``.
+  These will raise in 0.18. :pr:`12875`
+- ``Autoregressive(grid=False)`` passes dates and durations that cannot be
+  converted to float to a custom ``dist_func`` with a ``FutureWarning``. This
+  will raise in 0.18. :pr:`12875`
+- The arguments of the ``predict`` method that ``OrdinalGEE`` and
+  ``NominalGEE`` had in 0.15 (the design matrix with ``ncut`` rows per
+  observation as ``exog``, ``which="var_unscaled"``, an ``offset`` with one
+  value per row of that design, or one value in an array, and ``exposure`` with
+  the log link) are deprecated. They return the stacked values of 0.15 with a
+  ``FutureWarning`` and will raise a ``ValueError`` in statsmodels 0.18.
+  :pr:`12875`
+- A ``time`` of ``GEE``, ``OrdinalGEE`` and ``NominalGEE`` with more than two
+  dimensions, whose trailing dimensions have length 1, is deprecated. The
+  dimensions are dropped with a ``FutureWarning``, and it will raise a
+  ``ValueError`` in statsmodels 0.18. :pr:`12875`
+- ``weights`` of ones that are a scalar or have more than one column are
+  deprecated in ``OrdinalGEE`` and ``NominalGEE``. They are ignored with a
+  ``FutureWarning``, and will raise a ``ValueError`` in statsmodels 0.18.
+  :pr:`12875`
+- An exposure of 0 in ``GLM.predict`` and the ``predict`` method of its results
+  is deprecated. The predicted mean is 0 with a ``FutureWarning``, and it will
+  raise a ``ValueError`` in statsmodels 0.18. ``get_distribution`` raises for
+  an exposure of 0. :pr:`12875`
+- A ``Decimal`` or bytes ``scale`` of ``GLM.fit`` is deprecated. It is
+  converted to a float with a ``FutureWarning``, and will raise a ``TypeError``
+  in statsmodels 0.18. :pr:`12875`
+- ``mu=None`` in the ``weights`` method of a family with the identity link and
+  a constant variance, such as ``Gaussian()``, is deprecated. The weight 1 is
+  returned with a ``FutureWarning``, and it will raise a ``TypeError`` in
+  statsmodels 0.18. :pr:`12875`
+- ``tol=None`` and a number in a str as ``tol`` of ``QIF.fit`` are deprecated.
+  They give a ``FutureWarning`` and will raise a ``TypeError`` in statsmodels
+  0.18. :pr:`12875`
+- An ``exog`` with more than two dimensions in
+  ``PoissonGMLE.predict_distribution`` is deprecated. It gives a
+  ``FutureWarning`` and will raise a ``ValueError`` in statsmodels 0.18.
+  :pr:`12875`
+- If the ``exog_precision`` of a ``BetaModel`` is a column of ones, predictions
+  for an ``exog`` with the columns of the mean, another number of rows and no
+  ``exog_precision`` are deprecated. They use a column of ones with a
+  ``FutureWarning``, and will raise a ``ValueError`` in statsmodels 0.18.
+  :pr:`12875`
+- A Python bool in ``order`` of ``ARDL`` and ``UECM``, which was used as 1 or
+  0, is deprecated and will raise a ``TypeError`` in statsmodels 0.18. ``ARDL``
+  with ``order=None`` and an ``exog`` with duplicated column names, which is
+  not used, warns and will raise a ``ValueError``. :pr:`12875`
+- ``UECM.predict`` of a model created with a DataFrame accepts, with a
+  ``FutureWarning``, an array of the shape of the model's ``exog``, which is
+  now used by column position, and a DataFrame with additional columns. These
+  will raise in statsmodels 0.18. :pr:`12875`
+- ``UECM`` ``bounds_test`` of a model whose ``deterministic`` holds only a
+  constant and a time trend is deprecated and will raise a
+  ``NotImplementedError`` in statsmodels 0.18. Create the model with ``trend``.
+  :pr:`12875`
+- A bool as the state index of ``Initialization.set`` and ``unset``, which
+  selected state 1 or 0, is deprecated and will raise a ``ValueError`` in
+  statsmodels 0.18. :pr:`12875`
+- Passing frequencies as ``nobs`` of ``ArmaProcess.periodogram`` is deprecated
+  and will raise a ``TypeError`` in statsmodels 0.18. Use
+  ``arma_periodogram(ar, ma, worN=frequencies)``. :pr:`12875`
+- ``PredictionResults`` with ``dist="t"`` and no ``df`` is deprecated and will
+  raise a ``ValueError`` in statsmodels 0.18. :pr:`12875`
+- A quarter string such as ``"1990Q1"`` without a date, used with an index of
+  year-end dates to select the date of the year that contains the quarter, is
+  deprecated and will raise a ``KeyError`` in statsmodels 0.18. :pr:`12875`
+- ``ETSResults.predict`` and ``get_prediction`` with a ``dynamic`` before
+  ``start`` when ``start`` and the ``dynamic`` observation are after the
+  sample, where ``dynamic`` has no effect, are deprecated and will raise a
+  ``ValueError`` in statsmodels 0.18. :pr:`12875`
+- ``lamb=0`` in the two-sided ``hpfilter``, which returns ``x`` as the trend,
+  is deprecated and will raise a ``ValueError`` in statsmodels 0.18.
+  :pr:`12875`
+- A ``smoothing_level`` between 1 and 2 of ``ExponentialSmoothing.fit`` without
+  trend and seasonal components, and of ``SimpleExpSmoothing.fit``, is
+  deprecated and will raise a ``ValueError`` in statsmodels 0.18. :pr:`12875`
+- ``order=0`` of ``MarkovAutoregression`` is deprecated and will raise a
+  ``ValueError`` in statsmodels 0.18. Use ``MarkovRegression``. :pr:`12875`
+- ``companion_matrix`` with ``True`` or ``False`` as the size, ``diff`` of
+  ``datetime.date`` objects, and a ``trend`` given as a list with one column or
+  as a list of ``Fraction`` or ``Decimal`` values (``SARIMAX``, ``VARMAX`` and
+  other models that use ``prepare_trend_spec``) emit a ``FutureWarning``. They
+  will raise in statsmodels 0.18. :pr:`12875`
+- ``alpha=1`` of ``acf``, and ``nlags`` larger than the number of observations
+  in ``ccf``, emit a ``FutureWarning`` and will raise a ``ValueError`` in
+  statsmodels 0.18. :pr:`12875`
+- ``detrend`` with ``order=-1``, and ``"mse"``, ``"mae"`` or ``"sse"`` in
+  ``ic`` of ``arma_order_select_ic``, emit a ``FutureWarning`` and will raise a
+  ``ValueError`` in statsmodels 0.18. :pr:`12875`
+- A bool in ``causing`` of ``test_causality`` of ``VARResults`` and
+  ``test_granger_causality`` of ``VECMResults``, and ``signif=0`` or
+  ``signif=1`` of ``test_whiteness``, emit a ``FutureWarning`` and will raise
+  in statsmodels 0.18. :pr:`12875`
+- Integral floats and str of digits in ``shock_idx`` of ``LocalProjections``
+  emit a ``FutureWarning`` and will raise a ``TypeError`` in statsmodels 0.18.
+  :pr:`12875`
+- A ``rawspec`` file of ``x13_arima_analysis`` that is not UTF-8 but that the
+  locale encoding decodes is still read, with a ``FutureWarning``. It will
+  raise a ``ValueError`` in statsmodels 0.18. :pr:`12875`
+- ``baseurl=None`` of :func:`~statsmodels.datasets.webuse` is deprecated. It is
+  used as ``""``, which reads a local file, with a ``FutureWarning``, and will
+  raise a ``TypeError`` in statsmodels 0.18. :pr:`12875`
+- ``k_bins=True`` of ``BernsteinDistribution.from_data`` is deprecated. It is
+  used as 1, with a ``FutureWarning``, and will raise a ``TypeError`` in
+  statsmodels 0.18. ``k_bins=False``, which failed with a
+  ``ZeroDivisionError``, raises a ``TypeError``. :pr:`12875`
+- A bool ``eval_env`` of ``from_formula`` and of
+  ``FormulaManager.get_matrices`` is deprecated. ``True`` and ``False`` are
+  used as 1 and 0, with a ``FutureWarning``, and will raise a ``TypeError`` in
+  statsmodels 0.18. :pr:`12875`
+- An empty str as ``horiz`` or ``vert`` of ``abline_plot``, which draws no
+  line, is deprecated. It gives a ``FutureWarning`` and will raise in
+  statsmodels 0.18. :pr:`12875`
+- ``bw="cv_ls"`` in another case, such as ``"CV_LS"``, of ``KDEMultivariate``
+  and ``KDEMultivariateConditional`` is deprecated. It is read as ``"cv_ls"``,
+  with a ``FutureWarning``, and will raise a ``ValueError`` in statsmodels
+  0.18. :pr:`12875`
+- An array ``h`` of several positive float bandwidths for a kde kernel whose
+  support is the real line, such as ``Gaussian``, is deprecated. ``density``
+  returns one estimate for each bandwidth, with a ``FutureWarning``, and this
+  will raise a ``TypeError`` in statsmodels 0.18. :pr:`12875`
+- A bool ``subplots``, or a bool in a list of subplot numbers, of
+  ``seasonal_diagnostic_plot`` is deprecated. It is used as 1 or 0, with a
+  ``FutureWarning``, and will raise a ``TypeError`` in statsmodels 0.18. A list
+  that holds only bools raises. :pr:`12875`
+- ``True`` and ``False`` in a list or tuple of ``datatypes`` of ``SimpleTable``
+  are deprecated. They are used as 1 and 0, with a ``FutureWarning``, and will
+  raise a ``ValueError`` in statsmodels 0.18. :pr:`12875`
+- A finite scalar ``xvals`` of
+  :func:`~statsmodels.nonparametric.smoothers_lowess.lowess`, used as an array
+  with one element, and a :class:`decimal.Decimal` ``frac`` or ``delta`` are
+  deprecated. They give a ``FutureWarning`` and will raise in statsmodels 0.18.
+  :pr:`12875`
+- ``bw='AIC'``, or another upper case spelling of ``"aic"``, and a negative
+  bandwidth of a continuous variable, whose absolute value is used, are
+  deprecated in :class:`~statsmodels.nonparametric.kernel_regression.KernelReg`
+  and ``KernelCensoredReg``. They give a ``FutureWarning`` and will raise a
+  ``ValueError`` in statsmodels 0.18. :pr:`12875`
+- A scalar or a 1-d array with one element as the matrix of
+  ``statsmodels.tools.linalg.logdet_symm``, a 2-d ``r`` with a single equation
+  or an empty ``b`` in ``statsmodels.tools.linalg.stationary_solve``, and
+  ``inverse=True`` with ``nullspace=True`` and an empty null space in
+  ``statsmodels.tools.linalg.matrix_sqrt`` are deprecated. They give a
+  ``FutureWarning`` and will raise a ``ValueError`` in statsmodels 0.18.
+  :pr:`12875`
+- ``start_low=0`` or ``start_upp=0`` in
+  ``statsmodels.tools.rootfinding.brentq_expanding``, where the root is found
+  by expanding the other bound, is deprecated. It gives a ``FutureWarning`` and
+  will raise a ``ValueError`` in statsmodels 0.18. :pr:`12875`
+- An invalid ``has_constant`` of :func:`~statsmodels.tools.tools.add_constant`
+  for an ndarray without a constant column, where it has no effect, is
+  deprecated. It gives a ``FutureWarning`` and will raise in statsmodels 0.18.
+  :pr:`12875`

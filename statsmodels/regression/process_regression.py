@@ -30,7 +30,6 @@ from statsmodels.tools._validation import (
     bool_like,
     int_like,
     match_by_labels,
-    string_like,
 )
 from statsmodels.tools._validation.validation import _check_complex, _to_float
 from statsmodels.tools.numdiff import approx_fprime
@@ -251,9 +250,10 @@ def _handle_missing(endog, exog, extra, missing, missing_idx):
     rows that a formula already dropped from endog and exog; the extra
     arrays still have these rows.
     """
-    missing = string_like(
-        missing, "missing", options=("none", "drop", "raise"), lower=False
-    )
+    # lazy import, as for _match_extra_rows
+    from statsmodels.base.data import _missing_option
+
+    missing = _missing_option(missing)
     if missing == "none":
         return endog, exog, extra
 
@@ -1196,6 +1196,8 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
     def __init__(self, model, mlefit):
 
         super().__init__(model, mlefit)
+        # not set by the base class; the estimates are asymptotically normal
+        self.use_t = False
 
         pa = model.unpack(mlefit.params)
 

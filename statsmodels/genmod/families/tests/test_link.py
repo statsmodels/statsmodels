@@ -876,3 +876,22 @@ def test_negative_binomial_and_logc_inverse_small_z_stability(dtype):
     assert_allclose(got_nb_inv, exp_nb_inv, rtol=rtol, atol=0)
     assert_allclose(got_nb_deriv, exp_nb_deriv, rtol=rtol, atol=0)
     assert_allclose(got_logc_inv, exp_logc_inv, rtol=rtol, atol=0)
+
+
+def test_logit_inverse_deriv_large_z():
+    link = links.Logit()
+    z = np.array([-1000.0, -710.0, 0.0, 710.0, 1000.0])
+    out = link.inverse_deriv(z)
+    assert np.all(np.isfinite(out))
+    assert_allclose(out[1], out[3], rtol=1e-14)
+    assert_allclose(out[2], 0.25, rtol=1e-14)
+    assert out[0] == 0.0
+    assert out[4] == 0.0
+
+    # Preserve holomorphicity for complex-step differentiation (e.g. margeff)
+    h = 1e-20
+    x = np.array([-2.5, -0.3, 0.0, 0.3, 2.5])
+    d_cs = np.imag(link.inverse_deriv(x + 1j * h)) / h
+    t = np.exp(x)
+    d_exact = t * (1.0 - t) / (1.0 + t) ** 3
+    assert_allclose(d_cs, d_exact, rtol=1e-14, atol=1e-15)

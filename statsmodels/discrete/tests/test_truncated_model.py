@@ -9,6 +9,7 @@ import pytest
 from scipy import optimize, special, stats
 
 from statsmodels import datasets
+from statsmodels._options import option_context
 import statsmodels.api as sm
 from statsmodels.discrete.discrete_model import (
     GeneralizedPoisson,
@@ -40,6 +41,7 @@ from .results import (
     results_truncated_st as results_ts,
 )
 from .results.results_discrete import RandHIE
+from .results.results_r import load_results_r
 from .test_count_model import (
     _check_term_tests_use_formula_params,
     _term_test_data,
@@ -47,6 +49,7 @@ from .test_count_model import (
 from .test_discrete import (
     CheckL1Compatability,
     CheckLikelihoodModelL1,
+    _check_l1_r,
     load_randhie,
 )
 
@@ -403,6 +406,7 @@ class TestHurdlePoissonR:
         vcov = res2.vcov[idx[:, None], idx]
         assert_allclose(np.asarray(res1.cov_params()), vcov, rtol=1e-4, atol=1e-8)
 
+    @option_context("future.pandas_predict", True)
     def test_predict(self):
         res1 = self.res1
         res2 = self.res2
@@ -450,7 +454,7 @@ class TestHurdlePoissonR:
 
         p2a = res1.predict(which="prob", y_values=np.arange(3))
         p2b = res1.get_prediction(which="prob", y_values=np.arange(3), average=True)
-        assert_allclose(p2a.mean(0), p2b.predicted, rtol=1e-10, atol=1e-10)
+        assert_allclose(np.asarray(p2a).mean(0), p2b.predicted, rtol=1e-10, atol=1e-10)
 
         # TODO: which="var" raises AttributeError
         for which in ["mean", "mean-main", "prob-main", "prob-zero", "linear"]:
@@ -2222,3 +2226,119 @@ def test_margeff_not_implemented(model_class, method):
         res = getattr(model_class(endog, exog), method)(disp=0, **kwargs)
     with pytest.raises(NotImplementedError, match="Marginal effects are not"):
         res.get_margeff()
+
+
+# results/generate_results_count.R: glmmTMB for "trunc_nb1" and "trunc_gp1", a
+# likelihood written with stats::dnbinom or VGAM::dgenpois2 for the others
+@pytest.mark.parametrize(
+    "case, model_class, endog, kwds",
+    [
+        ("trunc_nb1", TruncatedLFNegativeBinomialP, "y_nb1", {"p": 1}),
+        ("trunc_nb1.5", TruncatedLFNegativeBinomialP, "y_nb1", {"p": 1.5}),
+        ("trunc1_nb1", TruncatedLFNegativeBinomialP, "y_nb1", {"p": 1}),
+        ("trunc_gp1", TruncatedLFGeneralizedPoisson, "y_gp1", {"p": 1}),
+        ("trunc_gp2", TruncatedLFGeneralizedPoisson, "y_gp2", {"p": 2}),
+        ("trunc1_gp1", TruncatedLFGeneralizedPoisson, "y_gp1", {"p": 1}),
+        ("trunc1_gp2", TruncatedLFGeneralizedPoisson, "y_gp2", {"p": 2}),
+    ],
+)
+def test_truncated_r(case, model_class, endog, kwds):
+    data, results = load_results_r("count")
+    ref = results[case]
+    truncation = 1 if case.startswith("trunc1") else 0
+    model = model_class(
+        data[endog], add_constant(data[["x1", "x2"]]), truncation=truncation, **kwds
+    )
+    # the default optimizer stops early, newton is started from its estimate
+    start = model.fit(maxiter=1000, disp=False)
+    assert_allclose(start.params, ref["params"], rtol=1e-3)
+    res = model.fit(start_params=start.params, method="newton", tol=1e-8, disp=False)
+    assert_allclose(res.params, ref["params"], rtol=1e-6)
+    assert_allclose(res.bse, ref["bse"], rtol=5e-6)
+    assert_allclose(res.llf, ref["llf"], rtol=1e-10)
+
+
+def _hurdle_r(dist, zerodist):
+    data, results = load_results_r("count")
+    exog = add_constant(data[["x1", "x2"]])
+    model = HurdleCountModel(data["y_hurdle"], exog, dist=dist, zerodist=zerodist)
+    # the default optimizer stops early, newton is started from its estimate
+    start = model.fit(maxiter=1000, disp=False)
+    res = model.fit(start_params=start.params, method="newton", disp=False)
+    return res, start, results
+
+
+@pytest.mark.parametrize("zerodist", ["poisson", "negbin"])
+@pytest.mark.parametrize("dist", ["poisson", "negbin"])
+def test_hurdle_r(dist, zerodist):
+    # pscl::hurdle, results/generate_results_count.R
+    res, start, results = _hurdle_r(dist, zerodist)
+    ref = results[f"hurdle_{dist}_{zerodist}"]
+    assert_allclose(start.params, ref["params"], rtol=1e-3)
+    # pscl uses a numerical Hessian
+    assert_allclose(res.params, ref["params"], rtol=1e-6)
+    assert_allclose(res.bse, ref["bse"], rtol=5e-6)
+    assert_allclose(res.llf, ref["llf"], rtol=1e-10)
+    assert_allclose(res.aic, ref["aic"], rtol=1e-10)
+    assert_allclose(res.bic, ref["bic"], rtol=1e-10)
+    # the null model, y ~ 1 | 1, is estimated with the default optimizers
+    assert_allclose(res.llnull, ref["llnull"], rtol=1e-6)
+    assert_allclose(res.llr, 2 * (ref["llf"] - ref["llnull"]), rtol=1e-5)
+    assert_allclose(res.prsquared, 1 - ref["llf"] / ref["llnull"], rtol=1e-5)
+    assert_allclose(res.resid_pearson[:10], ref["resid_pearson"], rtol=1e-6)
+
+
+def test_hurdle_get_prediction_r():
+    # marginaleffects::predictions of pscl::hurdle, delta method
+    res, _, results = _hurdle_r("poisson", "poisson")
+    for which, ref in results["hurdle_predict"].items():
+        if which == "mean_average":
+            pred = res.get_prediction(average=True)
+        else:
+            pred = res.get_prediction(res.model.exog[:3], which=which)
+        assert_allclose(pred.predicted, ref["predicted"], rtol=1e-6)
+        assert_allclose(pred.se, ref["se"], rtol=5e-6)
+
+
+def test_hurdle_negbin_p1_r():
+    # The two parts of the likelihood are separate: the count part is the
+    # zero-truncated NB1 of glmmTMB. alpha of the zero part is not identified
+    # with pzero=1, P(y=0) = exp(-mu log(1 + alpha) / alpha).
+    data, results = load_results_r("count")
+    ref = results["trunc_nb1"]
+    exog = add_constant(data[["x1", "x2"]])
+    model = HurdleCountModel(data["y_nb1"], exog, dist="negbin", p=1)
+    start = model.fit(maxiter=1000, disp=False)
+    res = model.fit(start_params=start.params, method="newton", disp=False)
+    assert_allclose(res.params[3:], ref["params"], rtol=1e-6)
+    assert_allclose(res.bse[3:], ref["bse"], rtol=5e-6)
+    assert_allclose(res.results_count.llf, ref["llf"], rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "case, model_class",
+    [
+        ("trunc_poisson", TruncatedLFPoisson),
+        ("trunc_nb2", TruncatedLFNegativeBinomialP),
+        ("trunc_gp2", TruncatedLFGeneralizedPoisson),
+    ],
+)
+def test_truncated_fit_regularized_r(case, model_class):
+    # results/generate_results_l1.R, an optimizer in R
+    data, _ = load_results_r("count")
+    _, results = load_results_r("l1")
+    model = model_class(data["y_hurdle"], add_constant(data[["x1", "x2"]]))
+    _check_l1_r(model, results[case])
+
+
+@pytest.mark.parametrize("dist", ["poisson", "negbin"])
+def test_hurdle_fit_regularized_r(dist):
+    # The two parts are separate problems. The zero part is a binomial model
+    # with cloglog link, from glmnet.
+    data, _ = load_results_r("count")
+    _, results = load_results_r("l1")
+    zero = results["hurdle_zero"]
+    count = results["trunc_poisson" if dist == "poisson" else "trunc_nb2"]
+    ref = {key: zero[key] + count[key] for key in zero}
+    exog = add_constant(data[["x1", "x2"]])
+    _check_l1_r(HurdleCountModel(data["y_hurdle"], exog, dist=dist), ref)

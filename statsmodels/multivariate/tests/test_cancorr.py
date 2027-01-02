@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 import re
 
 import numpy as np
@@ -459,3 +461,32 @@ def test_cancorr():
             pattern = rf"^\s*{re.escape(str(label))} +(.+)$"
             shown = re.findall(pattern, text, flags=re.MULTILINE)
             assert [line.split() for line in shown] == [expected]
+
+
+@pytest.mark.parametrize("swap", [False, True])
+@pytest.mark.parametrize("case", ["6x4", "5x2", "3x4"])
+def test_corr_test_unequal_sets_r(case, swap):
+    # R 4.6.2: CCP::p.asym(cancor(x, y)$cor, nobs, p, q, tstat="Wilks")
+    # tests/results/generate_results_multivariate.R
+    path = Path(__file__).resolve().parent / "results"
+    text = (path / "results_multivariate_r.json").read_text(encoding="utf-8")
+    ref = json.loads(text)["corr_test"][case]
+    if case == "3x4":
+        data = pd.read_csv(path / "mvreg.csv")
+        x = data[["read", "write", "science"]].to_numpy()
+        y = data[["locus_of_control", "self_concept", "motivation"]].to_numpy()
+        y = np.column_stack([y, data["prog"] == "general"])
+    else:
+        x, y = (
+            pd.read_csv(path / "ridge_cca" / "classical" / name, header=None)
+            for name in ("x.csv", "y.csv")
+        )
+        p, q = map(int, case.split("x"))
+        x, y = x.to_numpy()[:, :p], y.to_numpy()[:, :q]
+    stats = (CanCorr(x, y) if swap else CanCorr(y, x)).corr_test().stats
+    assert_allclose(stats["Canonical Correlation"], ref["cancorr"], rtol=1e-10)
+    assert_allclose(stats["Wilks' lambda"], ref["wilks"], rtol=1e-10)
+    assert_allclose(stats["Num DF"], ref["df1"], rtol=1e-12)
+    assert_allclose(stats["Den DF"], ref["df2"], rtol=1e-12)
+    assert_allclose(stats["F Value"], ref["F"], rtol=1e-10)
+    assert_allclose(stats["Pr > F"], ref["pvalue"], rtol=1e-9)

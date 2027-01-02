@@ -17,7 +17,24 @@ from statsmodels.iolib.tableformatting import (
 from statsmodels.tools._validation import array_like, bool_like, float_like, string_like
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
-from .summary2 import _model_types
+from .summary2 import _model_types, _names_from_view
+
+
+def _deprecate_false_title(title):
+    """
+    Replace a number that is false, such as False, by ""
+
+    0.15.0 made a table without a title for it.
+    """
+    if not (isinstance(title, (int, float, np.bool_, np.number)) and not title):
+        return title
+    warnings.warn(
+        f"title={title!r} is deprecated and will raise a TypeError in "
+        'statsmodels 0.18. The table has no title. Pass title="".',
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
+    return ""
 
 
 def forg(x, prec=3):
@@ -414,6 +431,12 @@ def summary_top(results, title=None, gleft=None, gright=None, yname=None,
     title : str, optional
         Title for the table(s). If None, a default title is constructed
         from the model class name.
+
+        .. deprecated:: 0.16.0
+
+           False and other numbers that are false give a ``FutureWarning``
+           and a table without a title. They will raise a ``TypeError`` in
+           statsmodels 0.18.
     gleft : list of tuple, optional
         Elements for the left table, tuples are (name, value) pairs. If
         None, a default table is created.
@@ -448,6 +471,7 @@ def summary_top(results, title=None, gleft=None, gright=None, yname=None,
     -----
     This still uses predefined model_methods.
     """
+    title = _deprecate_false_title(title)
     title = string_like(title, "title", optional=True, lower=False)
     gleft = _check_items(gleft, "gleft", strict=False)
     gright = _check_items(gright, "gright", strict=True)
@@ -761,6 +785,12 @@ def summary_params_2d(result, extras=None, endog_names=None, exog_names=None,
     title : str, optional
         Title for the table.
 
+        .. deprecated:: 0.16.0
+
+           False, and the keys or values of a dict as `endog_names` or
+           `exog_names`, give a ``FutureWarning`` and will raise in
+           statsmodels 0.18.
+
     Returns
     -------
     SimpleTable
@@ -781,7 +811,10 @@ def summary_params_2d(result, extras=None, endog_names=None, exog_names=None,
         extras = [extras]
     if extras is not None:
         extras = [string_like(what, "extras", lower=False) for what in extras]
+    title = _deprecate_false_title(title)
     title = string_like(title, "title", optional=True, lower=False)
+    endog_names = _names_from_view(endog_names, "endog_names", ValueError)
+    exog_names = _names_from_view(exog_names, "exog_names", AttributeError)
     if endog_names is None:
         # TODO: note the [1:] is specific to current MNLogit
         endog_names = [f"endog_{i:d}" for i in
@@ -841,6 +874,11 @@ def summary_params_2dflat(result, endog_names=None, exog_names=None, alpha=0.05,
     exog_names : array_like of str, optional
         Names for columns of the parameter array (exog). The default is the
         names of the exogenous variables of the model.
+
+        .. deprecated:: 0.16.0
+
+           The keys or values of a dict give a ``FutureWarning`` and will
+           raise a ``ValueError`` in statsmodels 0.18.
     alpha : float, optional
         Level for confidence intervals, default 0.05.
     use_t : bool, optional
@@ -884,6 +922,7 @@ def summary_params_2dflat(result, endog_names=None, exog_names=None, alpha=0.05,
         endog_names = array_like(
             endog_names, "endog_names", dtype=None, ndim=1
         ).tolist()
+    exog_names = _names_from_view(exog_names, "exog_names", ValueError)
     if exog_names is not None:
         exog_names = array_like(exog_names, "exog_names", dtype=None, ndim=1).tolist()
     alpha = float_like(alpha, "alpha")

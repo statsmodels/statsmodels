@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.data import PandasData
 import statsmodels.base.wrapper as wrap
 from statsmodels.formula.formulatools import advance_eval_env
@@ -45,6 +46,7 @@ from statsmodels.tsa.ar_model import (
     sumofsq,
 )
 from statsmodels.tsa.base import tsa_model
+from statsmodels.tsa.deterministic import TimeTrend
 from statsmodels.tsa.tsatools import lagmat
 
 if TYPE_CHECKING:
@@ -138,6 +140,37 @@ def _check_order(order: int | Sequence[int] | None, causal: bool) -> bool:
     return True
 
 
+def _int_from_bool_order(order: _ARDLOrder) -> _ARDLOrder:
+    """
+    Replace the bools of an order with 0 and 1, which is deprecated
+
+    Only Python bools are replaced, since np.bool_ has always raised.
+    """
+    found = []
+
+    def convert(value):
+        if isinstance(value, bool):
+            found.append(value)
+            return int(value)
+        if isinstance(value, (list, tuple)):
+            return type(value)(convert(v) for v in value)
+        return value
+
+    if isinstance(order, Mapping):
+        converted = {key: convert(value) for key, value in order.items()}
+    else:
+        converted = convert(order)
+    if not found:
+        return order
+    warnings.warn(
+        "A bool in order is deprecated and will raise a TypeError in "
+        "statsmodels 0.18. True is used as 1 and False as 0. Pass an int.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
+    return converted
+
+
 def _format_order(
     exog: ArrayLike2D, order: _ARDLOrder, causal: bool
 ) -> dict[Hashable, list[int]]:
@@ -161,10 +194,20 @@ def _format_order(
             # The columns are selected by name, so that a duplicated name
             # selects several columns
             duplicated = exog.columns[exog.columns.duplicated()].unique()
-            raise ValueError(
-                "The column names of exog must be unique. Duplicated names: "
-                + ", ".join(str(name) for name in duplicated)
-                + "."
+            names = ", ".join(str(name) for name in duplicated)
+            if order is not None:
+                raise ValueError(
+                    "The column names of exog must be unique. Duplicated names: "
+                    f"{names}."
+                )
+            # No column is selected, so that the model does not use exog
+            warnings.warn(
+                "An exog with duplicated column names is deprecated and will "
+                "raise a ValueError in statsmodels 0.18, also when order is "
+                f"None and exog is not used. Duplicated names: {names}. Pass "
+                "unique column names or no exog.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         keys = list(exog.columns)
     if order is None:
@@ -256,6 +299,12 @@ class ARDL(AutoReg):
 
             A DataFrame with duplicated column names raises a ValueError.
             The regressors of such a DataFrame and their names were wrong.
+
+        .. deprecated:: 0.16.0
+
+            With `order` None, so that exog is not used, duplicated column
+            names are accepted with a FutureWarning. They will raise a
+            ValueError in statsmodels 0.18.
     order : int, sequence of int, or dict, optional
         If int, uses lags 0, 1, ..., order for all exog variables. If
         sequence of int, uses the ``order`` for all variables. If a dict,
@@ -269,8 +318,13 @@ class ARDL(AutoReg):
             TypeError. If ``exog`` is not a DataFrame, the keys can be numpy
             integers too. They raised an AssertionError. A float with an
             integral value, such as 2.0, is an order as an int is, also in a
-            sequence or as a value of a dict. They raised a TypeError. A
-            bool is not an order: True was an order of 1.
+            sequence or as a value of a dict. They raised a TypeError.
+
+        .. deprecated:: 0.16.0
+
+            A bool, also in a sequence or as a value of a dict, is deprecated.
+            True is used as 1 and False as 0 with a FutureWarning. A bool
+            will raise a TypeError in statsmodels 0.18.
     fixed : array_like, optional
         Additional fixed regressors that are not lagged.
     causal : bool, optional
@@ -469,6 +523,8 @@ class ARDL(AutoReg):
         self._names: dict[str, Sequence[str]] = {}
 
         # 1. Check and update order
+        if self.data.orig_exog is not None:
+            order = _int_from_bool_order(order)
         self._order = self._check_order(order)
         # 2. Construct Regressors
         self._y, self._x = self._construct_regressors(hold_back)
@@ -1187,7 +1243,9 @@ class ARDLResults(AutoRegResults):
         scale: float = 1.0,
         use_t: bool = False,
     ):
-        super().__init__(model, params, normalized_cov_params, scale, use_t=use_t)
+        super().__init__(
+            model, params, cov_params, normalized_cov_params, scale, use_t=use_t
+        )
         self._cache = {}
         self._params = params
         self._nobs = model.nobs
@@ -1198,7 +1256,6 @@ class ARDLResults(AutoRegResults):
         if self._ar_lags:
             self._max_lag = max(self._ar_lags)
         self._hold_back = self.model.hold_back
-        self.cov_params_default = cov_params
 
     @Appender(remove_parameters(ARDL.predict.__doc__, "params"))
     def predict(
@@ -1952,7 +2009,9 @@ def ardl_select_order(
         A results holder containing the selected model and the complete set
         of information criteria for all models fit.
     """
-    orig_hold_back = int_like(hold_back, "hold_back", optional=True)
+    orig_hold_back = int_like(
+        hold_back, "hold_back", optional=True, bool_deprecated="numpy"
+    )
     ic = string_like(ic, "ic", options=("aic", "bic", "hqic"))
 
     def ics_from_ssr(ssr, nobs, df_model):
@@ -2199,8 +2258,13 @@ class UECM(ARDL):
             If ``exog`` is not a DataFrame, the keys of a dict can be numpy
             integers. They raised an AssertionError. A float with an
             integral value, such as 2.0, is an order as an int is, also as a
-            value of a dict. It raised a TypeError. A bool is not an order:
-            True was an order of 1.
+            value of a dict. It raised a TypeError.
+
+        .. deprecated:: 0.16.0
+
+            A bool, also as a value of a dict, is deprecated. True is used as
+            1 with a FutureWarning. A bool will raise a TypeError in
+            statsmodels 0.18.
     fixed : array_like, optional
         Additional fixed regressors that are not lagged.
     causal : bool, optional
@@ -2672,6 +2736,14 @@ class UECM(ARDL):
                The lagged levels and the differences of the replacement exog
                are used. It was ignored, so that the predictions were those
                of the exog used when the model was created.
+
+            .. deprecated:: 0.16.0
+
+               If the exog of the model is a DataFrame, an array with its
+               shape, whose columns are used by position, and a DataFrame
+               with additional columns, which are ignored, are accepted with
+               a FutureWarning. They will raise a TypeError and a ValueError
+               in statsmodels 0.18.
         exog_oos : array_like, optional
             An array containing out-of-sample values of the exogenous
             variables. Must have the same number of columns as the exog
@@ -2734,18 +2806,43 @@ class UECM(ARDL):
             orig_exog = self.data.orig_exog
             if isinstance(orig_exog, pd.DataFrame):
                 if not isinstance(exog, pd.DataFrame):
-                    raise TypeError(
-                        "exog must be a DataFrame when the original exog was a "
-                        "DataFrame"
+                    if np.shape(exog) != self.data.exog.shape:
+                        raise TypeError(
+                            "exog must be a DataFrame when the original exog was "
+                            "a DataFrame"
+                        )
+                    warnings.warn(
+                        "Passing an array as exog to a model created with a "
+                        "DataFrame is deprecated and will raise a TypeError in "
+                        "statsmodels 0.18. Its columns are used in the order of "
+                        "the columns of the original exog. Pass a DataFrame.",
+                        FutureWarning,
+                        stacklevel=_stacklevel_outside_statsmodels(),
+                    )
+                    exog = pd.DataFrame(
+                        array_like(exog, "exog", ndim=2), columns=orig_exog.columns
                     )
                 # Compared as sets, since names of different types, such as 0
                 # and "b", cannot be sorted
                 if len(exog.columns) != len(orig_exog.columns) or (
                     set(exog.columns) != set(orig_exog.columns)
                 ):
-                    raise ValueError(
-                        "exog must have the same columns as the original exog"
+                    if not (
+                        exog.columns.is_unique
+                        and set(orig_exog.columns) < set(exog.columns)
+                    ):
+                        raise ValueError(
+                            "exog must have the same columns as the original exog"
+                        )
+                    warnings.warn(
+                        "Passing an exog with columns that are not in the "
+                        "original exog is deprecated and will raise a ValueError "
+                        "in statsmodels 0.18. These columns are ignored. Pass "
+                        "only the columns of the original exog.",
+                        FutureWarning,
+                        stacklevel=_stacklevel_outside_statsmodels(),
                     )
+                    exog = exog[orig_exog.columns]
                 # _exog_regressors selects the columns by name
                 exog_values = np.asarray(exog)
             else:
@@ -3189,6 +3286,13 @@ class UECMResults(ARDLResults):
            constructed using ``deterministic`` raises a ``NotImplementedError``
            rather than ignoring the process.
 
+        .. deprecated:: 0.16.0
+
+           A model whose ``deterministic`` process holds only a constant and
+           a time trend is accepted with a FutureWarning. Those of ``case``
+           are used, as for a model created with ``trend``. It will raise a
+           ``NotImplementedError`` in statsmodels 0.18.
+
         References
         ----------
         .. [1] Pesaran, M. H., Shin, Y., & Smith, R. J. (2001). Bounds testing
@@ -3201,12 +3305,22 @@ class UECMResults(ARDLResults):
 
         model = self.model
         if model.deterministic is not None:
-            raise NotImplementedError(
-                "bounds_test is not available if the model was constructed using "
-                "deterministic. The deterministic terms of the test are set by "
-                "case and cannot be combined with a user-supplied "
-                "DeterministicProcess without ambiguity. Use trend, seasonal and "
-                "fixed to specify the deterministic terms."
+            terms = model.deterministic.terms
+            if not all(isinstance(term, TimeTrend) for term in terms):
+                raise NotImplementedError(
+                    "bounds_test is not available if the model was constructed "
+                    "using deterministic. The deterministic terms of the test are "
+                    "set by case and cannot be combined with a user-supplied "
+                    "DeterministicProcess without ambiguity. Use trend, seasonal "
+                    "and fixed to specify the deterministic terms."
+                )
+            warnings.warn(
+                "bounds_test of a model constructed using deterministic is "
+                "deprecated and will raise a NotImplementedError in statsmodels "
+                "0.18. The constant and trend of the test are those of case. "
+                "Create the model with trend instead of deterministic.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
         if case not in (1, 2, 3, 4, 5):
             raise ValueError(f"case must be one of 1, 2, 3, 4 or 5, got {case!r}")
@@ -3228,7 +3342,8 @@ class UECMResults(ARDLResults):
             causal=model.causal,
             trend=trend,
             fixed=model.fixed,
-            seasonal=model.seasonal,
+            # a model constructed using deterministic ignores seasonal
+            seasonal=model.seasonal and model.deterministic is None,
             period=model.period,
         )
         res = uecm.fit(cov_type=cov_type, cov_kwds=cov_kwds, use_t=use_t)
@@ -3416,3 +3531,13 @@ class UECMResultsWrapper(wrap.ResultsWrapper):
 
 
 wrap.populate_wrapper(UECMResultsWrapper, UECMResults)
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "PredictionResults": "statsmodels.tsa.base.prediction:PredictionResults",
+        "arma2ma": "statsmodels.tsa.arima_process:arma2ma",
+    },
+)

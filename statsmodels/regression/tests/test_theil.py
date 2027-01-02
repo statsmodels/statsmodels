@@ -29,6 +29,7 @@ from statsmodels.regression.tests.results import results_theil
 from statsmodels.regression.tests.results.results_theil_textile import (
     results_theil_textile,
 )
+from statsmodels.sandbox.regression.penalized import TheilGLS as SandboxTheilGLS
 from statsmodels.tools.sm_exceptions import SingularMatrixWarning, ValueWarning
 
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
@@ -273,7 +274,7 @@ class TestTextileTgmixed:
 
     def test_wald(self):
         res1 = self.res1
-        tt = res1.t_test("x1 = 1")
+        tt = res1.t_test("x1 = 1", future_shape=True)
         assert_allclose(tt.tvalue, (res1.params[0] - 1) / res1.bse[0], rtol=1e-12)
         assert_allclose(
             tt.pvalue,
@@ -993,6 +994,70 @@ def test_errors():
     for bounds in [(0, 1), (2, 1), (1, np.inf)]:
         with pytest.raises(ValueError, match="bounds must be"):
             mod.select_pen_weight(bounds=bounds)
+
+
+# statsmodels 0.15 fit the following inputs with the TheilGLS of
+# statsmodels.sandbox.regression.penalized, which now deprecates them
+sandbox_deprecated = pytest.mark.filterwarnings(
+    "ignore:statsmodels.sandbox.regression.penalized.TheilGLS is deprecated"
+    ":FutureWarning"
+)
+
+
+def textile_pandas():
+    data = textile_frame()
+    return data["lconsump"], data[TEXTILE_NAMES]
+
+
+@sandbox_deprecated
+@pytest.mark.parametrize(
+    "columns, kwds",
+    [
+        (TEXTILE_NAMES, {"r_matrix": np.empty((0, 3))}),
+        # a constant only exog has no default restriction
+        (["const"], {}),
+    ],
+)
+def test_sandbox_without_restrictions(columns, kwds):
+    y, x = textile_pandas()
+    x = x[columns]
+    with pytest.warns(FutureWarning, match="without any restriction") as record:
+        mod = SandboxTheilGLS(y, x, **kwds)
+    assert record[-1].filename == __file__
+    res = mod.fit(3.0)
+    ols = OLS(y, x).fit()
+    assert_allclose(res.params, ols.params, rtol=1e-12)
+    assert_allclose(res.bse, ols.bse, rtol=1e-12)
+    assert_allclose(res.pvalues, ols.pvalues, rtol=1e-10)
+    assert_allclose(res.df_resid, ols.df_resid, rtol=1e-12)
+    assert res.test_compatibility().df == 0
+    assert "TheilGLS" in str(res.summary())
+
+    with pytest.raises(ValueError, match="r_matrix must have"):
+        TheilGLS(y, x, **kwds)
+
+
+@sandbox_deprecated
+@pytest.mark.parametrize("use_t", [0, 1, np.int64(1)])
+def test_sandbox_int_use_t(use_t):
+    y, x = textile_pandas()
+    mod = SandboxTheilGLS(y, x)
+    with pytest.warns(FutureWarning, match="use_t=[01] is deprecated") as record:
+        res = mod.fit(use_t=use_t)
+    assert record[0].filename == __file__
+    assert res.use_t is bool(use_t)
+    assert_allclose(res.pvalues, mod.fit(use_t=bool(use_t)).pvalues, rtol=1e-13)
+
+    with pytest.raises(TypeError, match="use_t must be a bool"):
+        TheilGLS(y, x).fit(use_t=use_t)
+
+
+@sandbox_deprecated
+@pytest.mark.parametrize("use_t", [2, 1.0, "False"])
+def test_sandbox_use_t_raises(use_t):
+    y, x = textile_pandas()
+    with pytest.raises(TypeError, match="use_t must be a bool"):
+        SandboxTheilGLS(y, x).fit(use_t=use_t)
 
 
 def test_api():

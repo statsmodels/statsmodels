@@ -15,6 +15,7 @@ import pandas as pd
 import pytest
 
 from statsmodels import datasets
+from statsmodels._options import option_context
 from statsmodels.base._constraints import fit_constrained
 from statsmodels.discrete.discrete_model import Logit, Poisson, Probit
 from statsmodels.formula._manager import FormulaManager
@@ -26,6 +27,7 @@ from .results import (
     results_glm_logit_constrained as reslogit,
     results_poisson_constrained as results,
 )
+from .results.results_r import load_results_r
 
 spector_data = datasets.spector.load()
 spector_data.endog = np.asarray(spector_data.endog)
@@ -463,6 +465,7 @@ class TestGLMPoissonConstrained1b(CheckPoissonConstrainedMixin):
         cls.constraints = lc
         cls.res1m = mod.fit_constrained(constr, atol=1e-10)._results
 
+    @option_context("future.pandas_predict", True)
     def test_compare_glm_poisson(self):
         res1 = self.res1m
         res2 = self.res2
@@ -753,3 +756,20 @@ def test_poisson_constrained_interaction():
     assert_allclose(
         result.params[effect3], result_pooled.params["smokes_age34"], rtol=1e-8
     )
+
+
+@pytest.mark.parametrize("model_class", [Logit, Probit])
+def test_binary_fit_constrained_r(model_class):
+    # x1 + x2 = 0.2, x3 = 0.1. R has the constraints substituted into the
+    # model, see results/generate_results_discrete.R
+    data, results_r = load_results_r("discrete")
+    ref = results_r["constrained"][model_class.__name__.lower()]
+    model = model_class(data["y_bin"], add_constant(data[["x1", "x2", "x3"]]))
+    res = model.fit_constrained(
+        "x1 + x2 = 0.2, x3 = 0.1", method="newton", tol=1e-10, disp=0
+    )
+    # the optimizer of glmmTMB limits the precision, llf is at the optimum
+    assert_allclose(res.params, ref["params"], rtol=2e-6)
+    # x3 has zero variance up to rounding
+    assert_allclose(res.cov_params(), ref["cov"], rtol=1e-6, atol=1e-14)
+    assert_allclose(res.llf, ref["llf"], rtol=1e-10)

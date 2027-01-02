@@ -9,6 +9,7 @@ from abc import ABCMeta, abstractmethod
 
 import numpy as np
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.tools.rng_qrng import check_random_state
 
 
@@ -94,3 +95,15 @@ class KFold(BaseCrossValidator):
             test_index[fold] = True
             train_index = np.logical_not(test_index)
             yield train_index, test_index
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "with_metaclass": (
+            "statsmodels.compat.python:_with_metaclass",
+            "Use the metaclass argument of the class statement instead.",
+        ),
+    },
+)

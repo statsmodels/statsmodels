@@ -219,7 +219,7 @@ def test_multivariate_params_tests():
     assert_allclose(res_t.sd, np.sqrt(np.diag(r_matrix @ cov @ r_matrix.T)),
                     rtol=1e-12)
     # the constraint names are y{k}_{name}
-    res_tn = res.t_test("y1_x1 = 0")
+    res_tn = res.t_test("y1_x1 = 0", future_shape=True)
     assert_allclose(res_tn.effect, params[1], rtol=1e-12)
 
 
@@ -323,7 +323,7 @@ def test_l1_cov_params_nan(res_l1):
     res_w = res_l1.wald_test("x1 = 0", scalar=True)
     b1 = np.asarray(res_l1.params)[1]
     assert_allclose(res_w.statistic, b1**2 / sub[1, 1], rtol=1e-10)
-    res_t = res_l1.t_test("x1 = 0")
+    res_t = res_l1.t_test("x1 = 0", future_shape=True)
     assert_allclose(res_t.sd, np.sqrt(sub[1, 1]), rtol=1e-12)
     with pytest.raises(ValueError, match="nan covariance"):
         res_l1.wald_test("x2 = 0", scalar=True)

@@ -126,7 +126,7 @@ print(res_fedfunds.expected_durations)
 
 # Fit the model
 mod_fedfunds2 = sm.tsa.MarkovRegression(
-    dta_fedfunds.iloc[1:], k_regimes=2, exog=dta_fedfunds.iloc[:-1]
+    dta_fedfunds.iloc[1:], k_regimes=2, exog=dta_fedfunds.shift(1).iloc[1:]
 )
 res_fedfunds2 = mod_fedfunds2.fit()
 
@@ -246,7 +246,7 @@ dta_areturns.plot(title="Absolute returns, S&P500", figsize=(12, 3))
 mod_areturns = sm.tsa.MarkovRegression(
     dta_areturns.iloc[1:],
     k_regimes=2,
-    exog=dta_areturns.iloc[:-1],
+    exog=dta_areturns.shift(1).iloc[1:],
     switching_variance=True,
 )
 res_areturns = mod_areturns.fit()

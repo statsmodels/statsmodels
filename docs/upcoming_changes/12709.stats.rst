@@ -1,0 +1,5 @@
+- ``DescStatUV.ci_skew`` and ``ci_kurt`` move their default bounds outward until
+  they bracket the limits. They raised a ``ValueError`` for many data sets, since
+  the default bounds are those for normal data. ``test_skew``, ``test_kurt`` and
+  ``test_joint_skew_kurt`` no longer return a statistic of nan where the search
+  meets negative weights. :pr:`12709`

@@ -275,11 +275,28 @@ class RecursiveLS(MLEModel):
         RecursiveLSResults
             The fitted results object.
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           With constraints, ``llf``, ``llf_obs`` and the information criteria
+           are those of ``filter`` and ``smooth``. Rounding errors could add
+           terms for the constraints to them, which depended on the units of
+           the data.
+
         """
         smoother_results = self.smooth(return_ssm=True)
 
         with self.ssm.fixed_scale(smoother_results.scale):
             res = self.smooth()
+
+        # With the variances multiplied by the scale, rounding errors in the
+        # variances of the constraints can exceed the tolerance of the filter,
+        # which then takes the constraints for further observations. The
+        # likelihood and the number of residuals are those of the first pass,
+        # from which the scale is computed
+        for name in ["llf", "llf_obs", "_nobs_diffuse_finite"]:
+            setattr(res.filter_results, name, getattr(smoother_results, name))
 
         return res
 
@@ -530,7 +547,7 @@ class RecursiveLSResults(MLEResults):
     @property
     def _observed(self):
         # The periods in which the dependent variable is observed. The
-        # filter skips the others, whose recursive residual is zero.
+        # filter skips the others, whose recursive residual is NaN.
         return ~np.isnan(self.filter_results.endog[0])
 
     @property
@@ -588,6 +605,11 @@ class RecursiveLSResults(MLEResults):
             .. versionchanged:: 0.16.0
 
                This is a Series for pandas data. It was always an ndarray.
+
+            .. versionchanged:: 0.16.0
+
+               The residual is NaN in the periods in which the dependent
+               variable is missing. It was 0.
 
         These quantities are defined in, for example, Harvey (1989)
         section 5.4. In fact, there he defines the standardized innovations in
@@ -652,7 +674,8 @@ class RecursiveLSResults(MLEResults):
         d = max(self.nobs_diffuse, self.loglikelihood_burn)
         resid = self.resid_recursive[d:]
         sigma = np.std(resid[self._observed[d:]], ddof=1)
-        return np.cumsum(resid) / sigma
+        # nancumsum: the missing periods do not change the sum
+        return np.nancumsum(resid) / sigma
 
     @cache_readonly
     def cusum_squares(self):
@@ -688,7 +711,7 @@ class RecursiveLSResults(MLEResults):
            Series B (Methodological) 37 (2): 149-92.
         """
         d = max(self.nobs_diffuse, self.loglikelihood_burn)
-        numer = np.cumsum(self.resid_recursive[d:]**2)
+        numer = np.nancumsum(self.resid_recursive[d:]**2)
         denom = numer[-1]
         return numer / denom
 
@@ -730,10 +753,23 @@ class RecursiveLSResults(MLEResults):
 
            The periods in which the dependent variable is missing are not
            counted. They were, so that ``ssr`` was too large.
+
+        .. versionchanged:: 0.16.0
+
+           The recursive residuals before the last coefficient is identified,
+           for example those before a dummy variable is first nonzero, are
+           counted. ``ssr`` and the statistics computed from it, the scale and
+           the standard errors did not include them.
         """
-        d = max(self.nobs_diffuse, self.loglikelihood_burn)
-        n_observed = np.sum(self._observed[d:])
-        return n_observed * self.filter_results.obs_cov[0, 0, 0]
+        # The residuals that the scale is computed from: those of the diffuse
+        # periods that do not identify a coefficient, which with constraints
+        # can be a residual of a constraint, and all the later ones
+        start = max(self.loglikelihood_burn, self.nobs_diffuse)
+        n_resid = (
+            self.filter_results._nobs_diffuse_finite
+            + np.sum(self._observed[start:])
+        )
+        return n_resid * self.filter_results.obs_cov[0, 0, 0]
 
     @cache_readonly
     def centered_tss(self):

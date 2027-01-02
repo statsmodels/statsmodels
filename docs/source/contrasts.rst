@@ -228,9 +228,9 @@ If you want to use your own coding, you must do so by writing a coding class tha
       ...:                                    self._simple_contrast(levels)))
       ...:         return ContrastMatrix(contrast, _name_levels("Simp.", levels))
       ...:
-      ...:    def code_without_intercept(self, levels):
-      ...:        contrast = self._simple_contrast(levels)
-      ...:        return ContrastMatrix(contrast, _name_levels("Simp.", levels[:-1]))
+      ...:     def code_without_intercept(self, levels):
+      ...:         contrast = self._simple_contrast(levels)
+      ...:         return ContrastMatrix(contrast, _name_levels("Simp.", levels[:-1]))
 
    In [3]: mod = ols("write ~ C(race, Simple)", data=hsb2)
       ...: res = mod.fit()

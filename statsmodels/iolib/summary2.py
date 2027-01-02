@@ -1,6 +1,12 @@
 from statsmodels.compat.python import lzip
 
-from collections.abc import Mapping
+from collections.abc import (
+    Iterable,
+    KeysView,
+    Mapping,
+    Set as AbstractSet,
+    ValuesView,
+)
 import datetime as dt
 from functools import reduce
 import textwrap
@@ -9,6 +15,7 @@ import warnings
 import numpy as np
 import pandas as pd
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.tools._validation import (
     array_like,
     bool_like,
@@ -20,6 +27,36 @@ from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 from .table import SimpleTable
 from .tableformatting import fmt_latex, fmt_txt
+
+
+def _names_from_view(names, name, error):
+    """
+    The list of the keys or values of a dict, which is deprecated
+
+    0.15.0 used them as names. `error` is the class of the exception that
+    is raised for them after statsmodels 0.18. Other input is returned
+    unchanged.
+    """
+    if not isinstance(names, (KeysView, ValuesView)):
+        return names
+    warnings.warn(
+        f"The keys or values of a dict as {name} are deprecated and will raise "
+        f"a {error.__name__} in statsmodels 0.18. They are used as a list. "
+        f"Pass list({name}).",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
+    return list(names)
+
+
+def _is_tuple_labels(names):
+    """Whether names is a list or tuple of tuples of the same length"""
+    return (
+        isinstance(names, (list, tuple))
+        and len(names) > 0
+        and all(isinstance(label, tuple) for label in names)
+        and len({len(label) for label in names}) == 1
+    )
 
 
 class Summary:
@@ -498,6 +535,11 @@ def summary_params(results, yname=_UNUSED, xname=None, alpha=.05, use_t=True,
         .. versionchanged:: 0.16.0
 
            An ndarray or an Index is accepted, as well as a list.
+
+        .. deprecated:: 0.16.0
+
+           Tuples, and the keys or values of a dict, give a ``FutureWarning``
+           and will raise a ``ValueError`` in statsmodels 0.18.
     alpha : float, optional
         significance level for the confidence intervals, in (0, 1)
 
@@ -549,7 +591,18 @@ def summary_params(results, yname=_UNUSED, xname=None, alpha=.05, use_t=True,
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
         )
-    xname = array_like(xname, "xname", dtype=None, ndim=1, optional=True)
+    xname = _names_from_view(xname, "xname", ValueError)
+    if _is_tuple_labels(xname):
+        warnings.warn(
+            "Tuples as xname are deprecated and will raise a ValueError in "
+            "statsmodels 0.18. They are the labels of a MultiIndex. Pass str "
+            "names, or set the index of the returned table.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        xname = pd.MultiIndex.from_tuples(xname)
+    else:
+        xname = array_like(xname, "xname", dtype=None, ndim=1, optional=True)
 
     if isinstance(results, tuple):
         results, params, bse, tvalues, pvalues, conf_int = results
@@ -582,8 +635,35 @@ def summary_params(results, yname=_UNUSED, xname=None, alpha=.05, use_t=True,
     return data
 
 
+def _equation_params(result):
+    """
+    Parameter table of each equation of a multinomial model
+
+    Parameters
+    ----------
+    result : MultinomialResults
+        The result instance to summarize.
+
+    Returns
+    -------
+    dict
+        The DataFrame of ``summary_params`` for each equation. The keys are
+        the names of the equations, as in ``summary2`` of the results.
+    """
+    result = getattr(result, "_results", result)
+    conf_int = result.conf_int()
+    _, names = result._get_endog_name(None, None)
+    return {
+        name: summary_params((result, result.params[:, i], result.bse[:, i],
+                              result.tvalues[:, i], result.pvalues[:, i],
+                              conf_int[i]))
+        for i, name in enumerate(names)
+    }
+
+
 # Vertical summary instance for multiple models
-def _col_params(result, float_format="%.4f", stars=True, include_r2=False):
+def _col_params(result, float_format="%.4f", stars=True, include_r2=False,
+                table=None):
     """
     Stack coefficients and standard errors in single column
 
@@ -597,16 +677,24 @@ def _col_params(result, float_format="%.4f", stars=True, include_r2=False):
         If True, append significance stars to the coefficients.
     include_r2 : bool, optional
         If True, include R-squared and adjusted R-squared in the column.
+    table : DataFrame, optional
+        The parameter table, default is that of ``summary_params``.
 
     Returns
     -------
     DataFrame
-        Single-column DataFrame with coefficients and standard errors
-        stacked into a single index.
+        DataFrame with coefficients and standard errors stacked into a
+        single index. It has one column, or one for each equation of a
+        multinomial model.
     """
 
+    if table is None and hasattr(result.model, "_ynames_map"):
+        cols = {name: _col_params(result, float_format, stars, table=eq).iloc[:, 0]
+                for name, eq in _equation_params(result).items()}
+        return pd.concat(cols, axis=1)
+
     # Extract parameters
-    res = summary_params(result)
+    res = summary_params(result) if table is None else table
     # Format float
     for col in res.columns[:2]:
         res[col] = res[col].apply(lambda x: float_format % x)
@@ -705,8 +793,14 @@ def _make_unique(list_of_names):
     return header
 
 
-def _name_list(names, name):
-    """Convert a name, a sequence of names or None to a list"""
+def _name_list(names, name, iterable=False):
+    """
+    Convert a name, a sequence of names or None to a list
+
+    With `iterable`, the names can also be in an iterable that NumPy does not
+    read as a sequence. A set, a dict and the keys or values of a dict are
+    deprecated there: 0.15.0 used them as names.
+    """
     if names is None:
         return []
     if np.ndim(names) == 0 and not names:
@@ -719,6 +813,24 @@ def _name_list(names, name):
             stacklevel=_stacklevel_outside_statsmodels(),
         )
         return []
+    if iterable and isinstance(names, (AbstractSet, Mapping, ValuesView)):
+        # the keys of a dict are a Set
+        warnings.warn(
+            f"A set, a dict or the keys or values of a dict as {name} are "
+            f"deprecated and will raise a TypeError in statsmodels 0.18. The "
+            f"names are used as a list. Pass list({name}).",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return list(names)
+    if (
+        iterable
+        and np.ndim(names) == 0
+        and isinstance(names, Iterable)
+        and not isinstance(names, str)
+    ):
+        # array_like would make the container the only name
+        return list(names)
     # a str is one name: array_like makes it a 1-element array
     return array_like(names, name, dtype=object, ndim=1).tolist()
 
@@ -739,12 +851,25 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
 
            A tuple, an array or any other sequence of results is accepted,
            as well as a list.
+
+        .. versionchanged:: 0.16.0
+
+           Results of MNLogit and ConditionalMNLogit are supported. They have
+           one column for each category of endog except the reference
+           category, for example "y=1" and "y=2".
     float_format : str, optional
         float format for coefficients and standard errors
         Default : '%.4f'
     model_names : sequence of str, optional
         Must have same length as the number of results. If the names are not
-        unique, a roman number will be appended to all model names
+        unique, a roman number will be appended to all model names. The
+        category is appended to the name of a multinomial model.
+
+        .. deprecated:: 0.16.0
+
+           Unique tuples of the same length, for models with 1-d `params`,
+           give a ``FutureWarning`` and will raise a ``ValueError`` in
+           statsmodels 0.18.
     stars : bool, optional
         print significance stars
     info_dict : dict, optional
@@ -756,9 +881,20 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
         additionally `N` for all other results.
         Default : None (use the info_dict specified in
         result.default_model_infos, if this property exists)
-    regressor_order : sequence of str, optional
+    regressor_order : iterable of str, optional
         list of names of the regressors in the desired order. All regressors
         not specified will be appended to the end of the list.
+
+        .. versionchanged:: 0.16.0
+
+           The names of a generator are used in order. Before, they did not
+           change the order of the rows.
+
+        .. deprecated:: 0.16.0
+
+           A set, a dict and the keys or values of a dict give a
+           ``FutureWarning`` and will raise a ``TypeError`` in statsmodels
+           0.18. Pass a list.
     drop_omitted : bool, optional
         Drops regressors that are not specified in regressor_order. If
         False, regressors not specified will be appended to end of the list.
@@ -768,6 +904,12 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
     fixed_effects : str or sequence of str, optional
         List of categorical variables for which to indicate presence of
         fixed effects. A str is one variable, not a sequence of characters.
+
+        .. deprecated:: 0.16.0
+
+           A set, a dict and the keys or values of a dict give a
+           ``FutureWarning`` and will raise a ``TypeError`` in statsmodels
+           0.18. Pass a list.
     fe_present : str, optional
         String to indicate the presence of fixed effects. Default is "Yes".
     fe_absent : str, optional
@@ -803,12 +945,27 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
             )
             info_dict = None
     info_dict = dict_like(info_dict, "info_dict", optional=True)
-    regressor_order = _name_list(regressor_order, "regressor_order")
+    regressor_order = _name_list(regressor_order, "regressor_order", iterable=True)
     fixed_effects = [
         string_like(fe, "fixed_effects", lower=False)
-        for fe in _name_list(fixed_effects, "fixed_effects")
+        for fe in _name_list(fixed_effects, "fixed_effects", iterable=True)
     ]
-    model_names = _name_list(model_names, "model_names")
+    # Unique tuples were column labels, if each model has one column
+    if (
+        _is_tuple_labels(model_names)
+        and len(set(model_names)) == len(model_names)
+        and all(np.ndim(result.params) == 1 for result in results)
+    ):
+        warnings.warn(
+            "Tuples as model_names are deprecated and will raise a ValueError "
+            "in statsmodels 0.18. They are the labels of MultiIndex columns. "
+            "Pass str names, or set the columns of the returned table.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        model_names = list(model_names)
+    else:
+        model_names = _name_list(model_names, "model_names")
     if model_names and len(model_names) < len(results):
         raise ValueError(
             f"model_names has {len(model_names)} names for "
@@ -826,13 +983,22 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
     cols = [_col_params(x, stars=stars, float_format=float_format,
                         include_r2=include_r2) for x in results]
 
+    # multinomial models have one column for each equation
+    n_cols = [x.shape[1] for x in cols]
+
     # Unique column names (pandas has problems merging otherwise)
     if model_names:
-        colnames = _make_unique(model_names)
+        colnames = []
+        for name, x in zip(model_names, cols, strict=False):
+            colnames += ([name] if x.shape[1] == 1
+                         else [f"{name} {eq}" for eq in x.columns])
+        # extra names count when the names are made unique
+        colnames = _make_unique(colnames + model_names[len(cols):])
     else:
-        colnames = _make_unique([x.columns[0] for x in cols])
-    for i in range(len(cols)):
-        cols[i].columns = [colnames[i]]
+        colnames = _make_unique([name for x in cols for name in x.columns])
+    names = iter(colnames)
+    for x in cols:
+        x.columns = [next(names) for _ in x.columns]
 
     def merg(x, y):
         return x.merge(y, how="outer", right_index=True, left_index=True)
@@ -904,7 +1070,9 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
     for df, name in zip(cols, _make_unique([df.columns[0] for df in cols]), strict=True):
         df.columns = [name]
 
-    info = reduce(merg, cols)
+    # the model info is the same for all equations of a model
+    repeats = np.repeat(np.arange(len(results)), n_cols)
+    info = reduce(merg, cols).iloc[:, repeats]
 
     if fe_dict:
         fe_cols = [_col_info(x, fe_dict) for x in results]
@@ -912,7 +1080,7 @@ def summary_col(results, float_format="%.4f", model_names=(), stars=False,
                             _make_unique([df.columns[0] for df in fe_cols]),
                             strict=True):
             df.columns = [name]
-        fe_info = reduce(merg, fe_cols)
+        fe_info = reduce(merg, fe_cols).iloc[:, repeats]
 
         # the R-squared rows end the params block; place them after the
         # fixed-effects indicators and before the other model info rows
@@ -1080,3 +1248,15 @@ def _simple_tables(tables, settings, pad_col=None, pad_index=None):
                                                 pad_col=pad_col[i],
                                                 pad_index=pad_index[i]))
     return simple_tables
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "FUTURE_STACK": (
+            "statsmodels.compat.pandas:_FUTURE_STACK",
+            'Use {"future_stack": True} instead.',
+        ),
+    },
+)

@@ -16,6 +16,7 @@ import warnings
 import numpy as np
 import pandas as pd
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.covtype import (
     _stacklevel_outside_statsmodels,
     _warn_unknown_cov_kwds,
@@ -202,6 +203,12 @@ class MLEModel(_MLEModelBase):
     # not deprecated as in other models
     _allow_complex_data = True
 
+    # The variance of the default approximate diffuse initialization and the
+    # mean squares of the columns of exog, if they are computed from the data
+    # (see `_set_data_prior`), and the Initialization made from them
+    _data_prior = None
+    _data_initialization = None
+
     def __init__(self, endog, k_states, exog=None, dates=None, freq=None, **kwargs):
         # Initialize the model base. The keyword arguments, stored to recreate
         # the model, are for the state space representation, so that a
@@ -309,6 +316,88 @@ class MLEModel(_MLEModelBase):
 
     def __getitem__(self, key):
         return self.ssm.__getitem__(key)
+
+    def _set_data_prior(self, factor):
+        """
+        Set the default variance of the approximate diffuse initialization
+
+        Parameters
+        ----------
+        factor : float
+            The variance relative to the size of the changes of the data.
+
+        Notes
+        -----
+        The variance is `factor` times the mean square of the first
+        differences of `endog`, but not less than the smaller of `factor` and
+        the mean square of `endog`.
+        """
+        # A concentrated scale already makes the states relative to the data
+        if self.ssm.filter_concentrated:
+            self.ssm.initial_variance = factor
+            return
+
+        endog = self.endog[np.isfinite(self.endog)]
+        endog = endog.astype(np.result_type(endog.dtype, np.float64))
+        # The mean square of the first differences is the size of the noise
+        # also if the data have a trend, unlike their variance. A variance
+        # far above the noise would lose precision in the filter and smoother
+        scale = np.mean(np.abs(np.diff(endog)) ** 2) if endog.size > 1 else 0
+        level = np.mean(np.abs(endog) ** 2) if endog.size else 0
+        # Constant data (also up to rounding errors) have no size
+        if not scale > np.finfo(float).eps * level:
+            scale = 1
+        # The mean of the prior is 0, so that it has to cover the level of the
+        # data too, if this is far above the noise
+        variance = float(max(factor * scale, min(factor, level)))
+
+        exog_scale = None
+        if self.exog is not None:
+            exog_scale = np.mean(np.abs(self.exog) ** 2, axis=0)
+            exog_scale[~(exog_scale > 0)] = 1
+
+        self.ssm.initial_variance = variance
+        self._data_prior = variance, exog_scale
+
+    def _regression_state_variances(self):
+        """
+        Default variances of regression coefficients in the state vector
+
+        Returns
+        -------
+        sequence
+            One variance for each column of `exog`, in the units of its
+            coefficient. Empty if `initial_variance` is not the one computed
+            from the data.
+        """
+        if self._data_prior is None or (
+            self.ssm.initial_variance != self._data_prior[0]
+        ):
+            return []
+        variance, exog_scale = self._data_prior
+        return variance / exog_scale
+
+    def _keep_prior_of(self, model):
+        """
+        Use the initialization of `model`, if both have the default one
+
+        Parameters
+        ----------
+        model : MLEModel
+            The model that `self` is a clone of.
+        """
+        if (
+            model._data_prior is None
+            or self._data_prior is None
+            or self.ssm.initialization is not self._data_initialization
+        ):
+            return
+        self.ssm.initial_variance = model.ssm.initial_variance
+        self._data_prior = model._data_prior
+        # Keep a loglikelihood_burn that was set on the new model
+        burn = self.loglikelihood_burn
+        self.initialize_default()
+        self.loglikelihood_burn = burn
 
     def _get_init_kwds(self):
         # Get keywords based on model attributes
@@ -4241,6 +4330,18 @@ class MLEResults(_MLEResultsBase):
             In-sample predictions and out-of-sample forecasts.
         get_forecast
             Out-of-sample forecasts and results including confidence intervals.
+
+        Notes
+        -----
+        With an exact diffuse initialization (`use_exact_diffuse`), the
+        variance of a prediction is infinite as long as the observations that
+        it uses do not identify the diffuse states, for example with
+        ``dynamic=0``.
+
+        .. versionchanged:: 0.16.0
+
+           Before, these variances were finite and too small, and so were the
+           confidence intervals.
         """
         if start is None:
             start = 0
@@ -5788,6 +5889,11 @@ class MLEResults(_MLEResultsBase):
         """
         mod = self.model.clone(endog, exog=exog, **kwargs)
 
+        # Parameters that are not estimated again keep the initialization that
+        # goes with them; new data can be too short to compute one
+        if not refit:
+            mod._keep_prior_of(self.model)
+
         if copy_initialization:
             init = Initialization.from_results(self.filter_results)
             mod.ssm.initialization = init
@@ -5850,7 +5956,9 @@ class MLEResults(_MLEResultsBase):
             Bartlett formula result, see section 7.2 in [1].
         acf_kwargs : dict, optional
             Optional dictionary of keyword arguments that are directly passed
-            on to the correlogram Matplotlib plot produced by plot_acf().
+            on to the correlogram Matplotlib plot produced by plot_acf(). The
+            default of ``missing`` is "conservative", which leaves out the
+            residuals of missing observations.
 
         Returns
         -------
@@ -5946,8 +6054,8 @@ class MLEResults(_MLEResultsBase):
         ax = fig.add_subplot(224)
         from statsmodels.graphics.tsaplots import plot_acf
 
-        if acf_kwargs is None:
-            acf_kwargs = {}
+        # The residuals of missing observations are NaN
+        acf_kwargs = {"missing": "conservative", **(acf_kwargs or {})}
         plot_acf(
             resid,
             ax=ax,
@@ -6015,10 +6123,18 @@ class MLEResults(_MLEResultsBase):
         See Also
         --------
         statsmodels.iolib.summary.Summary
+
+        Notes
+        -----
+        The Ljung-Box test of a variable with missing observations uses the
+        standardized forecast errors of the other observations, as if these
+        were consecutive. ``test_serial_correlation`` returns nan for such a
+        variable.
         """
         from statsmodels.iolib.summary import Summary
         from statsmodels.iolib.table import SimpleTable
         from statsmodels.iolib.tableformatting import fmt_params
+        from statsmodels.stats.diagnostic import acorr_ljungbox
 
         # Model specification results
         model = self.model
@@ -6120,6 +6236,13 @@ class MLEResults(_MLEResultsBase):
                 het = np.zeros((self.model.k_endog, 2)) * np.nan
             try:
                 lb = self.test_serial_correlation(method="ljungbox", lags=[1])
+                # nan with missing values: use the observed errors
+                d, _ = self._diagnostic_burn()
+                for i, resid in enumerate(self._diagnostic_resid()[:, d:]):
+                    observed = ~np.isnan(resid)
+                    if not observed.all():
+                        res = acorr_ljungbox(resid[observed], lags=[1])
+                        lb[i] = np.asarray(res)[:, :2].T
             except Exception:  # FIXME: catch something specific
                 lb = np.zeros((self.model.k_endog, 2, 1)) * np.nan
             try:
@@ -6352,8 +6475,16 @@ class PredictionResults(pred.PredictionResults):
 
     @property
     def se_mean(self):
-        # Replace negative values with np.nan to avoid a RuntimeWarning
+        # Scale tolerance to the largest one-step forecast error variance so
+        # rounding error around zero (which scales with the square of the data)
+        # is clamped across data scales without masking genuinely negative
+        # variances. 1e-12 leaves ~4 orders of magnitude above float64 machine
+        # epsilon for cancellation in Kalman filter covariance updates.
+        max_cov = np.nanmax(np.abs(self.prediction_results.results.forecasts_error_cov))
+        atol = 1e-12 * max_cov if np.isfinite(max_cov) and max_cov > 0 else 1e-12
+
         var_pred_mean = self.var_pred_mean.copy()
+        var_pred_mean[(var_pred_mean < 0) & np.isclose(var_pred_mean, 0, atol=atol)] = 0.0
         var_pred_mean[var_pred_mean < 0] = np.nan
         if var_pred_mean.ndim == 1:
             se_mean = np.sqrt(var_pred_mean)
@@ -6430,3 +6561,21 @@ class PredictionResultsWrapper(wrap.ResultsWrapper):
 
 
 wrap.populate_wrapper(PredictionResultsWrapper, PredictionResults)
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "PrecisionWarning": "statsmodels.tools.sm_exceptions:PrecisionWarning",
+        "aic": "statsmodels.tools.eval_measures:aic",
+        "aicc": "statsmodels.tools.eval_measures:aicc",
+        "approx_hess_cs": "statsmodels.tools.numdiff:approx_hess_cs",
+        "bic": "statsmodels.tools.eval_measures:bic",
+        "breakvar_heteroskedasticity_test": (
+            "statsmodels.tsa.stattools:breakvar_heteroskedasticity_test"
+        ),
+        "hqic": "statsmodels.tools.eval_measures:hqic",
+        "pinv_extended": "statsmodels.tools.tools:pinv_extended",
+    },
+)

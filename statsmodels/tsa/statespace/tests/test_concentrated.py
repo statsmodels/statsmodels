@@ -12,10 +12,12 @@ from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
 
+from statsmodels.datasets import macrodata
 from statsmodels.tools.tools import Bunch
-from statsmodels.tsa.statespace import sarimax, varmax
+from statsmodels.tsa.statespace import sarimax, structural, varmax
 from statsmodels.tsa.statespace.kalman_filter import (
     MEMORY_CONSERVE,
+    MEMORY_NO_FORECAST,
     MEMORY_NO_FORECAST_COV,
     MEMORY_NO_LIKELIHOOD,
 )
@@ -155,8 +157,9 @@ def test_fixed_scale_sarimax():
     # Construct a concentrated version of the given SARIMAX model
     mod_conc = sarimax.SARIMAX(endog, concentrate_scale=True, **kwargs)
 
-    # Construct the non-concentrated version
-    mod_orig = sarimax.SARIMAX(endog, **kwargs)
+    # Construct the non-concentrated version, with the fixed variance of the
+    # approximate diffuse states of the concentrated one at a scale of 1
+    mod_orig = sarimax.SARIMAX(endog, initial_variance=1e6, **kwargs)
 
     # Modify the scale parameter
     params = mod_orig.start_params
@@ -346,7 +349,9 @@ def test_concentrated_exact_diffuse_closed_form(univariate, burn, memory):
     # Independent scalar diffuse recursion: the first innovation is diffuse
     # (F_inf=1); the second has F=7/4 and v=-1/2. At t=1 the two finite
     # innovations have F=97/56, v=-9/14 and F=623/388, v=79/97.
-    # Their standardized squared errors sum to 58/89, so scale=29/89.
+    # The standardized squared errors of t=1 sum to 58/89 and that of the
+    # finite innovation at t=0, in the diffuse period, is 1/7, so the scale is
+    # 495/1869, or 29/89 with burn=1, which excludes t=0.
     # Include log(2*pi) for the diffuse innovation, as in the existing
     # exact-diffuse test convention (Durbin and Koopman, section 7.2.5).
     mod = KalmanSmoother(2, 1)
@@ -360,7 +365,7 @@ def test_concentrated_exact_diffuse_closed_form(univariate, burn, memory):
     mod.filter_concentrated = True
     mod.filter_univariate = univariate
     mod.loglikelihood_burn = burn
-    expected = -4.004213273294209 if burn == 0 else -2.227986760129886
+    expected = -3.974110692922838 if burn == 0 else -2.227986760129886
     assert_allclose(mod.loglike(conserve_memory=memory), expected,
                     rtol=1e-12)
 
@@ -449,21 +454,22 @@ def test_concentrated_exact_diffuse_loglike(univariate, burn, memory):
 @pytest.mark.parametrize("memory", [0, MEMORY_NO_FORECAST_COV,
                                    MEMORY_NO_LIKELIHOOD, MEMORY_CONSERVE])
 def test_concentrated_exact_diffuse_kfas(memory):
-    # R 4.6.1, KFAS 1.6.0. The model of the closed form test with the scale
-    # fixed at its estimate 29 / 89 (common scale of obs_cov and state_cov):
+    # R 4.6.2, KFAS 1.6.0. The model of the closed form test with the scale
+    # fixed at its estimate 495 / 1869 (common scale of obs_cov and
+    # state_cov), which maximizes the log-likelihood of KFAS:
     #
     #   library(KFAS)
     #   y <- rbind(c(1, 0), c(0, 1))
-    #   s <- 29 / 89
+    #   s <- 495 / 1869
     #   mod <- SSModel(y ~ -1 + SSMcustom(
     #       Z = array(c(1, 0.5), c(2, 1)), T = matrix(0.75), R = matrix(1),
     #       Q = matrix(0.25 * s), a1 = matrix(0), P1 = matrix(0),
     #       P1inf = matrix(1)), H = diag(c(1, 1.5) * s))
-    #   format(logLik(mod), digits=15)  # "-3.08527474008954"
+    #   format(logLik(mod), digits=15)  # "-3.05517215971763"
     #
     # KFAS omits the term -0.5 * log(2 * pi) of a diffuse innovation, which
     # the log-likelihood of statsmodels includes (one in this model).
-    kfas = -3.08527474008954
+    kfas = -3.05517215971763
     expected = kfas - 0.5 * np.log(2 * np.pi)
     mod = KalmanSmoother(2, 1)
     mod.bind(np.asfortranarray([[1., 0.], [0., 1.]]))
@@ -474,10 +480,46 @@ def test_concentrated_exact_diffuse_kfas(memory):
     mod["state_cov"] = [[0.25]]
     mod.initialize_diffuse()
     mod.filter_concentrated = True
-    assert_allclose(mod.smooth().scale, 29 / 89, rtol=1e-12)
+    assert_allclose(mod.smooth().scale, 495 / 1869, rtol=1e-12)
     assert_allclose(mod.loglike(conserve_memory=memory), expected, rtol=1e-10)
     assert_allclose(mod.loglikeobs().sum(), expected, rtol=1e-10)
     assert_allclose(mod.smooth().llf, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("memory", [0, MEMORY_NO_LIKELIHOOD, MEMORY_CONSERVE])
+def test_concentrated_exact_diffuse_scale_kfas(memory):
+    # The missing second observation puts a finite innovation, at t = 4, into
+    # the diffuse period of the seasonal states, and it enters the scale.
+    # R 4.6.2, KFAS 1.6.0, with y the data below:
+    #
+    #   f <- function(ls) {
+    #     s <- exp(ls)
+    #     logLik(SSModel(y ~ SSMtrend(1, Q = 0.2 * s) +
+    #       SSMseasonal(4, Q = 0.1 * s, sea.type = "dummy"), H = s))
+    #   }
+    #   o <- optimize(f, c(-10, 5), maximum = TRUE, tol = 1e-12)
+    #   exp(o$maximum)  # 0.126866331977
+    #   o$objective     # -29.8503322964
+    #
+    # KFAS omits the term -0.5 * log(2 * pi) of the four diffuse innovations.
+    endog = macrodata.load_pandas().data["unemp"].to_numpy()[:40].copy()
+    endog[1] = np.nan
+    mod = structural.UnobservedComponents(
+        endog, "llevel", seasonal=4, use_exact_diffuse=True
+    )
+    mod.ssm.filter_concentrated = True
+    params = [1.0, 0.2, 0.1]
+    res = mod.filter(params)
+    expected = -29.8503322964 - 2 * np.log(2 * np.pi)
+
+    assert res.nobs_diffuse == 6
+    # The maximum is found numerically in R
+    assert_allclose(res.scale, 0.126866331977, rtol=1e-7)
+    assert_allclose(res.llf, expected, rtol=1e-10)
+    assert_allclose(
+        mod.ssm.loglike(conserve_memory=memory), expected, rtol=1e-10
+    )
+    assert_allclose(mod.loglikeobs(params).sum(), expected, rtol=1e-10)
 
 
 class BivariateLocalLevel(MLEModel):
@@ -549,6 +591,78 @@ def test_concentrated_exact_diffuse_mlemodel(missing, burn, params):
     score_fd = mod.score(params, approx_complex_step=False,
                          approx_centered=True)
     assert_allclose(score_cs, score_fd, rtol=1e-6)
+
+
+@pytest.mark.parametrize("use_exact_diffuse", [False, True])
+@pytest.mark.parametrize(
+    "memory", [MEMORY_NO_FORECAST_COV, MEMORY_NO_FORECAST, MEMORY_CONSERVE]
+)
+def test_concentrated_filter_conserve_memory(use_exact_diffuse, memory):
+    # With exact diffuse initialization, filtering with these options raised a
+    # ValueError. With the burn-in of the approximate diffuse initialization,
+    # the llf counted the burned period if only its sum was stored
+    rng = np.random.default_rng(20261231)
+    endog = np.cumsum(rng.standard_normal(40)) + rng.standard_normal(40)
+    endog[7] = np.nan
+    mod = sarimax.SARIMAX(
+        endog,
+        order=(1, 1, 0),
+        concentrate_scale=True,
+        use_exact_diffuse=use_exact_diffuse,
+    )
+    full = mod.filter([0.5])
+    res = mod.ssm.filter(conserve_memory=memory)
+
+    assert_allclose(res.scale, full.scale)
+    assert_allclose(res.llf, full.llf)
+    assert_allclose(res.llf, mod.loglike([0.5]))
+    if memory != MEMORY_CONSERVE:
+        # The loglikelihood of each period is stored
+        assert_allclose(res.llf_obs, full.llf_obs)
+        assert_allclose(mod.ssm.smooth(conserve_memory=memory).llf, full.llf)
+        assert_allclose(
+            mod.ssm.loglikeobs(conserve_memory=memory), mod.ssm.loglikeobs()
+        )
+    assert_allclose(mod.filter([0.5], low_memory=True).llf, full.llf)
+
+
+@pytest.mark.parametrize(
+    "memory", [0, MEMORY_NO_FORECAST_COV, MEMORY_NO_LIKELIHOOD, MEMORY_CONSERVE]
+)
+@pytest.mark.parametrize("initialization", ["diffuse", "known"])
+def test_concentrated_noiseless_row(initialization, memory):
+    # A row that the states predict exactly, such as a constraint, does not
+    # change the loglikelihood. It had a log(scale) term in the llf of filter
+    # and in loglikeobs
+    rng = np.random.default_rng(20261231)
+    y = np.cumsum(rng.standard_normal(30)) + rng.standard_normal(30)
+    y[[4, 11]] = np.nan
+
+    def make_model(endog):
+        mod = MLEModel(endog, k_states=1)
+        mod["design", 0, 0] = 1
+        mod["obs_cov", 0, 0] = 1
+        mod["transition", 0, 0] = 1
+        mod["selection", 0, 0] = 1
+        mod["state_cov", 0, 0] = 0.5
+        if initialization == "diffuse":
+            mod.ssm.initialize_diffuse()
+        else:
+            mod.ssm.initialize_known([0], [[1]])
+        mod.ssm.filter_univariate = True
+        mod.ssm.filter_concentrated = True
+        return mod
+
+    expected = make_model(y).ssm.filter()
+    # The second series is zero, and so is its design
+    mod = make_model(np.column_stack([y, np.zeros(30)]))
+    res = mod.ssm.filter(conserve_memory=memory)
+
+    assert_allclose(res.scale, expected.scale)
+    assert_allclose(res.llf, expected.llf)
+    if not memory & MEMORY_NO_LIKELIHOOD:
+        assert_allclose(res.llf_obs, expected.llf_obs)
+        assert_allclose(mod.ssm.loglikeobs(), expected.llf_obs)
 
 
 @pytest.mark.filterwarnings("ignore:Care should be used:"

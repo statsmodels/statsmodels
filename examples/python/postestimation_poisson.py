@@ -111,7 +111,7 @@ print(res.summary())
 # with keyword option `use_f=True`.
 
 
-res.t_test("x1=x2")
+res.t_test("x1=x2", future_shape=True)
 
 
 res.wald_test("x1=x2, x3", scalar=True)

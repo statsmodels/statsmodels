@@ -1,8 +1,11 @@
+import warnings
+
 import numpy as np
 import pandas as pd
 from scipy import stats
 
 from statsmodels.tools._validation import string_like
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 class PredictionResults:
@@ -22,6 +25,12 @@ class PredictionResults:
     df : float, optional
         The degrees of freedom parameter for the t distribution. Required
         if dist is "t", and must be None otherwise.
+
+        .. deprecated:: 0.16.0
+
+           With dist "t" and no df, only the results that do not use the
+           distribution are available, and a FutureWarning is issued. This
+           will raise a ValueError in statsmodels 0.18.
     row_labels : sequence of hashable or pandas.Index, optional
         Row labels to use for the summary frame. If None, attempts to read
         the index of ``predicted_mean``.
@@ -71,7 +80,15 @@ class PredictionResults:
         if dist != "t" and df is not None:
             raise ValueError('df must be None when dist is not "t"')
         if dist == "t" and df is None:
-            raise ValueError('df must be given when dist is "t"')
+            # The intervals and tests raise a TypeError, but predicted_mean
+            # and se_mean do not use df
+            warnings.warn(
+                'dist "t" without df is deprecated and will raise a ValueError '
+                "in statsmodels 0.18. Only the results that do not use the "
+                "distribution are available. Pass df.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
 
         if dist is None or dist == "norm":
             self.dist = stats.norm

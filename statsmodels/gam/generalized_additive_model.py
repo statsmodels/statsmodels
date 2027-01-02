@@ -11,12 +11,14 @@ from statsmodels.compat.scipy import BASINHOPPING_RNG
 
 from collections.abc import Iterable
 import copy  # check if needed when dropping python 2.7
+from functools import partial
 import warnings
 
 import numpy as np
 import pandas as pd
 from scipy import optimize
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base._penalized import PenalizedMixin
 from statsmodels.base.data import _match_extra_rows
 from statsmodels.base.optimizer import _basinhopping_rng
@@ -94,14 +96,27 @@ def _transform_predict_exog(model, exog, model_spec):
         # ``dmatrix(exog.design_info, new_data, return_type="dataframe")``.
         exog_spec = mgr.get_model_spec(exog, optional=True)
         if exog_spec is not None:
-            if mgr.get_column_names(exog_spec) != model_columns:
-                raise ValueError(
-                    "exog was created using a different model specification "
-                    "than the one used to fit the model. Pass the original "
-                    "data or an exog created with the fitted model's "
-                    "specification."
+            already_transformed = mgr.get_column_names(exog_spec) == model_columns
+            if not already_transformed:
+                # The formula of the model can be used if the columns of this
+                # design matrix have the variables of the formula
+                try:
+                    mgr.get_matrices(model_spec, exog, pandas=True)
+                except Exception as err:
+                    raise ValueError(
+                        "exog was created using a different model "
+                        "specification than the one used to fit the model. Pass "
+                        "the original data or an exog created with the fitted "
+                        "model's specification."
+                    ) from err
+                warnings.warn(
+                    "A design matrix of a different model specification is "
+                    "deprecated and will raise a ValueError in statsmodels "
+                    "0.18. The formula of the model is applied to its columns. "
+                    "Pass the original data.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
                 )
-            already_transformed = True
         elif isinstance(exog, pd.DataFrame):
             # Design matrices created by some tools do not keep the model
             # specification attached. Matching column names are then used as
@@ -128,8 +143,6 @@ def _transform_predict_exog(model, exog, model_spec):
 
             exog = mgr.get_matrices(model_spec, exog, pandas=True)
             if orig_exog_len > len(exog) and not is_dict:
-                import warnings
-
                 if exog_index is None:
                     warnings.warn(
                         "nan values have been dropped",
@@ -199,15 +212,40 @@ class GLMGamResults(GLMResults):
            statistic instead of the deviance.
     cv : float
         cross-validation criterion computed as
-        ``cv = ((resid_pearson / (1 - hat_matrix_diag))**2).sum() / nobs``
+        ``cv = ((resid_pearson / (1 - hat_matrix_diag))**2).sum() / nobs``.
+        With frequency weights ``f``, it is that of the data with each
+        observation repeated ``f`` times,
+        ``(f * (resid_pearson / (1 - hat_matrix_diag / f))**2).sum() / f.sum()``.
+
+        .. versionchanged:: 0.16.0
+
+           Before, with ``freq_weights``, each observation was counted once,
+           with the leverage of all its copies, and the sum was divided by
+           the sum of the frequency weights.
 
     Notes
     -----
     status: experimental
 
+    The covariance of the parameters of a fit with ``method="pirls"`` is based
+    on the expected hessian. ``edf``, ``hat_matrix_diag``,
+    ``get_hat_matrix_diag`` and ``get_influence`` use the expected hessian
+    too, also with ``observed=True``. The two hessians differ only for
+    non-canonical link functions.
+
+    .. versionchanged:: 0.16.0
+
+       After PIRLS, the hat matrix combined the observed hessian with the
+       covariance from the expected hessian, so that ``edf``, ``df_model``,
+       ``scale``, ``bse`` and the criteria for the choice of the penalization
+       were wrong for non-canonical link functions.
+
     Warning: some inherited methods might not correctly take account of the
     penalization.
     """
+
+    # the value for results pickled by statsmodels 0.15, which lack it
+    _observed_cov = True
 
     def __init__(self, model, params, normalized_cov_params, scale, **kwds):
 
@@ -217,6 +255,9 @@ class GLMGamResults(GLMResults):
         self.params = params
         self.normalized_cov_params = normalized_cov_params
         self.scale = scale
+        # whether normalized_cov_params comes from the observed hessian, the
+        # weights of the hat matrix have to come from the same hessian
+        self._observed_cov = kwds.pop("observed_cov", True)
         edf = float(self.edf.sum())
         self.df_model = edf - 1  # assume constant
         # frequency weights count observations
@@ -257,6 +298,20 @@ class GLMGamResults(GLMResults):
                 None, exog, {"exog_smooth": exog_smooth}, reference_name="exog.index"
             )["exog_smooth"]
             exog_smooth = array_like(exog_smooth, "exog_smooth", dtype=np.floating)
+        if isinstance(exog, (list, np.ndarray)):
+            values = np.asarray(exog)
+            if values.dtype == object:
+                is_na = np.frompyfunc(lambda value: value is pd.NA, 1, 1)(values)
+                is_na = np.asarray(is_na, dtype=bool)
+                if is_na.any():
+                    warnings.warn(
+                        "pd.NA in an object exog is deprecated and will raise a "
+                        "TypeError in statsmodels 0.18. It is treated as NaN. "
+                        "Use NaN or a float array.",
+                        FutureWarning,
+                        stacklevel=_stacklevel_outside_statsmodels(),
+                    )
+                    exog = np.where(is_na, np.nan, values)
         exog_index = None
         if transform is False:
             # the following allows that either or both exog are not None
@@ -307,6 +362,12 @@ class GLMGamResults(GLMResults):
 
                A design matrix created from the fitted model's design info is
                no longer passed through the formula a second time.
+
+            .. deprecated:: 0.16.0
+
+               A design matrix of a different specification that has the
+               variables of the formula as columns, and ``pd.NA`` in an object
+               array, are deprecated and will raise in 0.18.
         exog_smooth : array_like, optional
             Values for the smooth terms, one column per variable. With one
             smooth variable, a 1-D array gives one value per observation.
@@ -593,6 +654,14 @@ class GLMGamResults(GLMResults):
 
         return self.wald_test(constraints, df_constraints=df_constraints)
 
+    def _hat_weights(self, observed, scale=None, warn=True):
+        observed = observed and self._observed_cov
+        return super()._hat_weights(observed, scale=scale, warn=warn)
+
+    def _inverse_information(self, wexog):
+        # the information matrix includes the penalty, as in the hat matrix
+        return self.normalized_cov_params * self.scale
+
     def get_hat_matrix_diag(self, observed=True, _axis=1, _warn=True):
         """
         Compute the diagonal of the hat matrix
@@ -605,7 +674,8 @@ class GLMGamResults(GLMResults):
             In the case of a canonical link function both are the same.
             This is only relevant for models that implement both observed
             and expected Hessian, which is currently only GLM. Other
-            models only use the observed Hessian.
+            models only use the observed Hessian. After a fit with
+            ``method="pirls"`` the expected hessian is used in both cases.
 
             .. versionchanged:: 0.16.0
 
@@ -669,8 +739,12 @@ class GLMGamResults(GLMResults):
 
     @cache_readonly
     def cv(self):
-        cv_ = ((self.resid_pearson / (1.0 - self.hat_matrix_diag)) ** 2).sum()
-        cv_ /= self.nobs
+        # hat_matrix_diag is the leverage of all freq_weights copies of an
+        # observation, leaving one out uses the leverage of one copy
+        freq = self.model.freq_weights
+        leverage = self.hat_matrix_diag / freq
+        cv_ = (freq * (self.resid_pearson / (1.0 - leverage)) ** 2).sum()
+        cv_ /= self.model.wnobs
         return cv_
 
 
@@ -764,9 +838,8 @@ class GLMGam(PenalizedMixin, GLM):
     Status: experimental. This has full unit test coverage for the core
     results with Gaussian and Poisson (without offset and exposure). Other
     options and additional results might not be correctly supported yet.
-    (Binomial with counts, i.e., with n_trials, is most likely wrong in pirls.
-    User specified var or freq weights are most likely also not correct for
-    all results.)
+    (User specified var or freq weights are most likely not correct for all
+    results.)
     """
 
     _results_class = GLMGamResults
@@ -1066,14 +1139,27 @@ class GLMGam(PenalizedMixin, GLM):
         -----
         .. versionchanged:: 0.16.0
 
+           PIRLS, and with it ``select_penweight``, weights the observations
+           of a Binomial model with counts, ``endog`` with the columns
+           successes and failures, by the number of trials. Before, the
+           penalization was too strong relative to the data, ``bse``, ``edf``
+           and ``scale`` were wrong, and so were the estimates if the number
+           of trials differed between the observations.
+
+        .. versionchanged:: 0.16.0
+
            PIRLS now checks the latest change in deviance rather than the
            previous change. This can affect the number of iterations, the
            convergence flag and the fitted estimates.
 
-           If some weights of the observed hessian are negative, then the
-           hat matrix and ``edf`` of the results use the expected hessian
+           The hat matrix and ``edf`` of a fit with PIRLS use the expected
+           hessian, on which the covariance of the parameters is based.
+           Before, they combined it with the observed hessian, which gave
+           wrong values for non-canonical link functions, see
+           ``GLMGamResults``. With the other methods, if some weights of the
+           observed hessian are negative, then the expected hessian is used
            and a ``SpecificationWarning`` is issued. Before, ``edf``,
-           ``df_model`` and ``scale`` were nan.
+           ``df_model`` and ``scale`` were nan with any method.
 
            Perfect separation or prediction, where the fitted mean equals
            ``endog``, gives a ``PerfectSeparationWarning`` and the results,
@@ -1200,8 +1286,9 @@ class GLMGam(PenalizedMixin, GLM):
 
         nobs, n_columns = wlsexog.shape
 
-        # prior weights of GLM, freq_weights * var_weights
-        self.data_weights = self.iweights
+        # prior weights of GLM, freq_weights * var_weights, and the number of
+        # trials of a binomial model
+        self.data_weights = self.iweights * self.n_trials
 
         self.scaletype = scale
         # TODO: check default scale types
@@ -1279,6 +1366,7 @@ class GLMGam(PenalizedMixin, GLM):
             cov_type=cov_type,
             cov_kwds=cov_kwds,
             use_t=use_t,
+            observed_cov=False,
         )
 
         glm_results.method = "PIRLS"
@@ -1421,7 +1509,7 @@ class GLMGam(PenalizedMixin, GLM):
         # mean diagonal as X'WX, on its columns with a nonzero penalty, at the
         # starting mu of pirls
         mu = self.family.starting_mu(self.endog)
-        weights = self.iweights * self.family.weights(mu)
+        weights = self.iweights * self.n_trials * self.family.weights(mu)
         xwx_diag = np.einsum("ij,i,ij->j", self.exog, weights, self.exog)
         log_alpha_scale = np.zeros(self.k_smooths)
         for i, smoother in enumerate(self.smoother.smoothers):
@@ -1529,9 +1617,10 @@ class GLMGam(PenalizedMixin, GLM):
             instance of a cross-validation iterator, by default this is a
             KFold instance
         cost : callable, optional
-            default is mean squared error. The cost function to evaluate the
-            prediction error for the left out sample. This should take two
-            arrays as argument and return one float.
+            The cost function to evaluate the prediction error for the left out
+            sample. This should take two arrays, the observed and the predicted
+            values, and return one float. The default is the Euclidean norm of
+            their difference divided by the number of observations.
         k_folds : int, optional
             number of folds if default Kfold iterator is used.
             This is ignored if ``cv_iterator`` is not None.
@@ -1557,6 +1646,20 @@ class GLMGam(PenalizedMixin, GLM):
         -----
         The default alphas are defined as
         ``alphas = [np.logspace(0, 7, k_grid) for _ in range(k_smooths)]``
+
+        The models of the folds have the ``family``, ``var_weights``,
+        ``freq_weights``, ``offset`` and ``exposure`` of this model, the last
+        four restricted to the observations of the training sample. For a
+        Binomial model with counts, ``cost`` compares proportions. `cost` is
+        not weighted.
+
+        .. versionchanged:: 0.16.0
+
+           The models of the folds use the family, weights, offset and
+           exposure of this model. Before, they were Gaussian models without
+           weights, offset and exposure, so that the selected penalization of
+           other models was that of a different model. The folds are also the
+           same for all values of alpha.
         """
 
         if cost is None:
@@ -1573,12 +1676,21 @@ class GLMGam(PenalizedMixin, GLM):
         gam_cv = MultivariateGAMCVPath(
             smoother=self.smoother,
             alphas=alphas,
-            gam=GLMGam,
+            gam=partial(GLMGam, family=self.family),
             cost=cost,
             endog=self.endog,
             exog=self.exog_linear,
             cv_iterator=cv_iterator,
         )
+        # endog of a Binomial model with counts is the proportion, the number
+        # of trials becomes part of the var_weights
+        data_kwds = {
+            "var_weights": self.var_weights * self.n_trials,
+            "freq_weights": self.freq_weights,
+        }
+        if self._has_offset or self._has_exposure:
+            data_kwds["offset"] = self._offset_exposure
+        gam_cv._data_kwds = data_kwds
         gam_cv_res = gam_cv.fit()
 
         return gam_cv_res.alpha_cv, gam_cv_res
@@ -1831,3 +1943,14 @@ def make_augmented_matrix(endog, exog, penalty_matrix, weights):
     w1 = np.concatenate([weights, id1])
 
     return y1, x1, w1
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "PerfectSeparationError": (
+            "statsmodels.tools.sm_exceptions:PerfectSeparationError"
+        ),
+    },
+)

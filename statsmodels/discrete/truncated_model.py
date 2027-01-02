@@ -12,6 +12,7 @@ import numpy as np
 from scipy import optimize
 from scipy.linalg import block_diag
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.elastic_net import _match_alpha
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
@@ -23,6 +24,7 @@ from statsmodels.discrete.discrete_model import (
     L1CountResults,
     NegativeBinomialP,
     Poisson,
+    _AlphaBoundaryResultsMixin,
     _discrete_results_docs,
     _DiscreteResultsWrapper,
     _l1_results_attr,
@@ -34,7 +36,6 @@ from statsmodels.distributions.discrete import (
     truncatednegbin,
     truncatedpoisson,
 )
-from statsmodels.stats._delta_method import NonlinearDeltaCov
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import (
     array_like,
@@ -43,7 +44,11 @@ from statsmodels.tools._validation import (
     int_like,
     string_like,
 )
-from statsmodels.tools.numdiff import approx_fprime, approx_hess
+from statsmodels.tools.numdiff import (
+    _loglike_epsilon,
+    approx_fprime,
+    approx_hess,
+)
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 
@@ -55,10 +60,6 @@ class _CountFitMixin:
     ``fit`` never evaluates the log-likelihood at a negative alpha, where it
     is nan.
     """
-
-    def _alpha_index(self):
-        # positions in params of the alpha that must not be negative
-        return [-1] if self._nonnegative_alpha else []
 
     def _get_start_params(self):
         # estimates of model_main for the endog of this model
@@ -120,18 +121,14 @@ class _CountFitMixin:
             self._select_poisson_limit(mlefit, limit, skip_hessian, caught)
         return mlefit
 
-    def _cov_params_from_hessian(self, results):
-        # alpha = 0 is on the bound, the covariance is that of the other
-        # parameters in the Poisson model
-        super()._cov_params_from_hessian(
-            results, drop_last=results.params[-1] == 0
-        )
-
     def _hessian(self, params):
         if not self._nonnegative_alpha:
-            return approx_hess(params, self.loglike)
+            epsilon = _loglike_epsilon(params, 4, self.loglike, self.exog)
+            return approx_hess(params, self.loglike, epsilon=epsilon)
         # forward differences do not step to a negative alpha
-        hess = approx_fprime(np.asarray(params, dtype=float), self.score)
+        params = np.asarray(params, dtype=float)
+        epsilon = _loglike_epsilon(params, 2, self.loglike, self.exog)
+        hess = approx_fprime(params, self.score, epsilon=epsilon)
         return (hess + hess.T) / 2
 
 
@@ -699,6 +696,8 @@ class TruncatedLFNegativeBinomialP(TruncatedLFGeneric):
     """ + base._missing_param_doc,
        )
 
+    _nonnegative_alpha = True
+
     def __init__(self, endog, exog, offset=None, exposure=None,
                  truncation=0, p=2, missing="none", **kwargs):
         super().__init__(
@@ -1109,6 +1108,12 @@ class _RCensored(_RCensoredGeneric):
 
     """ + base._missing_param_doc,
        )
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if "_nonnegative_alpha" not in state:
+            # pickled by statsmodels 0.15, see __init__
+            self._nonnegative_alpha = self.model_main._nonnegative_alpha
 
     def __init__(self, endog, exog, model=Poisson,
                  distribution=truncatedpoisson, offset=None,
@@ -1526,7 +1531,7 @@ class HurdleCountModel(CountModel):
         """
         _validate_l1_method(method)
         if maxiter != "defined_by_method":
-            maxiter = int_like(maxiter, "maxiter")
+            maxiter = int_like(maxiter, "maxiter", bool_deprecated="numpy")
             if maxiter < 0:
                 raise ValueError("maxiter must be non-negative")
         full_output = bool_like(full_output, "full_output")
@@ -1862,31 +1867,6 @@ class HurdleCountModel(CountModel):
         )
 
 
-class _AlphaBoundaryResultsMixin:
-    """
-    Delta method for results that can have a dispersion parameter of 0
-    """
-
-    def _get_wald_nonlinear(self, func, deriv=None):
-        # At alpha = 0, the Poisson limit, the covariance of alpha is nan and a
-        # numerical derivative with respect to alpha is not accurate. The
-        # delta method keeps this alpha fixed.
-        params = np.asarray(self.params)
-        free = np.ones(len(params), dtype=bool)
-        free[self.model._alpha_index()] = False
-        free |= params != 0
-        if free.all() or deriv is not None:
-            return super()._get_wald_nonlinear(func, deriv=deriv)
-
-        def func_free(params_free):
-            params_all = np.zeros(len(params), dtype=params_free.dtype)
-            params_all[free] = params_free
-            return func(params_all)
-
-        cov_params = np.asarray(self.cov_params())[np.ix_(free, free)]
-        return NonlinearDeltaCov(func_free, params[free], cov_params)
-
-
 class TruncatedLFGenericResults(_AlphaBoundaryResultsMixin, CountResults):
     __doc__ = _discrete_results_docs % {
         "one_line_description": "A results class for Generic Truncated",
@@ -2044,3 +2024,12 @@ class L1HurdleCountResultsWrapper(_DiscreteResultsWrapper):
 
 wrap.populate_wrapper(L1HurdleCountResultsWrapper,
                       L1HurdleCountResults)
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "lm": "statsmodels.regression.linear_model",
+    },
+)

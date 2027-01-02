@@ -7,6 +7,7 @@ License: BSD-3
 """
 
 import io
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -276,6 +277,33 @@ def test_effectsize_2proportions_nullable(nullable_dtype, statistic, zero_correc
         assert_allclose(res, exp, rtol=1e-12)
 
 
+@pytest.mark.parametrize(
+    "statistic, correction",
+    [
+        ("diff", 0.5),
+        ("risk-ratio", 0.5),
+        ("odds-ratio", 0.5),
+        ("arcsin", 0.5),
+        ("risk-ratio", "tac"),
+        ("odds-ratio", "tac"),
+    ],
+)
+def test_effectsize_2proportions_zero_correction_r(statistic, correction):
+    # R metafor escalc for 0.5 and R meta metabin for "tac", see
+    # results/generate_results_meta.R
+    path = Path(__file__).parent / "results" / "effectsize_zero_correction_r.csv"
+    df = pd.read_csv(path, dtype={"correction": str})
+    df = df[(df["statistic"] == statistic) & (df["correction"] == str(correction))]
+    assert len(df) == 6
+    args = df[["count1", "nobs1", "count2", "nobs2"]].to_numpy().T
+    eff, var_eff = effectsize_2proportions(
+        *args, statistic=statistic, zero_correction=correction
+    )
+    # atol: no events in both samples of a study gives a log ratio of zero
+    assert_allclose(eff, df["eff"], rtol=1e-12, atol=1e-14)
+    assert_allclose(var_eff, df["var_eff"], rtol=1e-12)
+
+
 class TestEffSmdMeta:
 
     @classmethod
@@ -477,15 +505,53 @@ class TestMetaK1:
         assert_allclose(ci[1], res.ci_ub, atol=1e-10)
 
         assert_allclose(res3.q, res.QE, atol=1e-10)
-        # the following does not pass yet
-        # assert_allclose(res3.i2, res.I2 / 100, atol=1e-10)  # percent in R
-        # assert_allclose(res3.h2, res.H2, atol=1e-10)
         th = res3.test_homogeneity()
         q, pv = th.statistic, th.pvalue
         df = th.df
         assert_allclose(pv, res.QEp, atol=1e-10)
         assert_allclose(q, res.QE, atol=1e-10)
         assert_allclose(df, 9 - 1, atol=1e-10)
+
+    def test_pm_i2_h2_weights(self):
+        # see results/generate_results_meta.R
+        res = combine_effects(self.eff, self.var_eff, method_re="pm", atol=1e-10)
+        # R meta has the same definition, from Cochran's Q; its H is sqrt(h2)
+        assert_allclose(res.i2, 0.6774440374159827, rtol=1e-12)
+        assert_allclose(res.h2, 1.7607490501824905**2, rtol=1e-12)
+
+        # metafor computes I2 and H2 from tau2 and the typical within variance
+        # of Higgins and Thompson. The two definitions agree for the
+        # DerSimonian-Laird tau2, but not for other estimates of tau2.
+        w = 1 / self.var_eff
+        s2 = (len(w) - 1) / (w.sum() - (w**2).sum() / w.sum())
+        assert_allclose(res.tau2 / (res.tau2 + s2), 0.837218626489514293, rtol=1e-9)
+        assert_allclose(1 + res.tau2 / s2, 6.1432090074825680, rtol=1e-9)
+
+        # weights in percent, metafor
+        weights_fe = [
+            5.7435536762524233,
+            0.9612145615215832,
+            12.9229957715679529,
+            5.7435536762524233,
+            3.0256753887646091,
+            2.0676793234508724,
+            17.2051718852236064,
+            51.6919830862718115,
+            0.6381726306947137,
+        ]
+        weights_re = [
+            12.585667883764243,
+            5.965592992768936,
+            14.365773474672638,
+            12.585667883764243,
+            10.484967900299585,
+            9.012154830115367,
+            14.782067496117207,
+            15.697956409853960,
+            4.520151128643828,
+        ]
+        assert_allclose(100 * res.weights_rel_fe, weights_fe, rtol=1e-12)
+        assert_allclose(100 * res.weights_rel_re, weights_re, rtol=1e-9)
 
     def test_pm_maxiter(self):
         # With maxiter=1 the Paule-Mandel iteration stops after its first
@@ -723,10 +789,6 @@ def test_combine_effects_invalid_inputs_raises():
     eff = np.array([0.1, 0.2, -0.3])
     with pytest.raises(ValueError, match="variance estimates must be non-negative"):
         combine_effects(eff, np.array([0.02, -0.01, 0.03]))
-    with pytest.raises(ValueError, match="alpha must be in the range"):
-        combine_effects(eff, np.array([0.02, 0.01, 0.03]), alpha=1.5)
-    with pytest.raises(ValueError, match="alpha must be in the range"):
-        combine_effects(eff, np.array([0.02, 0.01, 0.03]), alpha=-0.1)
 
     # sanity check: valid inputs unchanged
     res = combine_effects(eff, np.array([0.02, 0.01, 0.03]))
@@ -956,6 +1018,38 @@ def test_combine_effects_one_sample_raises():
         combine_effects(np.array([0.1]), np.array([0.02]))
     with pytest.raises(ValueError, match="at least two samples, got 1"):
         combine_effects(pd.DataFrame({"eff": [0.1]}), pd.DataFrame({"var": [0.02]}))
+
+
+@pytest.mark.parametrize(
+    "alpha, error",
+    [
+        (5, "ValueError"),
+        (1.5, "ValueError"),
+        (-0.1, "ValueError"),
+        (0, "ValueError"),
+        (np.nan, "ValueError"),
+        (np.array([0.05, 0.1]), "TypeError"),
+        (pd.Series([0.05, 0.1]), "TypeError"),
+        (np.array([5.0]), "TypeError"),
+    ],
+)
+def test_combine_effects_alpha_ignored_deprecated(alpha, error):
+    eff = np.array([0.1, 0.5, 0.9])
+    var = np.array([0.02, 0.05, 0.03])
+    with pytest.warns(FutureWarning, match=f"will raise a {error}"):
+        res = combine_effects(eff, var, alpha=alpha)
+    expected = combine_effects(eff, var)
+    assert_allclose(res.conf_int()[0], expected.conf_int()[0], rtol=1e-12)
+    assert_allclose(res.conf_int()[1], expected.conf_int()[1], rtol=1e-12)
+    assert_allclose(res.tau2, expected.tau2, rtol=1e-12)
+
+
+@pytest.mark.parametrize("alpha", [None, "0.05", [0.05], [5.0], 0.05j])
+def test_combine_effects_alpha_not_float_like_raises(alpha):
+    eff = np.array([0.1, 0.5, 0.9])
+    var = np.array([0.02, 0.05, 0.03])
+    with pytest.raises(TypeError, match="alpha must be float_like"):
+        combine_effects(eff, var, alpha=alpha)
 
 
 def test_combine_effects_series_input():
@@ -1191,13 +1285,27 @@ def test_combine_effects_pm_tau2_start_truncated_zero(tau2_start):
     assert converged_0 is True
 
 
-def test_fit_tau_iterative_negative_tau2_start_raises():
+@pytest.mark.parametrize("tau2_start", [-0.1, -1.0])
+def test_fit_tau_iterative_negative_tau2_start_raises(tau2_start):
+    # a weight 1 / (var + tau2_start) is not positive
     eff = np.array([0.0, 1.0, 2.0])
     var = np.array([0.1, 0.1, 0.1])
     with pytest.raises(ValueError, match="tau2_start must be non-negative"):
-        _fit_tau_iterative(eff, var, tau2_start=-0.1)
+        _fit_tau_iterative(eff, var, tau2_start=tau2_start)
     with pytest.raises(ValueError, match="tau2_start must be non-negative"):
-        combine_effects(eff, var, method_re="pm", tau2_start=-0.1)
+        combine_effects(eff, var, method_re="pm", tau2_start=tau2_start)
+
+
+@pytest.mark.parametrize("tau2_start", [-0.001, -0.099])
+@pytest.mark.parametrize("method_re", ["pm", "iterated"])
+def test_combine_effects_negative_tau2_start_deprecated(method_re, tau2_start):
+    eff = np.array([0.0, 1.0, 2.0])
+    var = np.array([0.1, 0.1, 0.1])
+    with pytest.warns(FutureWarning, match="negative tau2_start"):
+        res = combine_effects(eff, var, method_re=method_re, tau2_start=tau2_start)
+    # equal variances: tau2 = var(eff, ddof=1) - var
+    assert_allclose(res.tau2, 0.9, rtol=1e-5)
+    assert_allclose(res.mean_effect_re, 1.0, rtol=1e-12)
 
 
 @pytest.mark.parametrize("tau2_start", ["0.1", [0.1], [0.1, 0.2], None, True, 0.1j])

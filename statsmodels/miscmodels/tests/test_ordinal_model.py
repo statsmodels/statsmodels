@@ -11,7 +11,9 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels._options import option_context
 from statsmodels.base.model import LikelihoodModelResults
+from statsmodels.datasets import macrodata
 from statsmodels.discrete.discrete_model import Logit
 from statsmodels.iolib.summary import Summary
 from statsmodels.miscmodels.ordinal_model import OrderedModel, OrderedResults
@@ -87,6 +89,7 @@ class CheckOrdinalModelMixin:
         assert_allclose(res1.model.endog, resf.model.endog, rtol=1e-10)
         assert_allclose(res1.model.exog, resf.model.exog, rtol=1e-10)
 
+    @option_context("future.pandas_predict", True)
     def test_results_other(self):
 
         res1 = self.res1  # numpy
@@ -431,6 +434,7 @@ class TestProbitModel(CheckOrdinalModelMixin):
         assert_allclose(allvecs[0], mod.start_params, rtol=1e-15)
         assert_allclose(allvecs[-1], res.params, rtol=1e-15)
 
+    @option_context("future.pandas_predict", True)
     def test_offset(self):
 
         resp = self.resp
@@ -595,6 +599,7 @@ class TestLogitModelFormula:
         modp = OrderedModel(data["apply"], data[columns], distr="logit")
         cls.resp = modp.fit(method="bfgs", disp=False)
 
+    @option_context("future.pandas_predict", True)
     def test_setup(self):
         data = self.data
         resp = self.resp
@@ -787,6 +792,56 @@ def test_compare_clm(link, distr):
     assert_equal(table.values[:3, :3], res2.pred_table)
     assert_equal(table.values[:3, 3], res2.pred_table.sum(1))
     assert_equal(table.values[3], np.r_[res2.pred_table.sum(0), ds.nobs])
+
+
+@pytest.mark.parametrize(
+    "link, distr",
+    [("logit", "logit"), ("probit", "probit"), ("cloglog", stats.gumbel_l)],
+)
+def test_compare_r_robust(link, distr):
+    # three levels: robust covariances from R sandwich for ordinal::clm,
+    # residuals from PResiduals, see results/generate_results_ordinal.R
+    path = Path(__file__).resolve().parent / "results" / "results_ordinal_robust.csv"
+    table = pd.read_csv(path)
+    res2 = table[table["link"] == link].groupby("stat")["value"].apply(np.asarray)
+    data = ds.df
+    exog = data[["pared", "public", "gpa"]]
+    kwds = {"method": "bfgs", "gtol": 1e-8, "disp": False}
+    mod = OrderedModel(data["apply"], exog, distr=distr)
+
+    nobs = len(exog)
+    cov_types = {
+        "nonrobust": ("nonrobust", None),
+        "HC0": ("HC0", None),
+        "HC0_scaled": ("HC0", {"scaling_factor": nobs / (nobs - 1)}),
+        # both use the correction G / (G - 1) * (n - 1) / (n - k)
+        "cluster": ("cluster", {"groups": np.arange(nobs) // 10}),
+        "HAC": ("HAC", {"maxlags": 3}),
+    }
+    for name, (cov_type, cov_kwds) in cov_types.items():
+        res = mod.fit(cov_type=cov_type, cov_kwds=cov_kwds, **kwds)
+        # limited by the optimizer and the numerical Hessian
+        assert_allclose(res.params, res2["params"], rtol=2e-6)
+        assert_allclose(res.bse, res2[name], rtol=1e-4, err_msg=name)
+
+    assert_allclose(res.aic, res2["aic"], rtol=1e-10)
+    assert_allclose(res.bic, res2["bic"], rtol=1e-10)
+
+    resid = np.asarray(res.resid_prob)
+    # rtol for the values, some residuals are close to 0
+    assert_allclose(resid[:20], res2["resid_prob"], rtol=1e-5, atol=1e-7)
+    stats_prob = [resid.mean(), resid.min(), resid.max(), resid.var(ddof=1)]
+    # the mean is about 1e-6
+    assert_allclose(stats_prob, res2["resid_prob_stats"], rtol=1e-6, atol=1e-7)
+
+    # the offset is added to the linear predictor as in clm
+    mod = OrderedModel(
+        data["apply"], exog[["pared", "public"]], offset=0.5 * exog["gpa"], distr=distr
+    )
+    res = mod.fit(**kwds)
+    assert_allclose(res.params, res2["params_offset"], rtol=5e-6)
+    assert_allclose(res.bse, res2["bse_offset"], rtol=2e-5)
+    assert_allclose(res.llf, res2["llf_offset"], rtol=1e-10)
 
 
 class _LogisticNotScipy:
@@ -1387,3 +1442,98 @@ def test_margeff_raises():
     marg = _ucla_results_polr("logit").get_margeff(at="all")
     with pytest.raises(ValueError, match="Only margeff are available"):
         marg.summary_frame()
+
+
+# R 4.6.2, ordinal 2026.7.26, clm(y ~ gdp + unemp) with gradTol=1e-10, where
+# y is findInterval(infl, c(2, 5)) and gdp is realgdp of macrodata in millions.
+# margeff_se is from marginaleffects 1.0.0, avg_slopes(type="prob"), with gdp
+# in trillions and divided by 1e6 for gdp, because its numerical derivatives
+# are less accurate in millions.
+CLM_LARGE_EXOG = {
+    "logit": {
+        "params": [-1.069746629e-07, 1.432577953e-01],
+        "bse": [4.394523692e-08, 9.285165369e-02],
+        "llf": -198.816357823,
+        "margeff_se": [
+            [6.766042022e-09, 2.858579825e-09, 8.039721842e-09],
+            [1.461798471e-02, 4.081504367e-03, 1.682782634e-02],
+        ],
+    },
+    "probit": {
+        "params": [-5.861687060e-08, 8.379530772e-02],
+        "bse": [2.472441757e-08, 5.448752369e-02],
+        "llf": -199.021134328,
+        "margeff_se": [
+            [6.801056618e-09, 2.116945617e-09, 7.526659962e-09],
+            [1.510943883e-02, 3.233286936e-03, 1.665170893e-02],
+        ],
+    },
+}
+
+
+@pytest.mark.filterwarnings("ignore:Maximum Likelihood optimization failed")
+@pytest.mark.parametrize("method", ["newton", "bfgs"])
+@pytest.mark.parametrize("distr", ["logit", "probit"])
+def test_bse_regressor_large_values(distr, method):
+    # The numerical derivatives used steps that did not depend on the units of
+    # exog, and the standard errors of GDP in millions were wrong
+    data = macrodata.load_pandas().data
+    y = np.digitize(data["infl"], [2, 5])
+    x = data[["realgdp", "unemp"]] * [1000, 1]
+    res = OrderedModel(y, x, distr=distr).fit(method=method, disp=False)
+    ref = CLM_LARGE_EXOG[distr]
+    assert_allclose(res.llf, ref["llf"], rtol=1e-8)
+    assert_allclose(res.params.iloc[:2], ref["params"], rtol=1e-4)
+    assert_allclose(res.bse.iloc[:2], ref["bse"], rtol=1e-4)
+    # the margins of R are computed with numerical derivatives
+    assert_allclose(res.get_margeff().margeff_se, ref["margeff_se"], rtol=2e-4)
+
+
+@pytest.mark.parametrize("distr", ["probit", "logit"])
+def test_rank_deficient_predictors(distr):
+    # GH 8730: only the sum of the slopes on identical columns is identified.
+    x = np.arange(12.0)
+    y = np.array([0, 1, 2, 0, 2, 1, 0, 2, 1, 1, 2, 0])
+    with pytest.warns(SpecificationWarning, match="rank deficient"):
+        model = OrderedModel(y, np.column_stack((x, x)), distr=distr)
+    assert model.df_model == 2
+    assert model.df_resid == len(y) - 4
+    with pytest.warns(SpecificationWarning, match="rank deficient"):
+        OrderedModel(y, pd.DataFrame({"x": x, "duplicate": x}), distr=distr)
+    with pytest.warns(SpecificationWarning, match="rank deficient"):
+        OrderedModel(y, np.column_stack((x, x)), distr=distr, hasconst=False)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", SpecificationWarning)
+        OrderedModel(y, np.column_stack((x, x**2)), distr=distr)
+        OrderedModel(y, None, offset=x, distr=distr)
+
+
+def test_rank_deficient_formula_warning_location():
+    x = np.arange(12.0)
+    data = pd.DataFrame({"y": np.arange(12) % 3, "x": x, "duplicate": x})
+    with pytest.warns(SpecificationWarning, match="rank deficient") as caught:
+        OrderedModel.from_formula("y ~ x + duplicate", data)
+    assert Path(caught[0].filename).resolve() == Path(__file__).resolve()
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+def test_average_prediction_r(weighted):
+    # average probabilities by the delta method, avg_predictions of
+    # marginaleffects for ordinal::clm, see
+    # othermod/tests/results/generate_results_betareg_inference.R
+    path = Path(__file__).parent / "results"
+    data = pd.read_csv(path / "ologit_ucla.csv")
+    ref = pd.read_csv(path / "results_ordinal_prediction.csv")
+    ref = ref.loc[ref["case"] == ("weighted" if weighted else "average"), "value"]
+    predicted, se, lower, upper = ref.to_numpy().reshape(4, 3)
+    endog = pd.Categorical(data["apply"], categories=_UCLA_LEVELS, ordered=True)
+    model = OrderedModel(pd.Series(endog), data[_UCLA_VARS], distr="logit")
+    res = model.fit(method="bfgs", disp=0, gtol=1e-8)
+    # agg_weights are not normalized, those of marginaleffects are
+    weights = (data["gpa"] / data["gpa"].mean()).to_numpy() if weighted else None
+    pred = res.get_prediction(which="prob", average=True, agg_weights=weights)
+    assert_allclose(pred.predicted, predicted, rtol=1e-6)
+    # rtol: numerical derivatives of marginaleffects
+    assert_allclose(pred.se, se, rtol=1e-5)
+    assert_allclose(pred.conf_int(), np.column_stack((lower, upper)), rtol=1e-5)

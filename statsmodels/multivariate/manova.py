@@ -143,6 +143,14 @@ class MANOVA(Model):
         contrasts. For balanced data these equal the sequential tests of R's
         ``summary(manova(...))``. The test of the interaction does not
         depend on the coding.
+
+        .. versionchanged:: 0.16.0
+
+           The degrees of freedom do not depend on the units of the variables.
+           Before, variables in very different units, for example GDP in
+           dollars and an interest rate, could be counted as linearly
+           dependent, which changed the degrees of freedom, F values and
+           p-values.
         """
         if hypotheses is None:
             if (

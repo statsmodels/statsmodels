@@ -1,0 +1,4 @@
+- ``linear_rainbow`` with ``use_distance=True`` gives a ``FutureWarning`` if
+  ``closest`` is not set. The default will change from the middle of the
+  distances, ``closest=False``, to the closest observations, ``closest=True``,
+  in statsmodels 0.18.0. :pr:`12873`

@@ -8,6 +8,7 @@ import numpy as np
 from numpy.lib.recfunctions import structured_to_unstructured
 import pandas as pd
 
+from statsmodels._deprecated_names import VERSION_FLAG, deprecated_getattr
 from statsmodels.tools._validation import array_like
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
@@ -247,3 +248,15 @@ def _to_pandas(obj):
     if _POLARS_TYPES and isinstance(obj, _POLARS_TYPES):
         return obj.to_pandas()
     return obj
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "NP_LT_2": (
+            "statsmodels.compat.numpy:_NP_LT_2",
+            VERSION_FLAG,
+        ),
+    },
+)

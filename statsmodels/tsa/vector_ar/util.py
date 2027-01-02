@@ -3,6 +3,7 @@ from statsmodels.compat.pandas import deprecate_kwarg, frequencies
 from statsmodels.compat.python import asbytes
 
 from pathlib import Path
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -11,6 +12,7 @@ from scipy import linalg, stats
 from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, int_like, is_int_like
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 import statsmodels.tsa.tsatools as tsa
 
 #
@@ -385,7 +387,9 @@ def varsim(
     rs = check_random_state(rng, deprecated=True, warn=False)
     rmvnorm = rs.multivariate_normal
     p, k, _ = coefs.shape
-    nsimulations = int_like(nsimulations, "nsimulations", optional=True)
+    nsimulations = int_like(
+        nsimulations, "nsimulations", optional=True, bool_deprecated="numpy"
+    )
     if isinstance(nsimulations, int) and nsimulations <= 0:
         raise ValueError("nsimulations must be a positive integer if provided")
     if nsimulations is None:
@@ -459,6 +463,33 @@ def get_index(lst, name):
             raise
         result = int(name)
     return result
+
+
+def _causing_bool_to_int(causing):
+    """
+    Use a bool in `causing` of the Granger causality tests as an index
+
+    Parameters
+    ----------
+    causing : object
+        The argument of the caller.
+
+    Returns
+    -------
+    object
+        `causing`, with True and False replaced by 1 and 0.
+    """
+    values = causing if isinstance(causing, (list, tuple)) else [causing]
+    if not any(isinstance(c, bool) for c in values):
+        return causing
+    warnings.warn(
+        "A bool in causing is deprecated and will raise a TypeError in "
+        "statsmodels 0.18. True is used as the index 1 and False as 0. Pass "
+        "the index or the name of the variable instead.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
+    return [int(c) if isinstance(c, bool) else c for c in values]
 
 
 # method used repeatedly in Sims-Zha error bands

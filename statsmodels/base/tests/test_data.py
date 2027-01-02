@@ -18,13 +18,21 @@ import pytest
 
 from statsmodels import option_context
 from statsmodels.base import data as sm_data
+from statsmodels.datasets import macrodata
+from statsmodels.discrete.count_model import ZeroInflatedPoisson
 from statsmodels.discrete.discrete_model import Logit
 from statsmodels.formula import handle_formula_data, options as formula_options
 from statsmodels.genmod import families
 from statsmodels.genmod.generalized_linear_model import GLM
+from statsmodels.miscmodels.ordinal_model import OrderedModel
 from statsmodels.othermod.betareg import BetaModel
 from statsmodels.regression.linear_model import OLS
-from statsmodels.tools.sm_exceptions import LabelMatchingWarning, MissingDataError
+from statsmodels.tools.sm_exceptions import (
+    LabelMatchingWarning,
+    MissingDataError,
+    ValueWarning,
+)
+from statsmodels.tsa.arima.model import ARIMA
 from statsmodels.tsa.statespace.sarimax import SARIMAX
 
 
@@ -398,7 +406,9 @@ def test_alignment():
 
     # exog has the default index 0, ..., n - 1, which is paired by position
     # with the index of endog and gets its labels
-    res = OLS(endog, exog).fit()
+    # the index of endog is 1, ..., n, so a shift is likely
+    with pytest.warns(ValueWarning, match="the index of endog is 1, ..., 202"):
+        res = OLS(endog, exog).fit()
     assert res.fittedvalues.index.equals(endog.index)
     expected = OLS(endog.to_numpy(), exog.to_numpy()).fit()
     assert_allclose(res.params, expected.params, rtol=1e-10)
@@ -1134,13 +1144,90 @@ def test_handle_data_errors():
         sm_data.handle_missing(rng.standard_normal(5), missing="omit")
 
 
-@pytest.mark.parametrize("missing", [None, 1, b"drop"])
+@pytest.mark.parametrize("missing", [1, b"drop"])
 def test_missing_not_a_string(missing):
     x = np.arange(5.0)
     with pytest.raises(TypeError, match="missing must be a string"):
-        sm_data.handle_data(x, x, missing=missing)
-    with pytest.raises(TypeError, match="missing must be a string"):
         sm_data.handle_missing(x, missing=missing)
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        lambda y, x, missing: OLS(y, x, missing=missing),
+        lambda y, x, missing: SARIMAX(y, x, missing=missing),
+        lambda y, x, missing: ARIMA(y, x[:, 1], order=(1, 0, 0), missing=missing),
+        lambda y, x, missing: ZeroInflatedPoisson(
+            (y > 0).astype(float), x, exog_infl=x, missing=missing
+        ),
+    ],
+    ids=["OLS", "SARIMAX", "ARIMA", "ZeroInflatedPoisson"],
+)
+def test_missing_none_is_deprecated(model):
+    # None was accepted in statsmodels 0.15, sktime passes it by default
+    rng = np.random.default_rng(12505)
+    x = np.column_stack((np.ones(50), rng.standard_normal(50)))
+    y = x.sum(1) + rng.standard_normal(50)
+    expected = model(y, x, "none")
+    with pytest.warns(FutureWarning, match="missing=None is deprecated") as record:
+        result = model(y, x, None)
+    assert {w.filename for w in record} == {__file__}
+    assert_allclose(result.endog, expected.endog, rtol=1e-15)
+    assert_allclose(np.asarray(result.exog), np.asarray(expected.exog), rtol=1e-15)
+
+
+def test_missing_none_keeps_missing_rows():
+    y = np.array([1.0, np.nan, 3.0, 4.0])
+    x = np.ones((4, 1))
+    for func in (sm_data.handle_data, sm_data.handle_missing):
+        with pytest.warns(FutureWarning, match="missing=None is deprecated"):
+            result = func(y, x, missing=None)
+        endog = result[0]["endog"] if isinstance(result, tuple) else result.endog
+        assert_equal(endog, y)
+
+
+@pytest.mark.parametrize("use_pandas", [False, True])
+@pytest.mark.parametrize(
+    "missing", ["Drop", "Raise", "skip", "None", False, True, 1, b"drop"]
+)
+def test_missing_unknown_without_nan_deprecated(missing, use_pandas):
+    y = np.array([1.0, 3.0, 2.0, 5.0, 4.0])
+    x = np.column_stack((np.ones(5), np.arange(5.0)))
+    if use_pandas:
+        y, x = pd.Series(y), pd.DataFrame(x, columns=["const", "x"])
+    expected = OLS(y, x).fit()
+    with pytest.warns(FutureWarning, match="missing=.* is deprecated"):
+        res = OLS(y, x, missing=missing).fit()
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert res.nobs == 5
+
+
+@pytest.mark.parametrize(
+    "missing, error, match",
+    [
+        ("Drop", ValueError, "missing must be one of"),
+        (False, TypeError, "missing must be a string"),
+    ],
+)
+@pytest.mark.parametrize("where", ["endog", "exog", "extra"])
+def test_missing_unknown_with_nan_raises(missing, error, match, where):
+    y = np.array([1.0, 3.0, 2.0, 5.0, 4.0])
+    x = np.column_stack((np.ones(5), np.arange(5.0)))
+    weights = np.ones(5)
+    {"endog": y, "exog": x[:, 1], "extra": weights}[where][2] = np.nan
+    with pytest.raises(error, match=match):
+        sm_data.handle_data(y, x, missing=missing, weights=weights)
+
+
+@pytest.mark.parametrize("missing", [False, 0, "", "ignore", "Drop"])
+@pytest.mark.parametrize("has_nan", [False, True])
+def test_missing_unknown_from_formula_raises(has_nan, missing, formula_engine):
+    # from_formula drops the rows with missing values before handle_data
+    df = pd.DataFrame({"y": [1.0, 3.0, 2.0, 5.0], "x": np.arange(4.0)})
+    if has_nan:
+        df.loc[2, "x"] = np.nan
+    with pytest.raises((TypeError, ValueError), match=r"missing|NA"):
+        OLS.from_formula("y ~ x", df, missing=missing)
 
 
 def test_data_class_factory_patsy():
@@ -1173,6 +1260,64 @@ def test_data_class_factory_formulaic():
     data = sm_data.handle_data(endog, exog)
     assert type(data) is sm_data.FormulaicData
     assert data.xnames == ["Intercept", "x"]
+
+
+@pytest.mark.parametrize("units", [1, 1e9, 1e14])
+def test_implicit_constant_units_r_reference(units):
+    # R 4.6.2: summary(lm(infl ~ 0 + realgdp + unemp)) on macrodata, the same
+    # for realgdp in billions and in dollars. There is no constant, and with
+    # realgdp in dollars a column of ones was not seen by the rank of exog
+    data = macrodata.load_pandas().data
+    exog = data[["realgdp", "unemp"]] * [units, 1]
+    res = OLS(data["infl"], exog).fit()
+    assert res.k_constant == 0
+    assert res.df_model == 2
+    assert_allclose(res.rsquared, 0.57959133387529, rtol=1e-10)
+    assert_allclose(res.rsquared_adj, 0.575408163068079, rtol=1e-10)
+    assert_allclose(res.fvalue, 138.553112121594, rtol=1e-10)
+
+
+def test_ordered_model_no_implicit_constant_large_units():
+    # OrderedModel raised "There should not be a constant in the model"
+    data = macrodata.load_pandas().data
+    exog = data[["realgdp", "unemp"]] * [1e9, 1]
+    endog = np.digitize(data["infl"], data["infl"].quantile([0.3, 0.7]))
+    mod = OrderedModel(endog, exog, distr="logit")
+    assert mod.k_constant == 0
+
+
+@pytest.mark.parametrize(
+    "columns, k_constant",
+    [
+        (["d0", "d1", "large"], 1),
+        (["large", "rest"], 1),
+        (["share0", "share1"], 1),
+        (["zero", "d0", "d1"], 1),
+        (["d0", "large"], 0),
+        (["d0", "d0", "large"], 0),
+        (["large", "large"], 0),
+        (["zero", "large"], 0),
+    ],
+)
+def test_implicit_constant_scaled_columns(columns, k_constant):
+    # a constant spanned by the columns is found, also next to large values
+    # and with collinear columns
+    rng = np.random.default_rng(20261231)
+    large = 1e13 * rng.uniform(1, 2, 100)
+    d0 = (np.arange(100) % 3 == 0).astype(float)
+    share = rng.uniform(size=100)
+    data = {
+        "d0": d0,
+        "d1": 1 - d0,
+        "large": large,
+        "rest": 3e13 - large,
+        "share0": share,
+        "share1": 1 - share,
+        "zero": np.zeros(100),
+    }
+    exog = np.column_stack([data[name] for name in columns])
+    model_data = sm_data.handle_data(rng.standard_normal(100), exog)
+    assert model_data.k_constant == k_constant
 
 
 @pytest.mark.parametrize(
@@ -1847,6 +1992,60 @@ def test_endog_exog_default_index(model, default):
         assert_allclose(res.params, expected.params, rtol=1e-10)
     assert_allclose(res.fittedvalues, expected.fittedvalues, rtol=1e-10)
     assert list(res.fittedvalues.index) == list(labels)
+
+
+@pytest.mark.parametrize("start", [1, 5])
+@pytest.mark.parametrize("default", ["endog", "exog"])
+@pytest.mark.parametrize("model", list(LABELLED_MODELS))
+def test_endog_exog_shifted_index_warns(model, default, start):
+    # paired by position as with other labels, but probably a mistake
+    fit = LABELLED_MODELS[model]
+    endog, exog, _ = _labelled_endog_exog()
+    endog, exog = endog.reset_index(drop=True), exog.reset_index(drop=True)
+    expected = fit(endog, exog)
+    index = pd.RangeIndex(start, start + len(endog))
+    other = "exog" if default == "endog" else "endog"
+    if other == "exog":
+        exog = exog.set_axis(index)
+    else:
+        endog = endog.set_axis(index)
+    match = f"the index of {other} is {start}, ..., {index[-1]}"
+    with pytest.warns(ValueWarning, match=match) as record:
+        res = fit(endog, exog)
+    assert {w.filename for w in record} == {__file__}
+    assert_allclose(res.params, expected.params, rtol=1e-10)
+    assert list(res.fittedvalues.index) == list(index)
+
+
+@pytest.mark.parametrize(
+    "labels",
+    [
+        lambda n: np.random.default_rng(5).permutation(2 * n)[:n],
+        lambda n: np.delete(np.arange(n + 3), [1, 4, 7]),
+        lambda n: np.arange(n) * 2,
+        lambda n: np.arange(n, 2 * n),
+        lambda n: np.arange(-5, n - 5),
+        lambda n: pd.date_range("2001-01-01", periods=n),
+        lambda n: [f"r{i}" for i in range(n)],
+    ],
+    ids=[
+        "random-subset",
+        "dropped-rows",
+        "every-other",
+        "no-overlap",
+        "negative",
+        "dates",
+        "str",
+    ],
+)
+def test_endog_exog_default_index_no_warning(labels):
+    # pairing by position is usual here, for example after train_test_split
+    # with an exog that a transformer returned without its index
+    endog, exog, _ = _labelled_endog_exog()
+    endog = endog.set_axis(pd.Index(labels(len(endog))))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ValueWarning)
+        OLS(endog, exog.reset_index(drop=True))
 
 
 @pytest.mark.parametrize("model", ["OLS", "GLM"])

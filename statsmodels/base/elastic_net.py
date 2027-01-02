@@ -14,7 +14,10 @@ from statsmodels.tools._validation import (
     match_by_labels,
     string_like,
 )
-from statsmodels.tools.sm_exceptions import DomainWarning
+from statsmodels.tools.sm_exceptions import (
+    DomainWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 """
 Elastic net regularization.
@@ -393,6 +396,11 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
            A list or tuple is accepted, and integer values are converted to
            float. Before, a list or tuple raised, and integer starting values
            truncated the estimates of the coordinate descent to integers.
+
+        .. deprecated:: 0.16.0
+
+           An array with shape (1, k_exog) with method "l1_slsqp" is
+           deprecated and will raise in 0.18.
     cnvrg_tol : float, optional
         If `params` changes by less than this amount (in sup-norm)
         in one iteration cycle, the algorithm terminates with
@@ -520,12 +528,34 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
        used the wrong offset, or the fit raised a ValueError if the offset
        was read-only.
 
+    .. versionchanged:: 0.16.0
+
+       The line search that coordinate descent uses when the quadratic
+       approximation does not decrease the objective function includes the
+       L1 penalty. Before, it did not, and a fit, for example one of a
+       Poisson GLM with ``start_params`` from an unpenalized fit, could stop
+       at unpenalized estimates of some coefficients with ``converged`` true.
+
     When ``method`` is 'l1_slsqp', the L1 penalized problem (L1_wt
     must be 1) is reformulated as a smooth constrained problem in
     twice as many variables that is solved with slsqp.
     """
 
     k_exog = model.exog.shape[1]
+    if (
+        method == "l1_slsqp"
+        and k_exog > 1
+        and start_params is not None
+        and np.shape(start_params) == (1, k_exog)
+    ):
+        warnings.warn(
+            "start_params with shape (1, k_exog) is deprecated and will raise a "
+            "ValueError in statsmodels 0.18. It is used as a 1-d array. Pass a "
+            "1-d array.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        start_params = np.ravel(start_params)
     start_params = array_like(
         start_params, "start_params", optional=True, ndim=1, shape=(k_exog,)
     )
@@ -762,8 +792,12 @@ def _opt_1d(func, grad, hess, model, start, L1_wt, tol,
     brack = (x-1, x+1)
     if restricted and np.inf in [func(z, model) for z in brack]:
         return _backtrack(func, model, x, b, np.abs(h), L1_wt)
+
+    def penalized(z, model):
+        return func(z, model) + L1_wt * np.abs(z)
+
     from scipy.optimize import brent
-    x_opt = brent(func, args=(model,), brack=brack, tol=tol)
+    x_opt = brent(penalized, args=(model,), brack=brack, tol=tol)
     return x_opt
 
 

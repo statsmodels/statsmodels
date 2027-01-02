@@ -31,7 +31,8 @@ from statsmodels.tools.sm_exceptions import (
 from statsmodels.tools.testing import warns_or_none
 
 from .results.results_discrete import RandHIE
-from .test_discrete import CheckModelMixin
+from .results.results_r import load_results_r
+from .test_discrete import CheckModelMixin, _check_l1_r
 
 QC_MATCH = "QC check did not pass|Could not trim params automatically"
 
@@ -168,6 +169,7 @@ class TestZeroInflatedModel_offset(CheckGeneric):
         assert_allclose(self.res1.bse, self.res2.bse, rtol=1e-4)
 
     @pytest.mark.thread_unsafe(reason="count models are not threadsafe")
+    @option_context("future.pandas_predict", True)
     def test_exposure(self):
         # This test mostly the equivalence of offset and exposure = exp(offset)
         # use data arrays from class model
@@ -421,7 +423,7 @@ class TestZeroInflatedGeneralizedPoisson(CheckGeneric):
         cls.res2 = res2
 
     def test_bse(self):
-        pass
+        assert_allclose(self.res1.bse, self.res2.bse, rtol=1e-5)
 
     def test_conf_int(self):
         pass
@@ -449,7 +451,8 @@ class TestZeroInflatedGeneralizedPoisson(CheckGeneric):
         )
 
         assert_allclose(res_ncg.params, self.res2.params, atol=1e-3, rtol=0.04)
-        assert_allclose(res_ncg.bse, self.res2.bse, atol=1e-3, rtol=0.6)
+        # stops early, the parameters differ from the optimum too
+        assert_allclose(res_ncg.bse, self.res2.bse, rtol=0.1)
         assert_(res_ncg.mle_retvals["converged"] is True)
 
         res_dog = model.fit(
@@ -461,7 +464,7 @@ class TestZeroInflatedGeneralizedPoisson(CheckGeneric):
         )
 
         assert_allclose(res_dog.params, self.res2.params, atol=1e-3, rtol=3e-3)
-        assert_allclose(res_dog.bse, self.res2.bse, atol=1e-3, rtol=0.6)
+        assert_allclose(res_dog.bse, self.res2.bse, rtol=5e-3)
         assert_(res_dog.mle_retvals["converged"] is True)
 
         # Ser random_state here to improve reproducibility
@@ -481,7 +484,7 @@ class TestZeroInflatedGeneralizedPoisson(CheckGeneric):
             )
 
         assert_allclose(res_bh.params, self.res2.params, atol=1e-4, rtol=1e-4)
-        assert_allclose(res_bh.bse, self.res2.bse, atol=1e-3, rtol=0.6)
+        assert_allclose(res_bh.bse, self.res2.bse, rtol=5e-3)
         # skip, res_bh reports converged is false but params agree
         # assert_(res_bh.mle_retvals['converged'] is True)
 
@@ -2038,6 +2041,15 @@ def test_zi_missing_exog_infl_without_dropped_rows():
         sm.ZeroInflatedPoisson.from_formula("y ~ x", data, exog_infl=exog_infl[:-1])
 
 
+def test_zi_unknown_missing_with_nan_raises():
+    # the nan is only in exog_infl
+    data = _zi_missing_data().dropna(subset=["y", "x"])
+    with pytest.raises(ValueError, match="missing must be one of"):
+        sm.ZeroInflatedPoisson(
+            data["y"], data[["const", "x"]], exog_infl=data[["z"]], missing="Drop"
+        )
+
+
 def test_zi_missing_raise():
     data = _zi_missing_data().dropna(subset=["y", "x"])
     with pytest.raises(MissingDataError, match="NaNs were encountered"):
@@ -2116,3 +2128,156 @@ def test_zi_missing_exog_infl_labels(model_class, p, option, formula):
     assert_equal(model.exog_infl, expected.exog_infl)
     params = np.full(len(model.exog_names), 0.2)
     assert_allclose(model.loglikeobs(params), expected.loglikeobs(params), rtol=1e-12)
+
+
+# The endog of results_count_data.csv, the model and p for each case. The
+# values are from R, see results/generate_results_count.R: glmmTMB for ZIP,
+# ZINB1, ZINB2 and ZIGP1 with logit inflation, pscl for ZINB2 with probit
+# inflation. No package fits the others, the likelihood is written with
+# stats::dnbinom and VGAM::dgenpois2 there.
+ZI_R = {
+    "zip_logit": ("y_zip", sm.ZeroInflatedPoisson, None),
+    "zinb1_logit": ("y_zinb1", sm.ZeroInflatedNegativeBinomialP, 1),
+    "zinb1.5_logit": ("y_zinb2", sm.ZeroInflatedNegativeBinomialP, 1.5),
+    "zinb2_logit": ("y_zinb2", sm.ZeroInflatedNegativeBinomialP, 2),
+    "zinb1_probit": ("y_zinb1", sm.ZeroInflatedNegativeBinomialP, 1),
+    "zinb2_probit": ("y_zinb2", sm.ZeroInflatedNegativeBinomialP, 2),
+    "zigp1_logit": ("y_zigp1", sm.ZeroInflatedGeneralizedPoisson, 1),
+    "zigp2_logit": ("y_zigp2", sm.ZeroInflatedGeneralizedPoisson, 2),
+    "zigp1_probit": ("y_zigp1", sm.ZeroInflatedGeneralizedPoisson, 1),
+    "zigp2_probit": ("y_zigp2", sm.ZeroInflatedGeneralizedPoisson, 2),
+}
+
+
+def _zi_model_r(case):
+    endog, model_class, p = ZI_R[case]
+    data, results = load_results_r("count")
+    exog = sm.add_constant(data[["x1", "x2"]])
+    kwds = {} if p is None else {"p": p}
+    model = model_class(
+        data[endog],
+        exog,
+        exog_infl=exog[["const", "x1"]],
+        inflation=case.split("_")[1],
+        **kwds,
+    )
+    return model, results
+
+
+@pytest.mark.parametrize("case", list(ZI_R))
+def test_zero_inflated_r(case):
+    model, results = _zi_model_r(case)
+    ref = results[case]
+    # the default optimizer stops early, newton is started from its estimate
+    start = model.fit(maxiter=1000, disp=False)
+    assert_allclose(start.params, ref["params"], rtol=1e-3)
+    res = model.fit(start_params=start.params, method="newton", tol=1e-8, disp=False)
+    assert_allclose(res.params, ref["params"], rtol=1e-6)
+    assert_allclose(res.bse, ref["bse"], rtol=5e-6)
+    assert_allclose(res.llf, ref["llf"], rtol=1e-10)
+
+
+@pytest.mark.parametrize("case", ["zip", "zigp1"])
+def test_zero_inflated_get_prediction_r(case):
+    # glmmTMB, delta method standard errors
+    model, results = _zi_model_r(f"{case}_logit")
+    ref = results[f"{case}_predict"]
+    start_params = results[f"{case}_logit"]["params"]
+    res = model.fit(start_params=start_params, method="newton", disp=False)
+    exog, exog_infl = model.exog[:3], model.exog_infl[:3]
+    # rtol is limited by the convergence criterion of glmmTMB
+    for which, value in ref.items():
+        if which == "mean_average":
+            pred = res.get_prediction(average=True)
+        else:
+            pred = res.get_prediction(exog, exog_infl=exog_infl, which=which)
+        assert_allclose(pred.predicted, value["predicted"], rtol=5e-5)
+        assert_allclose(pred.se, value["se"], rtol=1e-5)
+
+
+@pytest.mark.parametrize("case", ["zip", "zinb2", "zigp1"])
+def test_zero_inflated_fit_regularized_r(case):
+    # an optimizer in R with stats::dnbinom and VGAM::dgenpois2
+    model, _ = _zi_model_r(f"{case}_logit")
+    _check_l1_r(model, load_results_r("l1")[1][case])
+
+
+# discrete/tests/results/generate_results_count.R
+@pytest.mark.parametrize(
+    "case, model_name, kwds",
+    [
+        ("nb1", "NegativeBinomialP", {"p": 1}),
+        ("nb2", "NegativeBinomialP", {"p": 2}),
+        ("gp1", "GeneralizedPoisson", {"p": 1}),
+        ("gp2", "GeneralizedPoisson", {"p": 2}),
+    ],
+)
+def test_count_d_params_r(case, model_name, kwds):
+    data, results = load_results_r("count")
+    expected = np.asarray(results["influence"][case])
+    exog = sm.add_constant(data[["x1", "x2"]])
+    model = getattr(sm, model_name)(data[f"y_{case}"], exog, **kwds)
+    start = model.fit(maxiter=1000, disp=0)
+    res = model.fit(start_params=start.params, method="newton", tol=1e-10, disp=0)
+    infl = res.get_influence()
+    # R is the Newton step for the sample without the observation, with the
+    # Hessian of the full sample. d_params also divides by 1 - leverage.
+    k = len(expected)
+    d_params = infl.d_params[:k] * (1 - infl.hat_matrix_diag[:k, None])
+    assert_allclose(d_params, expected, rtol=1e-5)
+
+
+def test_zip_influence_r():
+    data, results = load_results_r("count")
+    exog = sm.add_constant(data[["x1", "x2"]]).to_numpy()
+    endog = data["y_zip"].to_numpy()
+    model = sm.ZeroInflatedPoisson(endog, exog, exog_infl=exog[:, :2])
+    ref = results["zip_logit"]
+    res = model.fit(start_params=ref["params"], method="newton", tol=1e-12, disp=0)
+    infl = res.get_influence()
+    expected = np.asarray(results["influence"]["zip"])
+    k = len(expected)
+    # there is no leverage in zero-inflated models
+    with pytest.warns(UserWarning, match="hat matrix is not available"):
+        d_params = infl.d_params[:k]
+    assert_allclose(d_params, expected, rtol=1e-7)
+    assert_allclose(infl.dfbetas[:k], expected / ref["bse"], rtol=1e-7)
+    # glmtoolbox also leaves the observation out of the Hessian
+    for i in range(k):
+        keep = np.arange(len(endog)) != i
+        model_i = sm.ZeroInflatedPoisson(
+            endog[keep], exog[keep], exog_infl=exog[keep, :2]
+        )
+        deleted = np.linalg.solve(
+            model_i.hessian(res.params), infl.hessian @ d_params[i]
+        )
+        assert_allclose(deleted, results["influence"]["zip_deleted"][i], rtol=1e-7)
+
+
+@pytest.mark.parametrize("name", ["logit", "poisson", "probit"])
+def test_discrete_influence_r(name):
+    # influence measures of stats::glm, first 10 observations, see
+    # discrete/tests/results/generate_results_discrete.R
+    data, results = load_results_r("discrete")
+    ref = results["influence"][name]
+    endog = data["y_count" if name == "poisson" else "y_bin"]
+    exog = sm.add_constant(data[["x1", "x2", "x3"]])
+    model = getattr(sm, name.capitalize())(endog, exog)
+    res = model.fit(method="newton", tol=1e-12, disp=0)
+    infl = res.get_influence()
+    hat, cooks, dfbeta = (np.asarray(ref[k]) for k in ("hat", "cooks", "dfbeta"))
+    k = len(hat)
+    if name != "probit":
+        assert_allclose(infl.hat_matrix_diag[:k], hat, rtol=1e-8)
+        assert_allclose(infl.cooks_distance[0][:k], cooks, rtol=1e-8)
+        assert_allclose(infl.d_params[:k], dfbeta, rtol=1e-7)
+        assert_allclose(infl.dfbetas[:k], dfbeta / ref["bse"], rtol=1e-7)
+        assert_allclose(infl.resid_studentized[:k], ref["resid_studentized"], rtol=1e-8)
+        return
+    # The link is not canonical: glm uses the expected information, Probit the
+    # observed information, in the leverage as well
+    probit = sm.families.Binomial(link=sm.families.links.Probit())
+    expected = sm.GLM(endog, exog, family=probit).hessian(res.params, observed=False)
+    d_params = infl.d_params[:k] * (1 - infl.hat_matrix_diag[:k, None])
+    d_params = np.linalg.solve(expected, infl.hessian @ d_params.T).T
+    assert_allclose(d_params / (1 - hat[:, None]), dfbeta, rtol=1e-6)

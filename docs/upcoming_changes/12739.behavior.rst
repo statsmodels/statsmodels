@@ -1,0 +1,4 @@
+- ``test_poisson`` with ``method="sqrt-v"`` returns statistics and p-values
+  that agree with ``confint_poisson`` at every level. The statistic contained
+  the critical value of the 5% level, so that p-values other than 0.05 were
+  off. :pr:`12739`

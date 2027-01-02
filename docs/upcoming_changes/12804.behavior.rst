@@ -1,0 +1,5 @@
+- ``wald_test``, ``f_test`` and the overall F statistic of linear models with
+  a robust covariance no longer drop restrictions of variables in very
+  different units, for example GDP in dollars and an interest rate. The
+  statistic, the p-value and the degrees of freedom change for such data.
+  :pr:`12804`

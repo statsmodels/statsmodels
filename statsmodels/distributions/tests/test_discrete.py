@@ -1,5 +1,7 @@
 from statsmodels.compat.python import PYTHON_IMPL_WASM
 
+import json
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -21,6 +23,11 @@ from statsmodels.distributions.discrete import (
     zipoisson,
 )
 from statsmodels.tools.tools import Bunch
+
+# see results/generate_results_distributions.R
+RESULTS_R = json.loads(
+    (Path(__file__).parent / "results" / "results_distributions_r.json").read_text()
+)
 
 
 @pytest.mark.parametrize(
@@ -1164,6 +1171,36 @@ class TestDiscretizedGammaEx:
         assert_allclose(res.bse, res_boots[1], rtol=0.05)
 
 
+def test_discretized_gamma_r():
+    # maximum likelihood with the pmf of R extraDistr::ddgamma, strike outbreaks
+    res1 = RESULTS_R["discrete_gamma"]
+    y = np.repeat(np.arange(5), [46, 76, 24, 9, 1])
+    mod = DiscretizedModel(y, distr=DiscretizedCount(stats.gamma))
+    assert_allclose(mod.loglike(res1["params"]), res1["llf"], rtol=1e-12)
+    res = mod.fit(start_params=[1, 1], method="bfgs", gtol=1e-8, disp=False)
+    assert_allclose(res.params, res1["params"], rtol=1e-6)
+    assert_allclose([res.llf, res.aic], [res1["llf"], res1["aic"]], rtol=1e-10)
+    # numerical Hessian in both
+    assert_allclose(res.cov_params(), res1["cov"], rtol=1e-5)
+    assert_allclose(res.bse, np.sqrt(np.diag(res1["cov"])), rtol=1e-5)
+
+
+def test_discretized_weibull_r():
+    # maximum likelihood with the pmf of R extraDistr::ddweibull. The survival
+    # function is q**(y**c) there and exp(-(y / s)**c) here: q = exp(-s**(-c))
+    res1 = RESULTS_R["discrete_weibull"]
+    y = np.repeat(np.arange(5), [46, 76, 24, 9, 1])
+    mod = DiscretizedModel(y, distr=DiscretizedCount(stats.weibull_min))
+    res = mod.fit(start_params=[1.5, 1.5], method="bfgs", gtol=1e-8, disp=False)
+    c, s = res.params
+    q = np.exp(-(s**-c))
+    assert_allclose([q, c], res1["params"], rtol=1e-6)
+    assert_allclose([res.llf, res.aic], [res1["llf"], res1["aic"]], rtol=1e-10)
+    # delta method for (q, c)
+    jac = np.array([[q * s**-c * np.log(s), q * c * s ** (-c - 1)], [1, 0]])
+    assert_allclose(jac @ res.cov_params() @ jac.T, res1["cov"], rtol=1e-5)
+
+
 class TestDiscretizedModel:
     # Discretized exponential: with q = exp(-1 / scale) the pmf is the
     # geometric pmf (1 - q) * q**y on 0, 1, ...
@@ -1297,7 +1334,7 @@ class TestDiscretizedModel:
         cdf = stats.lognorm.cdf(np.arange(6), s, scale=scale)
         assert_allclose(res.llf, np.log(np.diff(cdf))[y].sum(), rtol=1e-12)
         # a hypothesis on the scale, by name
-        tt = res.t_test("scale = 1")
+        tt = res.t_test("scale = 1", future_shape=True)
         assert_allclose(tt.effect, scale, rtol=1e-12)
         assert_allclose(tt.sd, res.bse[1], rtol=1e-12)
         assert_allclose(tt.tvalue, (scale - 1) / res.bse[1], rtol=1e-12)

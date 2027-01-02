@@ -9,6 +9,7 @@ import warnings
 
 import numpy as np
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.elastic_net import _match_alpha
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
@@ -22,6 +23,7 @@ from statsmodels.discrete.discrete_model import (
     NegativeBinomialP,
     Poisson,
     Probit,
+    _AlphaBoundaryResultsMixin,
     _discrete_results_docs,
     _DiscreteResultsWrapper,
     _log_alpha_start_params,
@@ -34,7 +36,11 @@ from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import array_like
 from statsmodels.tools.data import _to_pandas
 from statsmodels.tools.docstring_helpers import Appender
-from statsmodels.tools.numdiff import approx_fprime, approx_hess
+from statsmodels.tools.numdiff import (
+    _loglike_epsilon,
+    approx_fprime,
+    approx_hess,
+)
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
 
 _doc_zi_params = """
@@ -99,7 +105,9 @@ class GenericZeroInflated(CountModel):
         nobs_all = len(endog if missing_idx is None else missing_idx)
         # An exog_infl without the dropped rows is used as it is
         handle_missing = (
-            missing != "none" and exog_infl is not None and len(exog_infl) == nobs_all
+            missing not in (None, "none")
+            and exog_infl is not None
+            and len(exog_infl) == nobs_all
         )
         if handle_missing:
             kwargs["exog_infl"] = np.asarray(exog_infl)
@@ -418,7 +426,10 @@ class GenericZeroInflated(CountModel):
             dldw[nonzero_idx, :] = -(self.exog_infl[nonzero_idx].T * w[nonzero_idx]).T
         else:
             # probit, other values of inflation are rejected in __init__
-            return approx_fprime(params, self.loglikeobs)
+            epsilon = _loglike_epsilon(
+                params, 2, self.loglike, self.exog, self.exog_infl
+            )
+            return approx_fprime(params, self.loglikeobs, epsilon=epsilon)
         return np.hstack((dldw, dldp))
 
     def score(self, params):
@@ -522,7 +533,10 @@ class GenericZeroInflated(CountModel):
         hess_arr_infl = self._hessian_inflate(params)
 
         if hess_arr_main is None or hess_arr_infl is None:
-            return approx_hess(params, self.loglike)
+            epsilon = _loglike_epsilon(
+                params, 4, self.loglike, self.exog, self.exog_infl
+            )
+            return approx_hess(params, self.loglike, epsilon=epsilon)
 
         dim = self.k_exog + self.k_inflate
 
@@ -1154,7 +1168,8 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
     alpha is not positive at its estimate with alpha = 0, ``fit`` returns
     that estimate, with every ``method``, whenever the log-likelihood at the
     estimate of the optimizer is nan or not higher. The covariance of the
-    parameters is then computed from the Hessian at alpha = 0, and
+    parameters is then that of the zero-inflated Poisson model, with alpha
+    fixed at 0 and nan as its standard error, and
     ``mle_retvals`` holds only ``converged``, True, and ``warnflag``, 0.
     With ``maxiter=0`` no optimization runs, and ``fit`` returns the results
     at ``start_params``. At alpha = 0, ``get_distribution`` and
@@ -1165,6 +1180,12 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
        ``fit`` optimized over alpha with every method, and could step to a
        negative alpha, with a log-likelihood of nan, when the counts of the
        main model are not overdispersed.
+
+    .. versionchanged:: 0.16.0
+
+       At alpha = 0, the default and the robust covariances keep alpha fixed.
+       They counted it as free, and the default covariance was nan if the
+       Hessian was not negative definite, as with underdispersed counts.
 
     .. versionchanged:: 0.16.0
 
@@ -1190,6 +1211,7 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
     )
 
     _fit_log_alpha = True
+    _nonnegative_alpha = True
 
     def __init__(
         self,
@@ -1330,8 +1352,9 @@ class ZeroInflatedNegativeBinomialP(GenericZeroInflated):
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", category=ConvergenceWarning)
             res = self._poisson_model().fit(disp=0)
-        mu = res.predict(which="mean-main")
-        w = res.predict(which="prob-main")
+        # the results without the wrapper predict arrays
+        mu = res._results.predict(which="mean-main")
+        w = res._results.predict(which="prob-main")
         p = self.model_main.parameterization
         alpha = np.sum(self.endog**2 - w * (mu + mu**2)) / np.sum(w * mu**p)
         return np.append(res.params, max(alpha, 0.001))
@@ -1578,7 +1601,9 @@ wrap.populate_wrapper(
 )
 
 
-class ZeroInflatedNegativeBinomialResults(ZeroInflatedResults):
+class ZeroInflatedNegativeBinomialResults(
+    _AlphaBoundaryResultsMixin, ZeroInflatedResults
+):
     __doc__ = _discrete_results_docs % {
         "one_line_description": "A results class for Zero-Inflated Generalized Negative Binomial",
         "extra_attr": "",
@@ -1624,4 +1649,13 @@ class L1ZeroInflatedNegativeBinomialResultsWrapper(_DiscreteResultsWrapper):
 
 wrap.populate_wrapper(
     L1ZeroInflatedNegativeBinomialResultsWrapper, L1ZeroInflatedNegativeBinomialResults
+)
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "lm": "statsmodels.regression.linear_model",
+    },
 )

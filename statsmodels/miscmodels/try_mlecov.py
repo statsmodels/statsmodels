@@ -311,8 +311,8 @@ class MLEGLS(GenericLikelihoodModel):
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
         )
-        nar = int_like(kwargs.get("nar"), "nar", optional=True)
-        nma = int_like(kwargs.get("nma"), "nma", optional=True)
+        nar = int_like(kwargs.get("nar"), "nar", optional=True, bool_deprecated=True)
+        nma = int_like(kwargs.get("nma"), "nma", optional=True, bool_deprecated=True)
         if nar is not None and nma is not None:
             # the names give the number of parameters, so that fit does not
             # add names and change df_resid after the first fit

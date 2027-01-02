@@ -48,6 +48,29 @@ def test_logdet_symm_not_symmetric():
         linalg.logdet_symm(m, check_symm=True)
 
 
+@pytest.mark.parametrize(
+    "m",
+    [2.0, np.float64(2), np.array(2.0), [2.0], 2],
+    ids=["float", "float64", "0-d", "list", "int"],
+)
+def test_logdet_symm_1x1_deprecated(m):
+    # a scalar or a 1-d m with one element is a 1 by 1 matrix
+    with pytest.warns(FutureWarning, match="A scalar or 1-d m") as record:
+        result = linalg.logdet_symm(m)
+    assert record[0].filename == __file__
+    assert_allclose(result, np.log(2.0), rtol=1e-15)
+
+
+@pytest.mark.parametrize(
+    "m",
+    [np.ones((2, 2, 2)), np.array([1.0, 2.0]), np.empty(0), "2", 2 + 1j, None],
+    ids=["3d", "1d", "empty", "str", "complex", "None"],
+)
+def test_logdet_symm_not_2d_raises(m):
+    with pytest.raises((TypeError, ValueError), match="m "):
+        linalg.logdet_symm(m)
+
+
 def test_stationary_solve_1d():
     rs = np.random.RandomState(283821)
     b = rs.uniform(size=10)
@@ -112,6 +135,26 @@ def test_stationary_solve_single_observation(b):
     x = linalg.stationary_solve(np.array([0.3]), b)
     assert x.shape == b.shape
     assert_allclose(x, b, rtol=1e-15)
+
+
+@pytest.mark.parametrize(
+    "r", [np.array([[0.3]]), np.array([[0.3, 0.2]]), np.array([[0.3], [0.2]])]
+)
+def test_stationary_solve_2d_r_single_observation_deprecated(r):
+    # r is not used in a 1 by 1 system
+    b = np.array([3.0])
+    with pytest.warns(FutureWarning, match="A 2-d r is deprecated") as record:
+        x = linalg.stationary_solve(r, b)
+    assert record[0].filename == __file__
+    assert_allclose(x, b, rtol=1e-15)
+
+
+@pytest.mark.parametrize("b", [np.empty(0), np.empty((0, 2))])
+def test_stationary_solve_empty_deprecated(b):
+    with pytest.warns(FutureWarning, match="An empty b is deprecated") as record:
+        x = linalg.stationary_solve(np.array([0.3]), b)
+    assert record[0].filename == __file__
+    assert x.shape == b.shape
 
 
 @pytest.mark.parametrize(
@@ -261,12 +304,27 @@ def test_matrix_sqrt_nullspace_threshold(threshold):
     assert_allclose(basis.T @ basis, np.diag(~kept * 1.0), rtol=1e-15, atol=1e-15)
 
 
+@pytest.mark.filterwarnings("ignore:The nullspace keyword of matrix_sqrt:FutureWarning")
 @pytest.mark.parametrize("full", [False, True])
 def test_matrix_sqrt_nullspace_inverse(full):
     # the null space has no inverse square root
     _, _, s = _psd_matrix(3)
     with pytest.raises(ValueError, match="inverse cannot be True if nullspace"):
         linalg.matrix_sqrt(s, inverse=True, full=full, nullspace=True)
+
+
+@pytest.mark.filterwarnings("ignore:The nullspace keyword of matrix_sqrt:FutureWarning")
+@pytest.mark.parametrize("full", [False, True])
+def test_matrix_sqrt_nullspace_inverse_full_rank_deprecated(full):
+    # the null space of a full rank matrix is empty, with or without inverse
+    _, _, s = _psd_matrix(5)
+    expected = linalg.matrix_sqrt(s, full=full, nullspace=True)
+    assert expected.shape == ((5, 5) if full else (0, 5))
+    assert_allclose(expected, np.zeros(expected.shape), atol=0)
+    with pytest.warns(FutureWarning, match="inverse=True with nullspace") as record:
+        result = linalg.matrix_sqrt(s, inverse=True, full=full, nullspace=True)
+    assert record[-1].filename == __file__
+    assert_allclose(result, expected, atol=0)
 
 
 def test_matrix_sqrt_nullspace_deprecated():

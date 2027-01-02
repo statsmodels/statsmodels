@@ -74,7 +74,11 @@ class ThetaModel:
     period : int, optional
         The period of the data that is used in the seasonality test and
         adjustment. If None, the period is determined from y's index, if
-        available.
+        available. Must be at least 1. A period of 1 has no seasonality.
+
+        .. versionchanged:: 0.16.0
+
+           A period below 1 raises a ValueError.
     deseasonalize : bool, optional
         Whether to deseasonalize the data. If True and use_test is True,
         the data is only deseasonalized if the null of no seasonal
@@ -133,9 +137,11 @@ class ThetaModel:
     4. Forecast the series
     5. Reseasonalize if the data was deseasonalized.
 
-    The seasonality test examines where the autocorrelation at the
-    seasonal period is different from zero. The seasonality is then
-    removed using a seasonal decomposition with a multiplicative trend.
+    The seasonality test examines whether the autocorrelation at the
+    seasonal period is different from zero. The variance of the
+    autocorrelation uses Bartlett's formula, and the test has a size of
+    10%. The seasonality is then removed using a seasonal decomposition
+    with a multiplicative trend.
     If the seasonality estimate is non-positive then an additive trend
     is used instead. The default deseasonalizing method can be changed
     using the options.
@@ -169,9 +175,11 @@ class ThetaModel:
             self.endog_orig = self._y
         else:
             self.endog_orig = endog
-        self._period = int_like(period, "period", optional=True)
-        if self._period is not None and self._period < 2:
-            raise ValueError(f"period must be >= 2, got {self._period}")
+        self._period = int_like(
+            period, "period", optional=True, bool_deprecated="numpy"
+        )
+        if self._period is not None and self._period < 1:
+            raise ValueError(f"period must be >= 1, got {self._period}")
         self._deseasonalize = bool_like(deseasonalize, "deseasonalize")
         self._use_test = (
             bool_like(use_test, "use_test") and self._deseasonalize
@@ -207,7 +215,10 @@ class ThetaModel:
         y = self._y
         if self._diff:
             y = np.diff(y)
-        rho = acf(y, nlags=self._period, fft=True)
+        # a period longer than the data, for which only the existing lags are
+        # tested; seasonal_decompose raises if the test is passed
+        nlags = min(self._period, y.shape[0] - 1)
+        rho = acf(y, nlags=nlags, fft=True)
         nobs = y.shape[0]
         # Bartlett's formula, var(rho[m]) = (1 + 2 * sum(rho[1:m] ** 2)) / nobs
         stat = nobs * rho[-1] ** 2 / (1 + 2 * np.sum(rho[1:-1] ** 2))
@@ -453,7 +464,7 @@ class ThetaModelResults:
            arXiv:1503.03529.
         """
 
-        steps = int_like(steps, "steps")
+        steps = int_like(steps, "steps", bool_deprecated="numpy")
         if steps < 1:
             raise ValueError("steps must be a positive integer")
         theta = float_like(theta, "theta")
@@ -497,7 +508,7 @@ class ThetaModelResults:
         seasonality is multiplicative or `seasonal + fcast` if the seasonality
         is additive.
         """
-        steps = int_like(steps, "steps")
+        steps = int_like(steps, "steps", bool_deprecated="numpy")
         if steps < 1:
             raise ValueError("steps must be a positive integer")
         alpha = self._alpha

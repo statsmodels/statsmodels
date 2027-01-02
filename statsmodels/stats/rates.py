@@ -8,6 +8,7 @@ License: BSD-3
 
 from dataclasses import dataclass
 from typing import ClassVar
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -21,6 +22,7 @@ from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import PandasWrapper, array_like, string_like
 from statsmodels.tools._validation.labels import _inputs_paired, _match_elementwise
 from statsmodels.tools._validation.validation import _check_complex, _to_float
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # shorthand
 norm = stats.norm
@@ -166,6 +168,13 @@ def test_poisson(
 ):
     """
     Test for one sample poisson mean or rate
+
+    .. versionchanged:: 0.16.0
+
+       The p-value of the ``"sqrt-v"`` method is the significance level at which
+       `value` is a limit of ``confint_poisson``. It used the critical value for
+       the 5% level in the statistic, so that it agreed with the interval only
+       for ``alpha=0.05``.
 
     .. versionchanged:: 0.16.0
 
@@ -341,14 +350,11 @@ def test_poisson(
 
     elif method == "sqrt-v":
         # vandenbroucke, based on Swift 2009 (with transformation to rate)
-        std = 0.5
-        crit = stats.norm.isf(0.025)
-        statistic = (
-            np.sqrt(count + (crit**2 + 2) / 12)
-            -
-            # np.sqrt(n * value + (crit**2 + 2) / 12)) / std
-            np.sqrt(n * value)
-        ) / std
+        # The statistic z solves
+        # sqrt(count + (z**2 + 2) / 12) - z / 2 = sqrt(n * value)
+        # so that value is a limit of confint_poisson at the level of the p-value
+        mu = n * value
+        statistic = 3 * (np.sqrt(mu + 2 / 3 * (count + 1 / 6 - mu)) - np.sqrt(mu))
 
     else:
         raise ValueError(f"unknown method {method}")
@@ -478,6 +484,10 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
        excluded the estimate, for example 4.9e-5 for ``count = 0`` and
        ``exposure = 10``.
 
+    .. versionchanged:: 0.16.0
+       The upper limit of ``alternative="larger"`` is at least 0. It was
+       negative with some methods if ``alpha`` was above 0.5.
+
     Todo:
 
     - missing dispersion,
@@ -562,6 +572,12 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
 
     elif method == "midp-c":
         # note local alpha above is for one tail
+        if np.any(np.greater_equal(alpha, 0.5) & np.greater(count, 0)):
+            # the start interval of the root search needs 2 * alpha < 1
+            raise ValueError(
+                "alpha must be smaller than 0.5 for a one-sided interval of "
+                f"method 'midp-c' with a positive count, got {alpha}"
+            )
         ci = _invert_test_confint(
             count, n, alpha=2 * alpha, method="midp-c", method_start="exact-c"
         )
@@ -652,7 +668,8 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
     elif alternative == "smaller":
         ci = (ci[0], np.full_like(ci[0], np.inf))
 
-    ci = (np.maximum(ci[0], 0), ci[1])
+    # a rate is not negative, also the upper limit of "larger" if alpha > 0.5
+    ci = (np.maximum(ci[0], 0), np.maximum(ci[1], 0))
     return wrap(ci)
 
 
@@ -1171,6 +1188,9 @@ def _confint_score_log_ratio(y1, n1, y2, n2, alpha):
     ``alpha`` is the one-tail level, ``crit = norm.isf(alpha)``.
     """
     y1, n1, y2, n2 = float(y1), float(n1), float(y2), float(n2)
+    if np.isnan(y1) or np.isnan(y2):
+        # a missing count, or an element of array counts with a zero count
+        return np.nan, np.nan
     crit = stats.norm.isf(alpha)
     nt = y1 + y2
     lr = np.log(y1 / y2)
@@ -1289,15 +1309,20 @@ def _check_counts_exposures_2indep(y1, n1, y2, n2):
         raise ValueError("exposure1 and exposure2 must be positive")
 
 
-def _check_positive_counts_log(y1, y2, count1, count2, method, other_methods):
+def _positive_counts_log(y1, y2, count1, count2, method, other_methods):
     # the methods based on the log of the ratio of the counts need positive
-    # counts
-    if np.any(y1 == 0) or np.any(y2 == 0):
+    # counts. Two scalar counts raise for a zero count, arrays of counts are
+    # returned with nan in the elements that have a zero count
+    zero = (y1 == 0) | (y2 == 0)
+    if not np.any(zero):
+        return y1, y2
+    if np.ndim(zero) == 0:
         raise ValueError(
             f"count1 and count2 must be positive with method '{method}', the "
             f"log of a zero count is undefined, got count1={count1}, "
             f"count2={count2}. Use method {other_methods} for zero counts."
         )
+    return np.where(zero, np.nan, y1), np.where(zero, np.nan, y2)
 
 
 def test_poisson_2indep(
@@ -1359,12 +1384,14 @@ def test_poisson_2indep(
        nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
        raise a ``TypeError`` after statsmodels 0.18 is released.
 
-       A zero count with method 'wald-log' or 'score-log' raises a ``ValueError``,
-       as in ``confint_poisson_2indep``. The log of the ratio of the counts is not
-       finite, and 'wald-log' returned a nan statistic and p-value, 'score-log' an
-       infinite statistic with a p-value of 0 if one count is 0, with a
-       ``RuntimeWarning``. Use 'score' or 'exact-cond' for zero counts. A zero
-       ``count2`` gives an infinite ``ratio`` without a ``RuntimeWarning``.
+       With method 'wald-log' or 'score-log', the log of the ratio of the counts
+       is not finite for a zero count. Two scalar counts raise a ``ValueError``,
+       as in ``confint_poisson_2indep``, and with array counts the statistic and
+       p-value of the elements with a zero count are nan. 'wald-log' returned a
+       nan statistic and p-value, 'score-log' an infinite statistic with a
+       p-value of 0 if one count is 0, with a ``RuntimeWarning``. Use 'score' or
+       'exact-cond' for zero counts. A zero ``count2`` gives an infinite
+       ``ratio`` without a ``RuntimeWarning``.
 
     Parameters
     ----------
@@ -1437,7 +1464,8 @@ def test_poisson_2indep(
     ------
     ValueError
         If a count is negative or an exposure is not positive, or if a count
-        is zero with method 'wald-log' or 'score-log'.
+        is zero with method 'wald-log' or 'score-log' and both counts are
+        scalars.
 
     See Also
     --------
@@ -1535,7 +1563,7 @@ def test_poisson_2indep(
         r_d = r / d  # r1 * n1 / (r2 * n2)
 
         if method in ("score-log", "wald-log"):
-            _check_positive_counts_log(
+            y1, y2 = _positive_counts_log(
                 y1, y2, count1, count2, method, "'score' or 'exact-cond'"
             )
         if method == "score":
@@ -1648,8 +1676,8 @@ def test_poisson_2indep(
         stat, pvalue = _zstat_generic2(stat, 1, alternative)
 
     rates = (rate1, rate2)
-    # the ratio is inf for a zero count2
-    with np.errstate(divide="ignore"):
+    # the ratio is inf for a zero count2, nan if both counts are zero
+    with np.errstate(divide="ignore", invalid="ignore"):
         ratio = rate1 / rate2
     diff = rate1 - rate2
     res = PoissonTest2indepResult(
@@ -2450,7 +2478,8 @@ def confint_poisson_2indep(
           inf if the test does not reject any ratio on that side of the
           estimate, for example when one count is much larger than the
           other; this depends on the counts, not on the exposures. A zero
-          count raises a ``ValueError``, as with 'wald-log'.
+          count raises a ``ValueError`` or gives nan limits, as with
+          'wald-log'.
         - 'sqrt': W5A, based on variance stabilizing square root transformation
         - 'sqrtcc' : Fieller interval for the square root of the ratio of the
           expected counts, based on the square roots of the counts plus 0.5
@@ -2489,7 +2518,8 @@ def confint_poisson_2indep(
             ratios that contains the estimate. Previously the numerical
             inversion could return limits at which the p-value was not
             ``alpha``, for small counts. A zero count raises a
-            ``ValueError``; it returned the starting interval of the
+            ``ValueError`` for two scalar counts and gives nan limits in the
+            elements of array counts; it returned the starting interval of the
             numerical inversion with a ``RuntimeWarning``.
 
             The upper limit of the 'mover' interval for the ratio is inf if
@@ -2520,17 +2550,19 @@ def confint_poisson_2indep(
     ------
     ValueError
         If a count is negative or an exposure is not positive, or if a count
-        is zero with method 'wald-log' or 'score-log'.
+        is zero with method 'wald-log' or 'score-log' and both counts are
+        scalars.
 
     Notes
     -----
     .. versionchanged:: 0.16.0
 
-       A zero count with method 'wald-log' raises a ``ValueError``. It used
-       to raise a ``ZeroDivisionError`` for Python integers, and to return
-       a limit of nan with a ``RuntimeWarning`` for NumPy integers. A zero
-       count with method 'score-log' raises a ``ValueError`` as well. Use
-       'score' for zero counts.
+       With method 'wald-log' or 'score-log', two scalar counts raise a
+       ``ValueError`` if one is zero, and with array counts the limits of the
+       elements with a zero count are nan. 'wald-log' used to raise a
+       ``ZeroDivisionError`` for Python integers, and to return a limit of nan
+       with a ``RuntimeWarning`` for NumPy integers. Use 'score' for zero
+       counts.
 
     References
     ----------
@@ -2586,7 +2618,7 @@ def confint_poisson_2indep(
 
         elif method == "wald-log":
             # the interval is based on the log of the counts
-            _check_positive_counts_log(y1, y2, count1, count2, method, "'score'")
+            y1, y2 = _positive_counts_log(y1, y2, count1, count2, method, "'score'")
             crit = stats.norm.isf(alpha)
             c = 0
             center = (y1 + c) / (y2 + c) * n2 / n1
@@ -2597,7 +2629,7 @@ def confint_poisson_2indep(
         elif method == "score-log":
             # log(y1 / y2) is not finite for a zero count, the score-log test
             # rejects every ratio and there is no interval to invert
-            _check_positive_counts_log(y1, y2, count1, count2, method, "'score'")
+            y1, y2 = _positive_counts_log(y1, y2, count1, count2, method, "'score'")
             args = (y1, n1, y2, n2, alpha)
             if np.broadcast_shapes(*(np.shape(x) for x in args)):
                 # the test is inverted for each element
@@ -2850,6 +2882,12 @@ def power_poisson_ratio_2indep(
             the power was nan, with a ``RuntimeWarning``.
     nobs1 : float or array_like
         Number of observations in sample 1.
+
+        .. deprecated:: 0.16.0
+
+            A nobs1 of 0 with ``method_var="alt"``, where the power is alpha,
+            gives a ``FutureWarning`` and will raise a ``ValueError`` in
+            statsmodels 0.18.
     nobs_ratio : float, optional
         Sample size ratio, nobs2 = nobs_ratio * nobs1. It must be positive
         and finite.
@@ -2958,7 +2996,8 @@ def power_poisson_ratio_2indep(
             (dispersion, "dispersion"),
         )
     )
-    if np.any(nobs1 <= 0):
+    # only method_var="alt" gives the power alpha without observations
+    if np.any(nobs1 < 0) or (np.any(nobs1 == 0) and method_var != "alt"):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -2995,6 +3034,7 @@ def power_poisson_ratio_2indep(
         std_alternative=std_alt,
         alternative=alternative,
     )
+    _warn_nobs1_zero(nobs1, pow_)
 
     p_pooled = None  # TODO: replace or remove
 
@@ -3063,6 +3103,36 @@ class PowerEquivalenceResult(PowerResult):
     power_margins: np.ndarray
     std_null_low: float
     std_null_upp: float
+
+
+def _warn_nobs1_zero(nobs1, power):
+    """
+    Deprecation warning for a nobs1 of 0, if the power there is finite
+
+    Parameters
+    ----------
+    nobs1 : ndarray
+        Number of observations in sample 1.
+    power : float or ndarray
+        The power, which is alpha where nobs1 is 0.
+
+    Raises
+    ------
+    ValueError
+        If the power of an element with nobs1 of 0 is not finite.
+    """
+    zero = np.broadcast_to(nobs1 == 0, np.shape(power))
+    if not zero.any():
+        return
+    if not np.isfinite(np.asarray(power)[zero]).all():
+        raise ValueError("nobs1 must be positive")
+    warnings.warn(
+        'nobs1 of 0 with method_var="alt" is deprecated and will raise a '
+        "ValueError in statsmodels 0.18. The power is alpha. Use a positive "
+        "nobs1.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
 
 
 def _check_nobs_ratio(nobs_ratio):
@@ -3591,6 +3661,12 @@ def power_poisson_diff_2indep(
             ``RuntimeWarning``.
     nobs1 : float or array_like
         Number of observations in sample 1.
+
+        .. deprecated:: 0.16.0
+
+            A nobs1 of 0 with ``method_var="alt"``, where the power is alpha,
+            gives a ``FutureWarning`` and will raise a ``ValueError`` in
+            statsmodels 0.18.
     nobs_ratio : float, optional
         Sample size ratio, nobs2 = nobs_ratio * nobs1. It must be positive
         and finite.
@@ -3614,6 +3690,12 @@ def power_poisson_diff_2indep(
 
             Other values raise a ``ValueError``, they used to be treated as
             ``"score"``.
+
+        .. deprecated:: 0.16.0
+
+            ``"score"`` in another case, such as ``"Score"``, gives a
+            ``FutureWarning`` and will raise a ``ValueError`` in statsmodels
+            0.18.
     alternative : {'two-sided', 'larger', 'smaller'}, optional
         Alternative hypothesis whether the power is calculated for a
         two-sided (default) or one sided test. The one-sided test can be
@@ -3669,12 +3751,27 @@ def power_poisson_diff_2indep(
         array_like(x, name, dtype=np.floating, mindim=0, allow_complex=False)[()]
         for x, name in ((alpha, "alpha"), (value, "value"))
     )
-    if np.any(nobs1 <= 0):
+    # only method_var="alt" gives the power alpha without observations
+    if np.any(nobs1 < 0) or (np.any(nobs1 == 0) and method_var != "alt"):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
     nobs_ratio = _check_nobs_ratio(nobs_ratio)
     _check_rates(rate1, rate2)
+    # "Score" was used as "score". So was "Alt", which stays an error
+    if (
+        isinstance(method_var, str)
+        and method_var != "score"
+        and method_var.lower() == "score"
+    ):
+        warnings.warn(
+            f"method_var {method_var!r} is deprecated and will raise a "
+            "ValueError in statsmodels 0.18. It is used as 'score'. Use "
+            "'score'.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        method_var = "score"
     # _std_2poisson_power treats any value other than "alt" as "score"
     method_var = string_like(
         method_var, "method_var", options=("score", "alt"), lower=False
@@ -3698,6 +3795,7 @@ def power_poisson_diff_2indep(
         std_alternative=std_alt,
         alternative=alternative,
     )
+    _warn_nobs1_zero(nobs1, pow_)
 
     if return_results:
         res = PowerDiffResult(
@@ -3867,6 +3965,12 @@ def power_negbin_ratio_2indep(
             the power was nan, with a ``RuntimeWarning``.
     nobs1 : float or array_like
         Number of observations in sample 1.
+
+        .. deprecated:: 0.16.0
+
+            A nobs1 of 0 with ``method_var="alt"``, where the power is alpha,
+            gives a ``FutureWarning`` and will raise a ``ValueError`` in
+            statsmodels 0.18.
     nobs_ratio : float, optional
         Sample size ratio, nobs2 = nobs_ratio * nobs1. It must be positive
         and finite.
@@ -3976,7 +4080,8 @@ def power_negbin_ratio_2indep(
             (dispersion, "dispersion"),
         )
     )
-    if np.any(nobs1 <= 0):
+    # only method_var="alt" gives the power alpha without observations
+    if np.any(nobs1 < 0) or (np.any(nobs1 == 0) and method_var != "alt"):
         raise ValueError("nobs1 must be positive")
     if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -4025,6 +4130,7 @@ def power_negbin_ratio_2indep(
         std_alternative=std_alt,
         alternative=alternative,
     )
+    _warn_nobs1_zero(nobs1, pow_)
 
     if return_results:
         res = PowerNegbinRatioResult(

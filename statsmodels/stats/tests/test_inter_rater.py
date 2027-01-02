@@ -1100,6 +1100,67 @@ def test_cohens_kappa_empty_category(wt, kappa, ase):
     assert_allclose(res.std_kappa, ase, rtol=1e-13)
 
 
+@pytest.mark.parametrize(
+    "wt, kappa, kappa_max",
+    [
+        (None, 0.75, 0.75),
+        ("linear", 14 / 17, 14 / 17),
+        ("quadratic", 8 / 9, 8 / 9),
+    ],
+)
+def test_cohens_kappa_max_weighted(wt, kappa, kappa_max):
+    # GH 12661: kappa_max used the unweighted formula for weighted kappa,
+    # giving 0.75, below the weighted kappa of this table. The table itself
+    # attains the maximum for its margins (row sums 2, 1, 3; column sums
+    # 2, 2, 2), verified by enumerating all tables with these margins.
+    table = [[2, 0, 0], [0, 1, 0], [0, 1, 2]]
+    res = cohens_kappa(table, wt=wt)
+    assert_allclose(res.kappa, kappa, rtol=1e-13)
+    assert_allclose(res.kappa_max, kappa_max, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "wt, kappa_max",
+    [
+        ("linear", 0.9252336448598131),
+        ("quadratic", 0.948051948051948),
+    ],
+)
+def test_cohens_kappa_max_weighted_below_one(wt, kappa_max):
+    # Margins differ, so even the best table with these margins has
+    # kappa_max below 1; values verified by enumerating all integer
+    # tables with the same margins.
+    table = [[10, 2, 0], [3, 8, 1], [0, 2, 6]]
+    res = cohens_kappa(table, wt=wt)
+    assert_allclose(res.kappa_max, kappa_max, rtol=1e-13)
+    assert res.kappa < res.kappa_max
+
+
+def test_cohens_kappa_max_asymmetric_weights():
+    # Asymmetric weights and differing row/column margins (rows 12, 12, 8;
+    # columns 13, 12, 7), so transposing the weights or swapping the
+    # margins in the LP gives a different value (0.962). Enumerating all
+    # integer tables with these margins, the smallest weighted
+    # disagreement is 5, attained by [[12, 0, 0], [0, 12, 0], [1, 0, 7]],
+    # and the expected disagreement under independence is 421 / 256, so
+    # kappa_max = 1 - (5 / 32) / (421 / 256) = 381 / 421.
+    table = [[10, 2, 0], [3, 8, 1], [0, 2, 6]]
+    weights = [[0, 1, 4], [2, 0, 1], [5, 3, 0]]
+    res = cohens_kappa(table, weights=weights)
+    assert_allclose(res.kappa_max, 381 / 421, rtol=1e-13)
+    assert res.kappa < res.kappa_max
+
+
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+def test_cohens_kappa_max_zero_weights():
+    # All-zero weights give an expected disagreement of zero, so both
+    # kappa and kappa_max are nan.
+    table = [[10, 2, 0], [3, 8, 1], [0, 2, 6]]
+    res = cohens_kappa(table, weights=np.zeros((3, 3)))
+    assert np.isnan(res.kappa)
+    assert np.isnan(res.kappa_max)
+
+
 @pytest.mark.parametrize("alpha, label", [(0.05, " 90%"), (0.0125, "97.5%")])
 def test_kappa_results_alpha(alpha, label):
     # KappaResults uses a given one-sided alpha for the interval, but only
@@ -1516,3 +1577,43 @@ def test_krippendorff_alpha_bootstrap_no_valid_sample():
     assert_allclose(res.statistic, 1.0)
     assert res.nboot_valid == 0
     assert np.isnan([res.ci_low, res.ci_upp]).all()
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        np.array([[10.0], [3], [1]]),
+        np.array([[10, 3, 1]]),
+        [[0], [3], [1]],
+        pd.crosstab(pd.Series(list("aaabbbccc")), pd.Series(list("bbbbbbbbb"))),
+    ],
+    ids=["column", "row", "list", "crosstab"],
+)
+def test_cohens_kappa_single_row_or_column_warns(table):
+    with pytest.warns(FutureWarning, match="single row or column"):
+        kappa = cohens_kappa(table, return_results=False)
+    assert kappa == 0
+    # the square table with the unused category of the constant rater
+    counts = np.asarray(table)
+    counts = counts.ravel()
+    square = np.zeros((3, 3))
+    square[:, 1] = counts
+    assert_allclose(cohens_kappa(square, return_results=False), kappa, atol=1e-15)
+
+
+@pytest.mark.parametrize(
+    "table, kwds",
+    [
+        ([[10], [3]], {}),
+        ([[10], [3]], {"return_results": False, "wt": "linear"}),
+        ([[10], [3]], {"return_results": False, "weights": [0, 1]}),
+        # both raters used only one category, kappa may be 0 / 0
+        ([[10], [0]], {"return_results": False}),
+        ([[10], [-3]], {"return_results": False}),
+        ([[10], [np.nan]], {"return_results": False}),
+        ([[10, 3], [3, 2], [1, 1]], {"return_results": False}),
+    ],
+)
+def test_cohens_kappa_single_column_still_raises(table, kwds):
+    with pytest.raises(ValueError, match="square 2-d array"):
+        cohens_kappa(table, **kwds)

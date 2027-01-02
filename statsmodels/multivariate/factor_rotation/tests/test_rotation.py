@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 import unittest
 
 import numpy as np
@@ -485,6 +487,34 @@ def test_rotate_factors_target_recovers_rotation(rotation_method, algorithm, kwa
     assert_allclose(T, T0, atol=1e-6)
     assert_allclose(L, H, atol=1e-6)
     assert_allclose(L, _rotate(A_GPA, T, rotation_method), rtol=1e-10)
+
+
+@pytest.mark.parametrize("algorithm", ["gpa", "gpa_der_free"])
+@pytest.mark.parametrize(
+    "case, method, method_args",
+    [
+        ("parsimax", "parsimax", ()),
+        ("parsimony", "parsimony", ()),
+        ("cf_oblique_varimax", "CF", (1 / 12, "oblique")),
+        ("cf_oblique_0.3", "CF", (0.3, "oblique")),
+        ("oblimin_oblique_m0.5", "oblimin", (-0.5, "oblique")),
+        ("oblimin_oblique_0.3", "oblimin", (0.3, "oblique")),
+        ("target_oblique", "target", (H_GPA, "oblique")),
+    ],
+)
+def test_rotate_factors_against_gparotation(case, method, method_args, algorithm):
+    # R GPArotation 2026.8-2 parsimax, cfT, cfQ, oblimin and targetQ, without
+    # row normalization: multivariate/tests/results/generate_results_factor.R
+    path = Path(__file__).resolve().parents[2] / "tests" / "results"
+    results = json.loads((path / "results_factor_r.json").read_text(encoding="utf-8"))
+    ref = results["rotate_factors"][case]
+    A = A_GPA if method == "target" else A_HARMAN
+    L, T = rotate_factors(A, method, *method_args, algorithm=algorithm, tol=1e-7)
+    # the reference has columns with positive sums
+    signs = np.sign(L.sum(0))
+    # accuracy of GPA at tol=1e-7, see test_rotate_factors_orthogonal
+    assert_allclose(L * signs, ref["L"], atol=1e-6)
+    assert_allclose(T * signs, ref["T"], atol=1e-6)
 
 
 @pytest.mark.parametrize("algorithm", ["gpa", "gpa_der_free"])

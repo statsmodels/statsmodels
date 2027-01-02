@@ -2,14 +2,22 @@
 Tests of the skew t distribution of Azzalini and Capitanio (2003)
 """
 
+import json
+from pathlib import Path
+
 import numpy as np
 from numpy.testing import assert_, assert_allclose
 import pytest
 from scipy import integrate, special, stats
 
+from statsmodels.datasets import macrodata
 from statsmodels.distributions.skewt import ACSkewT_gen, acskewt
 
 SKEWT = ACSkewT_gen()
+# see results/generate_results_distributions.R
+RESULTS_R = json.loads(
+    (Path(__file__).parent / "results" / "results_distributions_r.json").read_text()
+)
 X = np.array([-3.0, -1.0, -0.2, 0.0, 0.5, 1.5, 4.0])
 PARAMS = [(1.0, 10.0), (3.0, -2.0), (5.0, 3.0), (12.5, 0.5)]
 
@@ -379,3 +387,40 @@ def test_acskewt_fit():
     # them for this sample size (6.24, 3.03, 0.99, 1.99)
     assert dist.nnlf(res, data) <= dist.nnlf(params, data)
     assert_allclose(res, params, rtol=0.25)
+
+
+@pytest.mark.parametrize("case", RESULTS_R["skewt"]["cases"])
+def test_acskewt_r(case):
+    # R sn: dst, pst, qst, st.cumulants
+    loc, scale = RESULTS_R["skewt"]["loc"], RESULTS_R["skewt"]["scale"]
+    args = (case["df"], case["alpha"], loc, scale)
+    assert_allclose(acskewt.pdf(case["x"], *args), case["pdf"], rtol=1e-12)
+    # atol: pst has the cdf as the difference of the cdf at loc and an integral,
+    # unless df is a small integer
+    assert_allclose(acskewt.cdf(case["x"], *args), case["cdf"], rtol=1e-10, atol=1e-11)
+    # qst inverts that cdf. The error of the cdf matters most for p = 0.001
+    p = np.array(case["p"])
+    assert_allclose(acskewt.ppf(p, *args), case["ppf"], rtol=1e-8)
+    assert_allclose(acskewt.isf(1 - p[-1], *args), case["ppf"][-1], rtol=1e-8)
+    if case["df"] > 4:
+        # third and fourth cumulant from skewness and excess kurtosis
+        mean, var, skew, kurt = acskewt.stats(*args, moments="mvsk")
+        cumulants = [mean, var, skew * var**1.5, kurt * var**2]
+        assert_allclose(cumulants, case["cumulants"], rtol=1e-12)
+
+
+def test_acskewt_pdf_large_df_r():
+    res = RESULTS_R["skewt"]
+    assert_allclose(acskewt.pdf(res["x_large"], 1e6, 10), res["pdf_large"], rtol=1e-10)
+
+
+@pytest.mark.parametrize("res", RESULTS_R["skewt_fit"], ids=lambda res: res["name"])
+def test_acskewt_fit_r(res):
+    # R sn: st.mple without penalty
+    data = 100 * np.diff(np.log(macrodata.load_pandas().data[res["name"]].to_numpy()))
+    assert_allclose(-acskewt.nnlf(res["params"], data), res["llf"], rtol=1e-12)
+    # the likelihood is flat, the default simplex search of scipy stops at a
+    # relative distance of about 1e-5
+    params = acskewt.fit(data)
+    assert_allclose(params, res["params"], rtol=1e-3)
+    assert_allclose(-acskewt.nnlf(params, data), res["llf"], rtol=1e-9)

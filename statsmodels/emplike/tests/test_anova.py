@@ -1,3 +1,4 @@
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -386,3 +387,20 @@ def test_anova_constant_group():
     assert_allclose(res.mu, 3.0, rtol=1e-8)
     llr = DescStat(other).test_mean(3.0, result_object=True).llr
     assert_allclose(res.statistic, llr, rtol=1e-8)
+
+
+def test_anova_three_groups_r():
+    # R, see results/generate_results_emplike.R: the sum of emplik::el.test of
+    # the groups, minimized over the common mean, and gmm::gel(type="EL")
+    res = pd.read_csv(Path(__file__).parent / "results" / "emplike_r.csv")
+    res = {name: g["value"].to_numpy() for name, g in res.groupby("name")}
+    exog = np.asarray(star98.load().exog)
+    anova = ANOVA([exog[:30, 1], exog[:25, 2], exog[30:60, 1]])
+    est = anova.compute_ANOVA(result_object=True)
+    assert_allclose(est[:2], res["anova"][:2], rtol=1e-8)
+    # the statistic is flat around its minimum
+    assert_allclose(est.mu, res["anova"][2], rtol=1e-6)
+    assert_allclose([est.statistic, est.mu], res["anova_gel"], rtol=1e-6)
+    # every group mean is restricted: 3 degrees of freedom
+    fixed = anova.compute_ANOVA(mu=10, result_object=True)
+    assert_allclose(fixed[:2], res["anova_mu"], rtol=1e-9)

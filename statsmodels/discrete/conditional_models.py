@@ -8,7 +8,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
-from scipy.special import expit, logsumexp
+from scipy.special import expit, gammaln, logsumexp
 
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
@@ -35,6 +35,19 @@ def _check_cov_type(kwargs):
     observation level score, so only the nonrobust covariance is available.
     """
     cov_type = kwargs.get("cov_type", "nonrobust")
+    if cov_type is None or (
+        isinstance(cov_type, str)
+        and cov_type != "nonrobust"
+        and cov_type.lower() == "nonrobust"
+    ):
+        warnings.warn(
+            f"cov_type={cov_type!r} is deprecated and will raise a "
+            "NotImplementedError in statsmodels 0.18. The nonrobust covariance "
+            "is used. Pass cov_type='nonrobust' or leave it out.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        kwargs["cov_type"] = cov_type = "nonrobust"
     if cov_type != "nonrobust":
         raise NotImplementedError(
             f"cov_type={cov_type!r} is not available for conditional models, "
@@ -177,10 +190,11 @@ class _ConditionalModel(base.LikelihoodModel):
             score function.
         """
 
-        from statsmodels.tools.numdiff import approx_fprime
+        from statsmodels.tools.numdiff import _loglike_epsilon, approx_fprime
 
         params = array_like(params, "params", ndim=1)
-        hess = approx_fprime(params, self.score)
+        epsilon = _loglike_epsilon(params, 2, self.loglike, self.exog)
+        hess = approx_fprime(params, self.score, epsilon=epsilon)
         hess = np.atleast_2d(hess)
         return hess
 
@@ -244,6 +258,12 @@ class _ConditionalModel(base.LikelihoodModel):
                ``fargs``, ``callback``, ``retall`` and the additional
                keyword arguments are forwarded to the solver. They were
                previously ignored.
+
+            .. deprecated:: 0.16.0
+
+               ``cov_type=None`` and other spellings of "nonrobust", such as
+               "NonRobust", are deprecated and will raise a
+               NotImplementedError in 0.18.
 
             .. deprecated:: 0.16.0
 
@@ -526,6 +546,11 @@ class ConditionalLogit(_ConditionalModel):
         params : array_like
             The parameters of the model.
 
+            .. deprecated:: 0.16.0
+
+               An array with one parameter vector in each column, for a model
+               without offset, is deprecated and will raise in 0.18.
+
         Returns
         -------
         float
@@ -533,6 +558,20 @@ class ConditionalLogit(_ConditionalModel):
             groups.
         """
 
+        if (
+            np.ndim(params) == 2
+            and np.shape(params)[0] == self.k_params
+            and np.shape(params)[1] > 1
+            and not hasattr(self, "offset")
+        ):
+            warnings.warn(
+                "params with one vector in each column is deprecated and will "
+                "raise a ValueError in statsmodels 0.18. The log-likelihood of "
+                "each column is returned. Call loglike once for each vector.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            return np.array([self.loglike(col) for col in np.asarray(params).T])
         params = array_like(params, "params", ndim=1)
         ll = 0
         for design, offset in self._single_batches:
@@ -691,9 +730,25 @@ class ConditionalPoisson(_ConditionalModel):
        Groups in which every count is the same positive number are used.
        They contribute to the conditional likelihood, but were dropped
        before, which gave wrong estimates.
+
+    .. versionchanged:: 0.16.0
+
+       ``loglike`` and ``llf`` of the results include the logarithm of the
+       multinomial coefficients, which do not depend on the parameters. They
+       were too low by this constant before. The parameter estimates and
+       standard errors do not change.
     """
 
     _drop_reason = "having only zero counts"
+
+    def __init__(self, endog, exog, missing="none", **kwargs):
+        super().__init__(endog, exog, missing=missing, **kwargs)
+        # Given its total, the counts of a group are multinomial. This is the
+        # logarithm of the multinomial coefficients, summed over the groups.
+        self._log_coef = sum(
+            gammaln(total + 1) - gammaln(np.asarray(y) + 1).sum()
+            for total, y in zip(self._sumy, self._endog_grp, strict=True)
+        )
 
     def _drop_group(self, y):
         # A group with a constant positive count contributes to the
@@ -720,7 +775,7 @@ class ConditionalPoisson(_ConditionalModel):
         if hasattr(self, "offset"):
             ofs = self._offset_grp
 
-        ll = 0.0
+        ll = self._log_coef
 
         for i in range(len(self._endog_grp)):
 
@@ -921,6 +976,14 @@ class ConditionalMNLogit(_ConditionalModel):
        by the columns of ``exog``, as in ``MNLogit``. They were ordered by the
        columns of ``exog`` first.
 
+    .. versionchanged:: 0.16.0
+
+       ``loglike`` was too low by a constant if a category occurs more than
+       once in a group, and so was ``llf`` of the results, while ``aic`` and
+       ``bic`` were too high. With two categories ``llf`` now equals the value
+       of ``ConditionalLogit``. The parameter estimates and standard errors do
+       not change.
+
     References
     ----------
     Gary Chamberlain (1980).  Analysis of covariance with qualitative
@@ -959,6 +1022,12 @@ class ConditionalMNLogit(_ConditionalModel):
         self._group_labels = list(grx.keys())
         self._group_labels.sort()
         self._grp_ix = [grx[k] for k in self._group_labels]
+        # loglike sums over the permutations of endog in a group. Permutations
+        # that only exchange equal categories are the same outcome, so each
+        # outcome is counted n_1! n_2! ... times, for n_j members in category j.
+        self._log_repeats = sum(
+            gammaln(np.bincount(self.endog[ii]) + 1).sum() for ii in self._grp_ix
+        )
 
     def fit(
         self,
@@ -1037,6 +1106,12 @@ class ConditionalMNLogit(_ConditionalModel):
             `LikelihoodModel.fit`. This includes ``warn_convergence``.
             Robust covariance estimators are not available, so ``cov_type``
             must be "nonrobust" if it is passed.
+
+            .. deprecated:: 0.16.0
+
+               ``cov_type=None`` and other spellings of "nonrobust", such as
+               "NonRobust", are deprecated and will raise a
+               NotImplementedError in 0.18.
 
             .. versionchanged:: 0.16.0
 
@@ -1135,7 +1210,7 @@ class ConditionalMNLogit(_ConditionalModel):
             denom = np.sum(x[jj, list(itertools.permutations(y))], axis=1)
             ll += x[(jj, y)].sum() - logsumexp(denom)
 
-        return ll
+        return ll + self._log_repeats
 
     def score(self, params):
         """

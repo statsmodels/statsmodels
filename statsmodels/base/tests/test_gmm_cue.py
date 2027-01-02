@@ -179,3 +179,23 @@ def test_fit_cue_optimizer_not_available():
     mod = gmm.IVGMM(ENDOG, EXOG, INSTRUMENT)
     with pytest.raises(ValueError, match="optimizer method not available"):
         mod.fitgmm_cu(params_2sls(), optim_method="powell")
+
+
+@pytest.mark.parametrize("centered", [True, False])
+def test_score_cu_epsilon_and_centered_by_position(centered):
+    # epsilon and centered are the second and third arguments of score_cu
+    mod = gmm.IVGMM(ENDOG, EXOG, INSTRUMENT)
+    params = params_2sls() + 0.1
+    # a large step, so that central and forward differences differ; the
+    # central differences of approx_fprime use half of it on each side
+    step = 1e-3
+    upper, lower = (step / 2, -step / 2) if centered else (step, 0.0)
+    expected = [
+        (
+            mod.gmmobjective_cu(params + upper * e)
+            - mod.gmmobjective_cu(params + lower * e)
+        )
+        / step
+        for e in np.eye(params.shape[0])
+    ]
+    assert_allclose(mod.score_cu(params, step, centered), expected, rtol=1e-8)

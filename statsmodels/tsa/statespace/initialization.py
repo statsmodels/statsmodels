@@ -18,6 +18,24 @@ from statsmodels.tools.sm_exceptions import (
 from . import tools
 
 
+def _int_from_bool_index(index):
+    """
+    Replace a bool index with the state 0 or 1, which is deprecated
+
+    Only Python bools are replaced, since np.bool_ has always raised.
+    """
+    if not isinstance(index, bool):
+        return index
+    warnings.warn(
+        "A bool as the index of a state is deprecated and will raise a "
+        "ValueError in statsmodels 0.18. True selects state 1 and False state "
+        "0. Pass an int.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
+    return int(index)
+
+
 class _StationaryInitializationError(np.linalg.LinAlgError):
     """
     The stationary initialization could not be computed
@@ -513,8 +531,13 @@ class Initialization:
             .. versionchanged:: 0.16.0
 
                A 0-d integer array selects a state, as an int does. It
-               raised a ValueError. A bool is not an integer and raises a
-               ValueError: True selected state 1.
+               raised a ValueError.
+
+            .. deprecated:: 0.16.0
+
+               A bool is deprecated. True selects state 1 and False state 0
+               with a FutureWarning. A bool will raise a ValueError in
+               statsmodels 0.18.
         initialization_type : str or Initialization
             The type of initialization used for the states selected by `index`.
             If a string, must be one of 'known', 'diffuse',
@@ -548,6 +571,7 @@ class Initialization:
         """
         # Construct the index, using a slice object as an intermediate step
         # to enforce regularity
+        index = _int_from_bool_index(index)
         if not isinstance(index, slice):
             if is_int_like(index, strict=True):
                 index = int(index)
@@ -728,9 +752,14 @@ class Initialization:
             .. versionchanged:: 0.16.0
 
                A 0-d integer array selects a state, as an int does. It
-               raised a ValueError. A bool is not an integer and raises a
-               ValueError: True selected state 1. An integer index equal to
-               `k_states` raises a ValueError, as in `set`. It did nothing.
+               raised a ValueError. An integer index equal to `k_states`
+               raises a ValueError, as in `set`. It did nothing.
+
+            .. deprecated:: 0.16.0
+
+               A bool is deprecated. True selects state 1 and False state 0
+               with a FutureWarning. A bool will raise a ValueError in
+               statsmodels 0.18.
 
         Notes
         -----
@@ -740,6 +769,7 @@ class Initialization:
         initialization. To unset all initializations (including both global and
         block level), use the `clear` method.
         """
+        index = _int_from_bool_index(index)
         if is_int_like(index, strict=True):
             index = int(index)
             if index < 0 or index >= self.k_states:
@@ -795,6 +825,16 @@ class Initialization:
         if self.initialization_type == "stationary":
             return True
         return any(block._uses_stationary() for block in self.blocks.values())
+
+    def _uses_diffuse(self):
+        """
+        Whether any of the states are initialized as diffuse
+
+        Both exact and approximate diffuse initialization count.
+        """
+        if self.initialization_type in ("diffuse", "approximate_diffuse"):
+            return True
+        return any(block._uses_diffuse() for block in self.blocks.values())
 
     def _stationary_blocks(self):
         """

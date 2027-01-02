@@ -1,5 +1,6 @@
 """Tests for dimension reduction regression models."""
 
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -7,6 +8,7 @@ from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 import pytest
 
+from statsmodels.datasets.star98 import load as load_star98
 from statsmodels.regression.dimred import CORE, PHD, SAVE, SlicedInverseReg
 from statsmodels.tools.numdiff import approx_fprime
 from statsmodels.tools.sm_exceptions import ConvergenceWarning, MissingDataError
@@ -285,6 +287,55 @@ def test_covreduce_start_params(form):
     assert np.abs(lead[0]) / np.linalg.norm(lead) > 0.99
 
 
+# results/generate_results_core.R: maximized log-likelihood and projection matrix
+# for the iris data. The likelihood in R package ldr has the additional term
+# -746.984715944, which does not depend on the subspace.
+RESULTS_CORE_R = {
+    1: (
+        32.5770978401,
+        [
+            [0.127073394558, -0.0925722617197, 0.297888348402, -0.116698993998],
+            [-0.0925722617197, 0.0674383781884, -0.217010006283, 0.085014568568],
+            [0.297888348402, -0.217010006283, 0.698316657252, -0.273568442105],
+            [-0.116698993998, 0.085014568568, -0.273568442105, 0.107171570001],
+        ],
+    ),
+    2: (
+        60.5043728896,
+        [
+            [0.0869967145434, -0.0676382152544, 0.268635537937, 0.0518488745928],
+            [-0.0676382152544, 0.0545283696631, -0.200046992026, -0.0834344016795],
+            [0.268635537937, -0.200046992026, 0.869518621507, -0.035667030966],
+            [0.0518488745928, -0.0834344016795, -0.035667030966, 0.988956294286],
+        ],
+    ),
+    3: (
+        67.2040596781,
+        [
+            [0.270968946543, 0.316531618792, 0.30244247602, 0.0766880665849],
+            [0.316531618792, 0.862567904042, -0.131314854247, -0.0332965211057],
+            [0.30244247602, -0.131314854247, 0.874530102843, -0.0318144592458],
+            [0.0766880665849, -0.0332965211057, -0.0318144592458, 0.991933046571],
+        ],
+    ),
+}
+
+
+@pytest.mark.parametrize("dim", [1, 2, 3])
+def test_covreduce_r(dim):
+    path = Path(__file__).parents[2] / "genmod" / "tests" / "results" / "iris.csv"
+    data = np.loadtxt(path, delimiter=",", skiprows=1)
+    llf, proj = RESULTS_CORE_R[dim]
+    # The likelihood has several local maxima. The default start_params, the first
+    # columns of the identity matrix, lead to one with llf=39.13 for dim=2.
+    start_params = np.eye(4)[:, {1: [0], 2: [0, 2], 3: [0, 1, 2]}[dim]]
+    res = CORE(data[:, 4], data[:, :4], dim).fit(start_params=start_params)
+    assert_allclose(res.llf, llf, rtol=1e-9)
+    # atol: the gradient at convergence is up to 1e-4
+    params = np.asarray(res.params)
+    assert_allclose(params @ params.T, proj, atol=2e-5)
+
+
 def test_sir_regularized_1d():
     # Compare regularized SIR to traditional SIR, in a setting where the
     # regularization is compatible with the true parameters (i.e., there
@@ -325,6 +376,80 @@ def test_sir_regularized_1d():
 
     # Regularized SIR should have a smaller penalty value than traditional SIR
     assert_equal(np.sum(np.dot(fmat, pa1) ** 2) > np.sum(np.dot(fmat, pa2) ** 2), True)
+
+
+# Written by results/generate_results_dimred.R: R package dr, and the formulas
+# of Li and Zhu (2007) for SAVE
+DIMRED_R = pd.read_csv(
+    Path(__file__).parent / "results" / "dimred_r.csv", index_col="method"
+)
+
+
+def _star98_shares():
+    data = load_star98().data
+    x = data[["LOWINC", "PERASIAN", "PERBLACK", "PERHISP"]].to_numpy()
+    y = (data["NABOVE"] / (data["NABOVE"] + data["NBELOW"])).to_numpy()
+    # The slices are not defined with ties, keep the first of tied values
+    keep = np.sort(np.unique(y, return_index=True)[1])
+    return y[keep], x[keep]
+
+
+def _unit_columns(params):
+    # The length and the sign of a direction are not identified
+    params = params / np.linalg.norm(params, axis=0)
+    largest = np.abs(params).argmax(0)
+    return params * np.sign(params[largest, np.arange(params.shape[1])])
+
+
+@pytest.mark.parametrize(
+    "method, model, fit_kwds",
+    [
+        ("sir", SlicedInverseReg, {"slice_n": 45}),
+        ("save", SAVE, {"slice_n": 45}),
+        ("csave", SAVE, {"slice_n": 50}),
+        ("phdy", PHD, {"resid": False}),
+        ("phdres", PHD, {"resid": True}),
+    ],
+)
+def test_dimred_matches_r(method, model, fit_kwds):
+    y, x = _star98_shares()
+    init_kwds = {}
+    if method == "csave":
+        # 5 slices of 50, the formulas of the paper have slices of equal size
+        keep = np.sort(np.argsort(y)[:250])
+        y, x = y[keep], x[keep]
+        init_kwds["bc"] = True
+    res = model(y, x, **init_kwds).fit(**fit_kwds)
+    expected = DIMRED_R.loc[method].to_numpy()
+    assert_allclose(_unit_columns(res.params), expected[:, 1:].T, atol=1e-9)
+    if method == "save":
+        # The eigenvalues of fit are not divided by nobs, and not compared
+        return
+    eigs = res.eigs
+    if model is PHD:
+        # dr uses the divisor n for the covariance of exog, PHD uses n - 1
+        eigs = eigs * len(y) / (len(y) - 1)
+    assert_allclose(eigs, expected[:, 0], rtol=1e-9)
+
+
+@pytest.mark.parametrize("penalty", [0, 1])
+def test_sir_regularized_matches_r_optim(penalty):
+    # Global minimum over unit vectors found by optim in R
+    y, x = _star98_shares()
+    x = (x - x.mean(0)) / x.std(0, ddof=1)
+    pen_mat = penalty * 0.5 * np.array([[1, -2, 1, 0], [0, 1, -2, 1]])
+    mod = SlicedInverseReg(y, x)
+    # The objective has a local minimum near the default start with penalty=1
+    start = np.array([[0.0], [0], [0], [1]])
+    res = mod.fit_regularized(
+        1, pen_mat, slice_n=45, maxiter=2000, gtol=1e-7, start_params=start
+    )
+    expected = DIMRED_R.loc[f"sir_penalty{penalty}"].to_numpy()
+    # The objective is flat at the minimum, optim limits the precision
+    assert_allclose(_unit_columns(res.params)[:, 0], expected[1:], atol=1e-6)
+    assert_allclose(
+        mod._regularized_objective(res.params.ravel()), expected[0], rtol=1e-10
+    )
 
 
 @pytest.mark.parametrize("model", ["SIR", "SAVE"])
@@ -390,6 +515,45 @@ def test_sir_regularized_2d():
         pa2 = rslt2.params
         _, s, _ = np.linalg.svd(np.dot(pa1.T, pa2))
         assert_allclose(np.sum(s), d, atol=1e-1, rtol=1e-1)
+
+
+@pytest.mark.parametrize(
+    "penalty, value, projection",
+    [
+        (
+            0.3,
+            0.071001426774505,
+            [
+                [0.99104842271, -0.08992439692, 0.02799806154, 0.00107607559],
+                [-0.08992439692, 0.02756823438, 0.05497747589, 0.12529687471],
+                [0.02799806154, 0.05497747589, 0.17124521049, 0.37163675016],
+                [0.00107607559, 0.12529687471, 0.37163675016, 0.81013813242],
+            ],
+        ),
+    ],
+)
+@pytest.mark.parametrize("scale", [1.0, 3.0])
+def test_sir_regularized_2d_orthonormal(penalty, value, projection, scale):
+    # R optim over orthonormal matrices, 20 starts, of the objective function
+    data = load_star98().data
+    exog = data[["LOWINC", "PERASIAN", "PERBLACK", "PERHISP"]].to_numpy()
+    endog = (data["NABOVE"] / (data["NABOVE"] + data["NBELOW"])).to_numpy()
+    # the slices are not defined with ties, keep the first of tied values
+    keep = np.sort(np.unique(endog, return_index=True)[1])
+    endog, exog = endog[keep], exog[keep]
+    exog = (exog - exog.mean(0)) / exog.std(0, ddof=1)
+    pen_mat = penalty * 0.5 * np.array([[1, -2, 1, 0], [0, 1, -2, 1]])
+    model = SlicedInverseReg(endog, exog)
+    # the start is replaced by an orthonormal basis, its length does not matter
+    start = scale * np.eye(4)[:, :2]
+    res = model.fit_regularized(
+        2, pen_mat, slice_n=45, maxiter=5000, gtol=1e-6, start_params=start
+    )
+    params = np.asarray(res.params)
+    assert_allclose(params.T @ params, np.eye(2), atol=1e-10)
+    assert_allclose(model._regularized_objective(params.ravel()), value, rtol=1e-9)
+    # atol: the gradient at convergence is up to 1e-6
+    assert_allclose(params @ params.T, projection, atol=1e-4)
 
 
 @pytest.mark.parametrize("bc", [True, np.True_, 1, False, np.False_, 0])

@@ -18,7 +18,7 @@ from statsmodels.regression.linear_model import OLS, WLS
 from statsmodels.stats.multitest import multipletests
 from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
 from statsmodels.tools._lstsq import default_rcond
-from statsmodels.tools._validation import array_like, int_like
+from statsmodels.tools._validation import array_like, int_like, is_int_like
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.sm_exceptions import (
     SingularMatrixWarning,
@@ -208,6 +208,11 @@ def variance_inflation_factor(exog, exog_idx, *, standardize=True):
         regression
     exog_idx : int
         index of the exogenous variable in the columns of exog
+
+        .. deprecated:: 0.16.0
+
+            A list or tuple with one index gives a ``FutureWarning``. It will
+            raise a ``TypeError`` in statsmodels 0.18.
     standardize : bool, optional
         If True, standardizes the design matrix columns to mean 0 and standard
         deviation 1 before computing VIF. This ensures numerical stability
@@ -241,6 +246,19 @@ def variance_inflation_factor(exog, exog_idx, *, standardize=True):
     exog = array_like(exog, "exog")
     k_vars = exog.shape[1]
 
+    if (
+        isinstance(exog_idx, (list, tuple))
+        and len(exog_idx) == 1
+        and is_int_like(exog_idx[0], strict=True)
+        and 0 <= exog_idx[0] < k_vars
+    ):
+        warnings.warn(
+            "An exog_idx with one element is deprecated and will raise a TypeError "
+            "in statsmodels 0.18. The element is used. Pass an int.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        exog_idx = exog_idx[0]
     exog_idx = int_like(exog_idx, "exog_idx")
     if not 0 <= exog_idx < k_vars:
         raise ValueError(
@@ -1577,7 +1595,47 @@ class GLMInfluence(MLEInfluence):
     are used, although they should be supported by the code.
 
     Some GLM specific measures like d_deviance are still missing.
+
+    With ``freq_weights``, an observation is deleted together with all its
+    replications.
+
+    ``d_params``, ``cooks_distance`` and the measures that are based on them
+    are NaN for an observation with a leverage of 1, for example one with its
+    own dummy variable. The model is not identified without it.
+
+    .. versionchanged:: 0.16.0
+
+       ``d_params``, ``cooks_distance`` and the measures that are based on them
+       use the scores of the observations. They were based on the Pearson
+       residuals, which gave wrong values with ``freq_weights``, with the
+       observed information of a non-canonical link, and without the weighted
+       `exog` that ``GLMResults.get_influence`` provides. ``d_params`` did not
+       include the penalty of ``GLMGam``. The sign of
+       ``d_params`` was wrong if the link function is decreasing, like the
+       default link of the Gamma family.
     """
+
+    @cache_readonly
+    def _cov_information(self):
+        """Inverse of the information matrix that the hat matrix is based on"""
+        wexog = self.exog
+        if wexog is self.results.model.exog:
+            # created without the weighted exog of get_influence
+            weights, _ = self.results._hat_weights(True, warn=False)
+            wexog = np.sqrt(weights)[:, None] * wexog
+        return self.results._inverse_information(wexog)
+
+    @cache_readonly
+    def _score_loo(self):
+        """Score of each observation divided by ``1 - hat_matrix_diag``"""
+        model = self.results.model
+        # not score_obs, which includes the penalty in GLMGam
+        score_factor = model.score_factor(self.results.params, scale=self.scale)
+        # With a leverage of 1, both the score and 1 - hii are only rounding
+        # error. The threshold is the same as in GEEInfluence.
+        one_minus_hii = 1 - self.hat_matrix_diag
+        one_minus_hii = np.where(one_minus_hii > 1e-8, one_minus_hii, np.nan)
+        return (score_factor / one_minus_hii)[:, None] * model.exog
 
     @cache_readonly
     def hat_matrix_diag(self):
@@ -1599,12 +1657,10 @@ class GLMInfluence(MLEInfluence):
         Change in parameter estimates
 
         This uses one-step approximation of the parameter change to deleting
-        one observation.
+        one observation, the score of the observation multiplied by the inverse
+        of the information matrix and divided by ``1 - hat_matrix_diag``.
         """
-
-        beta_i = np.linalg.pinv(self.exog) * self.resid_studentized
-        beta_i /= np.sqrt(1 - self.hat_matrix_diag)
-        return beta_i.T
+        return self._score_loo @ self._cov_information
 
     # same computation as OLS
     @cache_readonly
@@ -1627,8 +1683,8 @@ class GLMInfluence(MLEInfluence):
         """
         Cook's distance
 
-        Based on one step approximation using resid_studentized and
-        hat_matrix_diag for the computation.
+        Based on the one-step approximation ``d_params`` and the information
+        matrix that is used for the hat matrix.
 
         Cook's distance divides by the number of explanatory variables.
 
@@ -1636,10 +1692,8 @@ class GLMInfluence(MLEInfluence):
         It includes p-values based on the F-distribution which are only
         approximate outside of linear Gaussian models.
         """
-        hii = self.hat_matrix_diag
-        # Eubank p.93, 94
-        cooks_d2 = self.resid_studentized**2 / self.k_vars
-        cooks_d2 *= hii / (1 - hii)
+        # d_params' X'WX d_params / k_vars, where X'WX d_params is _score_loo
+        cooks_d2 = (self.d_params * self._score_loo).sum(1) / self.k_vars
 
         from scipy import stats
 

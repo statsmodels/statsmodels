@@ -385,20 +385,41 @@ def test_tabledist_max_nobs_only():
         cv = _asymptotic(n)
         assert_allclose(lf.crit(DW_ALPHA, n), cv, rtol=1e-13)
         assert_allclose([lf.prob(c, n) for c in cv], DW_ALPHA, rtol=1e-13)
-    # without an asymptotic distribution the table is used up to max_nobs
+
+
+def test_tabledist_max_nobs_without_asymptotic_deprecated():
+    # without an asymptotic distribution the table was used up to max(size)
     lf = _dw_table(max_nobs=7)
     assert_allclose(lf.crit(DW_ALPHA, 7), DW_CRIT[3], rtol=1e-13)
+    expected = _dw_table().crit(DW_ALPHA, 8)
+    with pytest.warns(FutureWarning, match="n above max_nobs"):
+        assert_allclose(lf.crit(DW_ALPHA, 8), expected, rtol=1e-13)
+    with pytest.warns(FutureWarning, match="n above max_nobs"):
+        assert_allclose(lf.prob(expected, 8), DW_ALPHA, rtol=1e-13)
+    with pytest.raises(ValueError, match=r"n is above max\(size\)"):
+        lf.crit(0.05, 11)
+    # min_nobs without an asymptotic distribution never ran above min_nobs
+    lf = _dw_table(min_nobs=7, max_nobs=9)
     with pytest.raises(ValueError, match="n is above min_nobs"):
         lf.crit(0.05, 8)
 
 
 @pytest.mark.parametrize("min_nobs, max_nobs", [(8, 7), (10, 4)])
 def test_tabledist_min_nobs_above_max_nobs(min_nobs, max_nobs):
-    # This put the step from the table to the asymptotic critical values at
-    # min_nobs, ignoring max_nobs
+    # only the table up to min_nobs is meaningful, the weight of the
+    # asymptotic critical values was negative above it
     match = rf"min_nobs \({min_nobs}\) > max_nobs \({max_nobs}\)"
-    with pytest.raises(ValueError, match=match):
-        _dw_table(asymptotic=_asymptotic, min_nobs=min_nobs, max_nobs=max_nobs)
+    with pytest.warns(FutureWarning, match=match):
+        lf = _dw_table(
+            asymptotic=_asymptotic, min_nobs=min_nobs, max_nobs=max_nobs
+        )
+    for n in [5, min_nobs]:
+        expected = _dw_table().crit(DW_ALPHA, n)
+        assert_allclose(lf.crit(DW_ALPHA, n), expected, rtol=1e-13)
+    assert_allclose(lf.crit(DW_ALPHA, 11), _asymptotic(11), rtol=1e-13)
+    if min_nobs < 10:
+        with pytest.raises(ValueError, match="there are no critical values"):
+            lf.crit(0.05, min_nobs + 1)
 
 
 def test_tabledist_above_table_without_asymptotic():
@@ -429,10 +450,34 @@ def test_lilliefors_table_dallal_wilkinson():
         assert_allclose(lf.crit([0.1, 0.05, 0.01], n), crit, atol=1e-3)
 
 
+@pytest.mark.parametrize(
+    "dist, nobs, crit",
+    [
+        ("norm", 35, [0.135573, 0.147561, 0.171949]),
+        ("norm", 150, [0.067060, 0.073047, 0.085073]),
+        ("norm", 300, [0.047676, 0.051926, 0.060360]),
+        ("norm", 600, [0.033824, 0.036808, 0.042912]),
+        ("exp", 35, [0.163013, 0.179324, 0.212184]),
+        ("exp", 150, [0.080071, 0.088139, 0.104470]),
+        ("exp", 300, [0.056909, 0.062603, 0.074213]),
+        ("exp", 600, [0.040305, 0.044339, 0.052513]),
+    ],
+)
+def test_lilliefors_table_between_sizes(dist, nobs, crit):
+    # Critical values for alpha = 0.1, 0.05 and 0.01 at sizes that are not in
+    # the table, from 300,000 (nobs=600) to 1,500,000 (nobs=35) simulated
+    # samples. Linear interpolation in nobs was up to 4% too large, which gave
+    # a p-value of about 0.07 at the 5% critical value.
+    alpha = [0.1, 0.05, 0.01]
+    lf = get_lilliefors_table(dist)
+    assert_allclose(lf.crit(alpha, nobs), crit, rtol=4e-3)
+    assert_allclose(lf.prob(crit, nobs), alpha, rtol=0.03)
+
+
 @pytest.mark.parametrize("dist", ["norm", "exp"])
 def test_lilliefors_table_monotone(dist):
     # Both tables decrease in alpha (upper tail probabilities) and, from n = 5
-    # on, in n. Linear interpolation keeps this between the table points, and
+    # on, in n. The interpolation keeps this between the table points, and
     # prob inverts crit.
     lf = get_lilliefors_table(dist)
     alpha = np.linspace(lf.alpha[0], lf.alpha[-1], 101)

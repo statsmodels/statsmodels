@@ -23,6 +23,7 @@ from scipy import stats
 
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
+from statsmodels.nonparametric.bandwidths import bw_silverman
 import statsmodels.regression._tools as reg_tools
 import statsmodels.regression.linear_model as lm
 from statsmodels.robust import norms, scale
@@ -258,6 +259,7 @@ class RLM(base.LikelihoodModel):
         conv="dev",
         start_params=None,
         start_scale=None,
+        jump_density="normal",
     ):
         """
         Fit the model using iteratively reweighted least squares
@@ -308,6 +310,15 @@ class RLM(base.LikelihoodModel):
             fixed at this level for the estimation of the mean parameters.
             during iteration. If not provided, then the initial scale is
             estimated from the OLS residuals
+        jump_density : {"normal", "kernel"}, optional
+            The density of the scaled errors at the cutoffs of `TrimmedMean`,
+            which its covariance needs because its psi function jumps there.
+            "normal" is the standard normal density, and the default. "kernel"
+            is a kernel density estimate from the scaled residuals, which does
+            not assume normal errors but varies more in small samples. All
+            other norms ignore this option.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -436,6 +447,7 @@ class RLM(base.LikelihoodModel):
             self.normalized_cov_params,
             self.scale,
             cov=cov,
+            jump_density=jump_density,
         )
 
         history["iteration"] = iteration
@@ -483,6 +495,18 @@ class RLMResults(base.LikelihoodModelResults):
         ``W_inv = (M.psi_deriv(sresid) exog.T exog)^(-1)``
 
         See the technical documentation for cleaner formulae.
+
+        The psi function of ``TrimmedMean`` jumps at -c and c, and these jumps
+        are not in ``M.psi_deriv``. For this norm, H1, H2 and H3 are multiplied
+        by ``(m / (m - c * (pdf(-c) + pdf(c))))**2``, where ``pdf`` is the
+        density of the scaled errors. It is the standard normal density or a
+        kernel density estimate, see `jump_density` in `RLM.fit`. The
+        covariance is NaN if the denominator is not positive.
+
+        .. versionchanged:: 0.16.0
+
+           The jumps of ``TrimmedMean`` are included. The standard errors were
+           too small, by about 23% at the default ``c=2``.
     bcov_unscaled : ndarray
         The usual p x p covariance matrix with scale set equal to 1.  It
         is then just equivalent to normalized_cov_params.
@@ -543,7 +567,15 @@ class RLMResults(base.LikelihoodModelResults):
     statsmodels.base.model.LikelihoodModelResults
     """
 
-    def __init__(self, model, params, normalized_cov_params, scale, cov="H1"):
+    def __init__(
+        self,
+        model,
+        params,
+        normalized_cov_params,
+        scale,
+        cov="H1",
+        jump_density="normal",
+    ):
         super().__init__(model, params, normalized_cov_params, scale)
         self.model = model
         self.df_model = model.df_model
@@ -552,6 +584,9 @@ class RLMResults(base.LikelihoodModelResults):
         # cov is a public constructor argument (not only reachable through
         # the already-validated RLM.fit), so it needs its own validation
         self.cov = string_like(cov, "cov", options=("h1", "h2", "h3")).upper()
+        self.jump_density = string_like(
+            jump_density, "jump_density", options=("normal", "kernel")
+        )
         # Snapshot the final IRLS weights now, rather than deferring to
         # model.weights, so this result is unaffected by any later fit()
         # call on the same model instance.
@@ -583,18 +618,44 @@ class RLMResults(base.LikelihoodModelResults):
     def bcov_unscaled(self):
         return self.normalized_cov_params
 
+    def _mean_psi_deriv(self):
+        """
+        Mean derivative of psi, including the jumps of psi of TrimmedMean
+
+        NaN if it is not positive.
+        """
+        norm = self.model.M
+        mean = np.mean(norm.psi_deriv(self.sresid))
+        if isinstance(norm, norms.TrimmedMean):
+            # psi falls by c at -c and at c, which psi_deriv does not include
+            cutoffs = np.array([-norm.c, norm.c])
+            if self.jump_density == "normal":
+                density = stats.norm.pdf(cutoffs)
+            else:
+                bw = bw_silverman(self.sresid)
+                z = (cutoffs[:, None] - self.sresid) / bw
+                density = stats.norm.pdf(z).mean(1) / bw
+            mean -= norm.c * density.sum()
+        return mean if mean > 0 else np.nan
+
     @cache_readonly
     def bcov_scaled(self):
         model = self.model
         m = np.mean(model.M.psi_deriv(self.sresid))
         var_psiprime = np.var(model.M.psi_deriv(self.sresid))
         k = 1 + (self.df_model + 1) / self.nobs * var_psiprime / m**2
+        # The expected derivative of psi in the denominator of the covariance
+        # has a term for each jump of psi, which psi_deriv does not have
+        jump_factor = 1.0
+        if isinstance(model.M, norms.TrimmedMean):
+            jump_factor = (m / self._mean_psi_deriv()) ** 2
 
         if self.cov == "H1":
             ss_psi = np.sum(model.M.psi(self.sresid) ** 2)
             s_psi_deriv = np.sum(model.M.psi_deriv(self.sresid))
             return (
-                k**2
+                jump_factor
+                * k**2
                 * (1 / self.df_resid * ss_psi * self.scale**2)
                 / ((1 / self.nobs * s_psi_deriv) ** 2)
                 * model.normalized_cov_params
@@ -607,7 +668,8 @@ class RLMResults(base.LikelihoodModelResults):
             if self.cov == "H2":
                 # These are correct, based on Huber (1973) 8.13
                 return (
-                    k
+                    jump_factor
+                    * k
                     * (1 / self.df_resid)
                     * np.sum(model.M.psi(self.sresid) ** 2)
                     * self.scale**2
@@ -616,7 +678,8 @@ class RLMResults(base.LikelihoodModelResults):
                 )
             else:  # self.cov == "H3"
                 return (
-                    k**-1
+                    jump_factor
+                    * k**-1
                     * 1
                     / self.df_resid
                     * np.sum(model.M.psi(self.sresid) ** 2)
@@ -653,7 +716,8 @@ class RLMResults(base.LikelihoodModelResults):
         ``alpha = 2 * sum(M.psi(sresid)**2) / sum(M.psi_deriv(sresid))``.
         It is NaN if the scale is zero or if the sum of
         ``M.psi_deriv(sresid)`` is not positive, because the penalty is then
-        not defined.
+        not defined. For `TrimmedMean`, the sum includes the jumps of psi, as
+        in the covariance of the parameters, see `jump_density` in `RLM.fit`.
 
         Smaller values are better. RLM does not have a likelihood, so the
         value cannot be compared with the aic of other models.
@@ -696,10 +760,10 @@ class RLMResults(base.LikelihoodModelResults):
         21.44
         """
         norm = self.model.M
-        s_psi_deriv = np.sum(norm.psi_deriv(self.sresid))
-        if self.scale == 0 or s_psi_deriv <= 0:
+        if self.scale == 0:
             return np.nan
-        alpha = 2 * np.sum(norm.psi(self.sresid) ** 2) / s_psi_deriv
+        # NaN if the mean derivative is not positive
+        alpha = 2 * np.mean(norm.psi(self.sresid) ** 2) / self._mean_psi_deriv()
         return 2 * np.sum(norm.rho(self.sresid)) + alpha * (self.df_model + 1)
 
     @cache_readonly
@@ -809,6 +873,11 @@ class RLMResults(base.LikelihoodModelResults):
         >>> res = sm.RLM(data.endog, exog).fit()
         >>> pred = res.get_prediction(exog.iloc[:3])
         >>> frame = pred.summary_frame(alpha=0.05)
+        >>> print(frame.round(3))
+             mean  mean_se  mean_ci_lower  mean_ci_upper
+        0  38.950    1.466         36.076         41.823
+        1  39.078    1.505         36.128         42.027
+        2  32.823    1.116         30.636         35.009
         """
         from statsmodels.base._prediction_inference import (
             PredictionResultsMean,
