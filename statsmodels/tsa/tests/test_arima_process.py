@@ -180,6 +180,15 @@ def test_arma_generate_sample(ar, ma):
     assert_array_almost_equal(rep1, rep2, 13)
 
 
+@pytest.mark.parametrize("burnin", [-1, -20])
+def test_arma_generate_sample_negative_burnin_raises(burnin):
+    rng = np.random.default_rng(0)
+    with pytest.raises(ValueError, match="burnin must be non-negative"):
+        arma_generate_sample(
+            [1, -0.5], [1], 10, distrvs=rng.standard_normal, burnin=burnin
+        )
+
+
 def test_fi():
     # test identity of ma and ar representation of fi lag polynomial
     n = 100
@@ -286,6 +295,12 @@ def test_lpol2index_index2lpol():
     assert_equal(locs, [0, 1, 2])
     ar = index2lpol(coefs, locs)
     assert_equal(process.arcoefs, ar)
+
+
+@pytest.mark.parametrize("index", [[0, -1], [0, 3, -1], [0, 2, 2]])
+def test_index2lpol_invalid_index_raises(index):
+    with pytest.raises(ValueError, match="distinct non-negative lags"):
+        index2lpol(np.arange(1.0, len(index) + 1), index)
 
 
 @pytest.mark.parametrize("form", ["list", "tuple", "series"])
@@ -732,6 +747,12 @@ def test_lpol_sdiff(s):
     assert_allclose(conv[s : len(x)], x[s:] - x[:-s])
 
 
+@pytest.mark.parametrize("s", [0, -1, -12])
+def test_lpol_sdiff_not_positive_raises(s):
+    with pytest.raises(ValueError, match="s must be a positive integer"):
+        lpol_sdiff(s)
+
+
 def test_deconvolve_roundtrip():
     # Polynomial division has an exact answer: if num == den * quot exactly,
     # deconvolve must recover quot exactly with a zero remainder.
@@ -1175,6 +1196,12 @@ def test_ar2arma_start():
     assert_allclose(ar_app, ar_true, rtol=1e-6)
     # atol: the MA coefficient of the process is zero
     assert_allclose(ma_app, [1.0, 0.0], rtol=1e-6, atol=1e-6)
+
+
+@pytest.mark.parametrize("start", [[0.1], [0.1, 0.2, 0.3], [1, 0.1, 1, 0.2]])
+def test_ar2arma_start_wrong_size_raises(start):
+    with pytest.raises(ValueError, match=r"start must have p \+ q - 2 = 2"):
+        ar2arma([1, -0.5, 0.25, 0, 0], 2, 2, n=5, start=start)
 
 
 @pytest.mark.parametrize("form", ["list", "tuple", "series"])
