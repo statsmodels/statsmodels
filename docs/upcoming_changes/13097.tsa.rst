@@ -1,0 +1,3 @@
+- ``arma_acovf`` and ``ArmaProcess.acovf`` returned ``sigma2`` as the variance
+  of a process without AR and MA lags, whatever the leading coefficients
+  ``ar[0]`` and ``ma[0]``. :pr:`13097`
