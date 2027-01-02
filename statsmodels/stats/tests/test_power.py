@@ -874,6 +874,40 @@ def test_ftest_anova_solve_power_k_groups():
     assert_allclose(k_groups, 3.16948069910543, rtol=1e-4)
 
 
+# R 4.6.2, pwr 1.3-0:
+# pwr.chisq.test(w = 0.3, N = 100, df = n_bins - 1, sig.level = 0.05)$power
+@pytest.mark.parametrize(
+    "n_bins, power",
+    [
+        (2, 0.850838768327056),
+        (4, 0.711253599795042),
+        (10, 0.510444180251766),
+        (200, 0.118161583056691),
+    ],
+)
+def test_gof_solve_power_n_bins(n_bins, power):
+    # n_bins is not one of the documented targets and has no start value, the
+    # default start value is used with a warning
+    gof = smp.GofChisquarePower()
+    with pytest.warns(ValueWarning, match="using default start_value for n_bins"):
+        res = gof.solve_power(
+            effect_size=0.3, nobs=100, alpha=0.05, power=power, n_bins=None
+        )
+    # the expanding bracket search stops at its default xtol of 1e-5
+    assert_allclose(res, n_bins, rtol=1e-4)
+
+
+@pytest.mark.parametrize("power", [0.05, 0.01])
+def test_gof_solve_power_n_bins_no_solution(power):
+    # the power is larger than alpha for any number of bins
+    gof = smp.GofChisquarePower()
+    with pytest.warns(ConvergenceWarning), pytest.warns(ValueWarning):
+        res = gof.solve_power(
+            effect_size=0.3, nobs=100, alpha=0.05, power=power, n_bins=None
+        )
+    assert np.isnan(res)
+
+
 class TestFtestPower(CheckPowerMixin):
 
     @classmethod

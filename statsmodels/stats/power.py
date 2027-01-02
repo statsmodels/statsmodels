@@ -1467,6 +1467,12 @@ class Power:
                 # roots can be far below the default xtol of 1e-5 of brentq_expanding
                 "xtol": 1e-18,
             }
+        for key in ["n_bins"]:
+            # n_bins below 1 raises a ValueError in chisquare_power, so the
+            # search for the bracket has to start above it. max_it limits it
+            # to about 5e7 bins: a power at or below alpha has no solution,
+            # and the power computed for many more bins is not accurate
+            self.start_bqexp[key] = {"low": 1 + 1e-8, "start_upp": 50.0, "max_it": 6}
 
     def power(self, *args, **kwds):
         """
