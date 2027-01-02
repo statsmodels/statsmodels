@@ -2006,6 +2006,10 @@ def ttost_paired(x1, x2, low, upp, transform=None, weights=None):
        a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
        released.
 
+       A 1-d sample is paired row by row with each column of a 2-d sample, for
+       example a Series and a DataFrame with one column. The two were broadcast to
+       a square array of differences, which gave one p-value for each observation.
+
     Parameters
     ----------
     x1 : array_like
@@ -2055,6 +2059,12 @@ def ttost_paired(x1, x2, low, upp, transform=None, weights=None):
     # precision. The data are used as arrays, as the pairs are matched: pandas
     # would align a default index with labels in x1 - x2
     x1, x2 = np.asarray(_to_float(x1)), np.asarray(_to_float(x2))
+    # a 1-d sample is paired by row with each column of a 2-d sample, x1 - x2
+    # would broadcast a column and a 1-d sample to (nobs, nobs)
+    if x1.ndim == 1 and x2.ndim == 2:
+        x1 = x1[:, None]
+    elif x2.ndim == 1 and x1.ndim == 2:
+        x2 = x2[:, None]
     if transform:
         if transform is np.log:
             # avoid hstack in special case

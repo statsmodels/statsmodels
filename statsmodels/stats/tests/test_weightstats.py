@@ -2029,3 +2029,43 @@ def test_quantile_probs_rounding_below_zero_deprecated(return_pandas):
         res = d.quantile(-1e-10, return_pandas=return_pandas)
     assert_allclose(res, d.quantile(0, return_pandas=return_pandas), rtol=1e-15)
     assert_allclose(res, [1.5], rtol=1e-15)
+
+
+@pytest.mark.parametrize("transform", [None, np.log, lambda x: x])
+@pytest.mark.parametrize("first", [True, False])
+@pytest.mark.parametrize("pandas", [True, False])
+def test_ttost_paired_column_and_1d(pandas, first, transform):
+    # a column and a 1-d sample gave one p-value for each observation
+    x = np.array([5.1, 4.8, 6.0, 5.5, 5.9, 4.7])
+    y = np.array([[4.9, 5.0, 5.6, 5.1, 6.1, 4.5], [5.4, 4.6, 5.8, 5.0, 5.7, 4.9]]).T
+    one_d, two_d = x, y
+    if pandas:
+        one_d = pd.Series(x, name="before")
+        two_d = pd.DataFrame(y, columns=["after", "later"])
+    low, upp = (0.8, 1.25) if transform is np.log else (-0.5, 0.5)
+    # a function other than np.log is applied to the stacked samples, which
+    # needs the same number of columns in both
+    for ncolumns in [1] if transform not in (None, np.log) else [1, 2]:
+        cols = two_d.iloc[:, :ncolumns] if pandas else two_d[:, :ncolumns]
+        args = (one_d, cols) if first else (cols, one_d)
+        pvalue, res1, res2 = ttost_paired(*args, low, upp, transform=transform)
+        for j in range(ncolumns):
+            pair = (x, y[:, j]) if first else (y[:, j], x)
+            expected = ttost_paired(*pair, low, upp, transform=transform)
+            assert_allclose(pvalue[j], expected[0], rtol=1e-12)
+            assert_allclose(res1[0][j], expected[1][0], rtol=1e-12)
+            assert_allclose(res2[0][j], expected[2][0], rtol=1e-12)
+        assert pvalue.shape == (ncolumns,)
+
+
+@pytest.mark.parametrize(
+    "column, expected", [(0, 0.0108942114028716), (1, 0.0107036165076333)]
+)
+def test_ttost_paired_column_reference(column, expected):
+    # expected: the larger p-value of the two one-sided paired tests of R 4.6.2,
+    # t.test(x - y, mu=-0.5, alternative="greater") and
+    # t.test(x - y, mu=0.5, alternative="less")
+    x = np.array([5.1, 4.8, 6.0, 5.5, 5.9, 4.7])
+    y = np.array([[4.9, 5.0, 5.6, 5.1, 6.1, 4.5], [5.4, 4.6, 5.8, 5.0, 5.7, 4.9]]).T
+    pvalue = ttost_paired(x, y[:, [column]], -0.5, 0.5)[0]
+    assert_allclose(pvalue, [expected], rtol=1e-12)
