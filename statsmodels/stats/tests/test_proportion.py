@@ -3003,6 +3003,31 @@ def test_proportion_confint_one_sided_boundaries(method):
 @pytest.mark.parametrize(
     "count, nobs, alpha",
     [
+        (1, 5, 1e-12),
+        (1, 1000, 1e-10),
+        (1, 10**6, 0.001),
+        (1, 10**6, 0.01),
+        (2, 10**6, 0.001),
+        (2, 10**7, 1e-5),
+        # below the machine precision
+        (1, 10**6, 1e-10),
+    ],
+)
+def test_proportion_confint_binom_test_lower_limit_near_zero(count, nobs, alpha):
+    # Near 0, the p-value of binomtest is P(K >= count), because fewer than
+    # count successes are more likely. The lower limit is then the one-sided
+    # Clopper-Pearson limit. The default tolerance of the root finding was
+    # large compared with it.
+    low = proportion_confint(count, nobs, alpha=alpha, method="binom_test")[0]
+    assert_allclose(low, stats.beta.ppf(alpha, count, nobs - count + 1), rtol=1e-9)
+    # by symmetry, the upper limit of nobs - count
+    upp = proportion_confint(nobs - count, nobs, alpha=alpha, method="binom_test")[1]
+    assert_allclose(1 - upp, low, rtol=1e-7, atol=1e-15)
+
+
+@pytest.mark.parametrize(
+    "count, nobs, alpha",
+    [
         (12, 40, 0.33019394),
         (28, 40, 0.33019394),
         (2, 35, 2.73322e-05),

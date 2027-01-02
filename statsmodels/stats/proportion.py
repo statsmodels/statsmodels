@@ -71,7 +71,7 @@ def _bound_proportion_confint(
     func: Callable[[float], float], qi: float, lower: bool = True
 ) -> float:
     """
-    Try hard to find a bound different from eps/1 - eps in proportion_confint
+    Try hard to find a bound different from 0/1 - eps in proportion_confint
 
     Parameters
     ----------
@@ -87,7 +87,7 @@ def _bound_proportion_confint(
     float
         The coarse bound
     """
-    default = FLOAT_INFO.eps if lower else 1.0 - FLOAT_INFO.eps
+    default = 0.0 if lower else 1.0 - FLOAT_INFO.eps
 
     def step(v):
         return v / 8 if lower else v + (1.0 - v) / 8
@@ -348,6 +348,14 @@ def proportion_confint(
     contained in [0, 1] mathematically, but floating point error could
     otherwise produce bounds slightly outside of it.
 
+    .. versionchanged:: 0.16.0
+
+       The lower limit of the "binom_test" interval, and so the upper limit for
+       ``count > nobs / 2``, is computed to full relative precision. A limit
+       close to 0 lost digits, for example 0.05% of it for ``count=1``,
+       ``nobs=10**6`` and ``alpha=0.001``, and a limit below the machine
+       precision raised a ``ValueError``.
+
     Method "binom_test" directly inverts the binomial test in scipy.stats,
     which has discrete steps. The two-sided p-value is not monotone in the
     proportion, so that the set of proportions that the test does not reject
@@ -496,14 +504,22 @@ def proportion_confint(
                 ci_low.flat[index] = 0.0
             else:
                 lower_bnd = _bound_proportion_confint(func, _q, lower=True)
-                val, _z = optimize.brentq(func, lower_bnd, _q, full_output=True)
+                # the default xtol of brentq is large for a limit near 0
+                val = optimize.brentq(
+                    func,
+                    lower_bnd,
+                    _q,
+                    xtol=FLOAT_INFO.tiny,
+                    rtol=4 * FLOAT_INFO.eps,
+                    maxiter=1000,
+                )
                 if func(val) > 0:
                     power = 10
                     new_lb = val - (val - lower_bnd) / 2**power
                     while func(new_lb) > 0 and power >= 0:
                         power -= 1
                         new_lb = val - (val - lower_bnd) / 2**power
-                    val, _ = _bisection_search_conservative(func, new_lb, _q)
+                    val, _ = _bisection_search_conservative(func, new_lb, val)
                 ci_low.flat[index] = val
             if c_work == n:
                 ci_upp.flat[index] = 1.0
