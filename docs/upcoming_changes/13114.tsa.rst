@@ -1,0 +1,3 @@
+- ``add_lag`` with a negative ``col`` or ``insert`` that is out of range, and
+  ``lagmat2ds`` with a negative ``maxlag0``, ``maxlagex`` or ``dropex``,
+  returned wrong or repeated columns. They now raise. :pr:`13114`
