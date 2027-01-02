@@ -806,6 +806,21 @@ def test_exog_effects(columns):
         assert_allclose(estimates[name][0], effects[name], rtol=0.1)
 
 
+@pytest.mark.parametrize("name", ["my a", "a,c", "1a", "a(1)"])
+def test_exog_name_quoted(name):
+    # X-13 splits an unquoted name at blanks and commas. With a long enough
+    # exog the values were then read as those of more regressors
+    exog = _exog_pulses(300)
+    endog = gdp + 1000.0 * exog["a"].to_numpy()[: gdp.shape[0]]
+    expected = x13_arima_analysis(endog, exog=exog, log=False, outlier=False)
+
+    res = x13_arima_analysis(
+        endog, exog=exog.rename(columns={"a": name}), log=False, outlier=False
+    )
+
+    assert_allclose(res.seasadj.to_numpy(), expected.seasadj.to_numpy(), rtol=1e-12)
+
+
 def test_exog_must_cover_forecasts():
     exog = _exog_pulses(0)["a"]
     with pytest.raises(X13Error, match="regression variables end date"):

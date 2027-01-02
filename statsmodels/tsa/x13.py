@@ -241,6 +241,15 @@ def _make_automdl_options(maxorder, maxdiff, diff):
     return options
 
 
+def _quote_var_name(name):
+    # X12/X13 splits an unquoted name at blanks and commas and rejects many
+    # other characters. Names that are not str are replaced by the caller
+    if not isinstance(name, str) or re.fullmatch(r"[^\W\d][\w.\-]*", name):
+        return name
+    quote = "'" if '"' in name else '"'
+    return f"{quote}{name}{quote}"
+
+
 def _make_var_names(exog):
     # A DataFrame with a column called "name" also has a name attribute
     if hasattr(exog, "columns"):
@@ -250,7 +259,7 @@ def _make_var_names(exog):
     else:
         raise ValueError("exog is not a Series or DataFrame or is unnamed.")
     try:
-        var_names = " ".join(var_names)
+        var_names = " ".join(map(_quote_var_name, var_names))
     except TypeError:  # cannot have names that are numbers, pandas default
         from statsmodels.base.data import _make_exog_names
 
@@ -609,6 +618,11 @@ def x13_arima_analysis(
            The columns of a DataFrame that has a column called "name" are
            used as the names of the variables. They used to be replaced by
            x1, x2, ...
+
+        .. versionchanged:: 0.16.0
+
+           A name with a blank, a comma or another special character is
+           quoted. X12/X13 read it as several names or raised an error.
     log : bool or None, optional
         If None, it is automatically determined whether to log the series or
         not. If False, logs are not taken. If True, logs are taken.
