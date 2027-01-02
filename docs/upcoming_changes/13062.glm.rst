@@ -1,0 +1,5 @@
+- A :class:`~statsmodels.genmod.generalized_linear_model.GLM` with a log link
+  no longer fails when a fitted mean is below machine epsilon. The variance in
+  the IRLS weights, the score and the Hessian is now that of the same clipped
+  mean as the derivative of the link. Poisson, Gamma, Tweedie and inverse
+  Gaussian fits could be wrong while reporting convergence. :pr:`13062`
