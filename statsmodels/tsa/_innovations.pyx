@@ -30,6 +30,11 @@ def innovations_algo(acov, nobs=None, rtol=None):
         stopping condition is met, the remaining values in theta and sigma2
         are forward filled using the value of the final iteration.
 
+        .. versionchanged:: 0.16.0
+
+           With ``rtol=0`` the algorithm never stops early. Before, it could
+           stop after a rounding error in ``sigma2``.
+
     Returns
     -------
     theta : ndarray
@@ -92,7 +97,7 @@ def innovations_algo(acov, nobs=None, rtol=None):
         for j in range(max(i - max_lag, 0), i):
             v[i] -= theta[i, i - j] ** 2 * v[j]
         # Break if v has converged
-        if i >= 10:
+        if _rtol > 0 and i >= 10:
             if v[i - 10] - v[i] < v[0] * _rtol:
                 # Forward fill all remaining values
                 v[i + 1:] = v[i]
