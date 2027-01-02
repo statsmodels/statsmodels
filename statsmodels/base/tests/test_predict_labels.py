@@ -177,7 +177,8 @@ def test_mnlogit_formula(kind):
     index = INDEX if kind == "frame" else pd.RangeIndex(NOBS)
     with option_context(OPTION, True):
         labelled = no_future_warning(res.predict)
-    assert_index_equal(labelled.index, index)
+    # the positions of a dict are int32 on 32-bit platforms, Pyodide
+    assert_index_equal(labelled.index, index, exact=kind == "frame")
     assert list(labelled.columns) == [0, 1, 2]
     with pytest.warns(FutureWarning, match=MATCH) as record:
         predicted = res.predict()
