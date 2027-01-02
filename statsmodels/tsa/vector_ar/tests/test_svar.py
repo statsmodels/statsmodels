@@ -731,6 +731,58 @@ def test_svar_rank_condition():
         SVAR(y, svar_type="AB", A=A, B=B).fit(maxlags=1)
 
 
+# The B models that SVAR_ident of gretl's SVAR addon does not identify, among
+# the 42 with a free diagonal and up to three more free entries in B, see
+# results/results_svar_identified.inp. free has a 1 for the entries that are
+# estimated, in the order of _OFF_DIAGONAL
+_NOT_IDENTIFIED_B = (
+    "101000 010010 101010 011010 010110 101001 000101 100101 010101".split()
+)
+_OFF_DIAGONAL = [(1, 0), (2, 0), (0, 1), (2, 1), (0, 2), (1, 2)]
+
+
+@pytest.mark.parametrize(
+    "free", [f"{i:06b}" for i in range(64) if f"{i:06b}".count("1") <= 3]
+)
+def test_svar_identified_gretl(free):
+    # With 0.1 for every start value, B was singular or the Jacobian lost
+    # rank, so that identified models raised
+    data = 100 * _macro_data()
+    B = np.diag(["E", "E", "E"]).astype("U1")
+    B[B == ""] = "0"
+    for value, position in zip(free, _OFF_DIAGONAL, strict=True):
+        if value == "1":
+            B[position] = "E"
+    model = SVAR(data, svar_type="B", B=B)
+    if free in _NOT_IDENTIFIED_B:
+        with pytest.raises(ValueError, match="Rank condition not met"):
+            model.fit(maxlags=2)
+        return
+    res = model.fit(maxlags=2)
+    assert model.mle_retvals["converged"]
+    # the same maximum as from start values that are all different
+    guess = np.linspace(1, 0.3, int(model.B_mask.sum()))
+    other = model.fit(maxlags=2, B_guess=guess)
+    assert_allclose(
+        model.loglike(res.B[model.B_mask]),
+        model.loglike(other.B[model.B_mask]),
+        rtol=1e-8,
+    )
+
+
+def test_svar_default_start_values():
+    # Start values are only changed where 0.1 for every parameter cannot be
+    # used
+    model = SVAR(100 * _macro_data(), svar_type="AB", A=_UNIT_LOWER, B=_DIAG)
+    assert_equal(model._get_init_params(None, None), np.full(6, 0.1))
+    B = np.array([["E", "E", "0"], ["E", "E", "0"], ["E", "0", "E"]])
+    model = SVAR(100 * _macro_data(), svar_type="B", B=B)
+    assert_equal(model._get_init_params(None, None), [1, 0.1, 0.1, 1, 0.1, 1])
+    res = model.fit(maxlags=2)
+    # this model reproduces sigma_u, to the tolerance of the optimizer
+    assert_allclose(res.B @ res.B.T, res.sigma_u, rtol=1e-4, atol=1e-4)
+
+
 def test_svar_override(capsys):
     data = _macro_data()
     res = SVAR(data, svar_type="AB", A=_UNIT_LOWER, B=_DIAG).fit(maxlags=3)

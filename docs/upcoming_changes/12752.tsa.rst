@@ -1,0 +1,4 @@
+- ``SVAR.fit`` raised "Rank condition not met" for identified models whose
+  Jacobian or ``B`` matrix loses rank at the default start values, for example
+  with two equal rows of ``B``. The condition is now checked at other values,
+  and these models are started with 1 on the diagonal. :pr:`12752`
