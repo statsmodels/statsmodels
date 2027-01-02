@@ -160,12 +160,17 @@ weights : array_like, optional
 
 window_weight_parameters = """\
 window_weights : array_like, optional
-    A 1d array of length ``window`` with positive weights by position in the
-    window, the oldest observation first. They are multiplied by ``weights``
-    when both are given. An observation keeps the weight of its position
-    when others in the window are missing, and in the expanding part the
-    last weights are used. With window_weights, ``fit`` estimates each
-    window from its own data, which is slower, and ``reset`` has no effect.
+    A 1d array of length ``window`` with weights by position in the window,
+    the oldest observation first. The weights must be non-negative, and at
+    least one must be positive. They are multiplied by ``weights`` when both
+    are given. An observation whose window weight is zero, as at the ends of
+    a Hann window, is not used in that window: it does not count towards
+    ``nobs``, ``df_resid`` or ``min_nobs``, and a window with fewer than
+    ``min_nobs`` observations with a positive weight is not estimated. An
+    observation keeps the weight of its position when others in the window
+    are missing, and in the expanding part the last weights are used. With
+    window_weights, ``fit`` estimates each window from its own data, which is
+    slower, and ``reset`` has no effect.
 
     .. versionadded:: 0.16.0
 """
@@ -322,10 +327,14 @@ class RollingWLS:
             shape=(self._window,),
             allow_complex=False,
         )
-        if window_weights is not None and not np.all(
-            np.isfinite(window_weights) & (window_weights > 0)
+        if window_weights is not None and not (
+            np.all(np.isfinite(window_weights) & (window_weights >= 0))
+            and np.any(window_weights > 0)
         ):
-            raise ValueError("window_weights must be positive and finite")
+            raise ValueError(
+                "window_weights must be non-negative and finite, with at least "
+                "one positive value"
+            )
         self._window_weights = window_weights
 
         min_nobs = int_like(
@@ -382,6 +391,7 @@ class RollingWLS:
         wy = self._wy[loc]
         wx = self._wx[loc]
         weights = self._weights[loc]
+        missing = self._is_nan[loc]
         if self._window_weights is not None:
             # The newest observation has the last weight
             window_weights = self._window_weights[-y.shape[0] :]
@@ -389,7 +399,8 @@ class RollingWLS:
             wy = w12 * wy
             wx = w12[:, None] * wx
             weights = window_weights * weights
-        missing = self._is_nan[loc]
+            # Observations with window weight zero are left out as missing ones
+            missing = missing | (window_weights == 0)
         not_missing = ~missing
         if np.any(missing):
             y = y[not_missing]
@@ -476,8 +487,8 @@ class RollingWLS:
             so that every window has ``window`` rows. Missing observations are
             set to 0 so that they do not contribute to any window.
         nobs : ndarray
-            Number of non-missing observations in the window ending at each
-            observation.
+            Number of non-missing observations with a non-zero window weight in
+            the window ending at each observation.
         """
         nobs, k = self._x.shape
         pad = self._window - 1
@@ -485,6 +496,11 @@ class RollingWLS:
         z = np.zeros((pad + nobs, k + 1))
         z[pad:, :k] = np.where(valid[:, None], self._wx, 0.0)
         z[pad:, k] = np.where(valid, self._wy, 0.0)
+        if self._window_weights is not None:
+            positive = self._window_weights > 0
+            # Reversed since convolve runs the weights from newest to oldest
+            count = np.convolve(valid.astype(int), positive[::-1].astype(int))
+            return z, count[:nobs]
         count = np.zeros(pad + nobs + 1, dtype=int)
         np.cumsum(valid, out=count[pad + 1 :])
         return z, count[self._window :] - count[:nobs]
@@ -615,16 +631,21 @@ class RollingWLS:
             used = np.zeros(aux.shape[0], dtype=bool)
             used[pad:] = valid
             usedv = sliding_window_view(used, w)
+            # Observations with window weight zero do not enter the llf
+            positive = window_weights > 0
+            log_window_weights = np.log(np.where(positive, window_weights, 1.0))
         size = max(1, _BATCH_SIZE // ((k + 1) * w))
         for start in range(0, wins.shape[0], size):
             sel = wins[start : start + size]
             zw = zv[sel]
             y, weights, log_weights = av[sel].transpose(1, 0, 2)
-            log_weights = np.sum(log_weights, axis=1)
             if window_weights is not None:
                 zw *= np.sqrt(window_weights)
                 weights = weights * window_weights
-                log_weights += usedv[sel] @ np.log(window_weights)
+                log_weights = np.where(positive, log_weights, 0.0)
+            log_weights = np.sum(log_weights, axis=1)
+            if window_weights is not None:
+                log_weights += usedv[sel] @ log_window_weights
             wx = zw[:, :k]
             wy = zw[:, k]
             wresid = wy - (store.params[sel, None, :] @ wx)[:, 0]
