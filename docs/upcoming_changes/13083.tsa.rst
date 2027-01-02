@@ -1,0 +1,3 @@
+- ``rsquared`` and ``ess`` of ``AutoReg`` and ``ARDL`` without a constant, with
+  ``deterministic`` or collinear ``exog``, use uncentered sums of squares, as
+  ``OLS`` does. :pr:`13083`
