@@ -944,6 +944,34 @@ def test_apply_fixed_without_fixed_in_model():
         res.apply(y, x, fixed=fixed)
 
 
+@pytest.mark.parametrize("refit", [False, True])
+@pytest.mark.parametrize("use_pandas", [True, False])
+@pytest.mark.parametrize("model", [ARDL, UECM])
+def test_append_fixed(model, use_pandas, refit):
+    # Appended results are those of a model of all of the data
+    y, x, fixed = _fixed_data(use_pandas)
+    res = model(y[:50], 1, x[:50], 1, fixed=fixed[:50]).fit()
+    full = model(y, 1, x, 1, fixed=fixed)
+    expected = full.fit().params if refit else res.params
+    appended = res.append(y[50:], x[50:], fixed=fixed[50:], refit=refit)
+    assert type(appended.model) is model
+    assert_allclose(appended.params, expected, rtol=1e-10)
+    assert_allclose(appended.fittedvalues, full.predict(expected)[1:], rtol=1e-10)
+
+
+def test_append_fixed_columns_and_errors():
+    y, x, fixed = _fixed_data(True)
+    res = ARDL(y[:50], 1, x[:50], 1, fixed=fixed[:50]).fit()
+    assert_allclose(
+        res.append(y[50:], x[50:], fixed=fixed[50:][["w", "z"]]).fittedvalues,
+        res.append(y[50:], x[50:], fixed=fixed[50:]).fittedvalues,
+        rtol=1e-12,
+    )
+    res = ARDL(y[:50], 1, x[:50], 1).fit()
+    with pytest.raises(ValueError, match="fixed must be None"):
+        res.append(y[50:], x[50:], fixed=fixed[50:])
+
+
 @pytest.mark.parametrize("model", [ARDL, UECM])
 def test_fixed_columns_selected_by_name(model):
     # A DataFrame fixed with the columns in another order was used by position

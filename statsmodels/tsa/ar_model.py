@@ -2137,6 +2137,47 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
 
         return AutoRegResultsWrapper(res)
 
+    def _concat_new(self, orig, new, name):
+        """
+        Append new pandas observations to those of the model
+        """
+        from statsmodels.tsa.statespace.mlemodel import _check_index
+
+        typ = type(orig)
+        if not isinstance(new, typ):
+            raise TypeError(
+                f"{name} must have the same type as the {name} used to "
+                f"originally create the model ({typ.__name__})."
+            )
+        start = len(orig)
+        end = start + len(new) - 1
+        _, _, _, append_ix = self.model._get_prediction_index(start, end)
+        _check_index(append_ix, new, title=name)
+        return pd.concat([orig, new], axis=0)
+
+    def _append_data(self, endog, exog):
+        """
+        The endog and exog of the model with new observations appended
+        """
+        existing = self.model
+        no_exog = existing.exog is None
+        if no_exog != (exog is None):
+            if no_exog:
+                err = "Original model does not contain exog data but exog data passed"
+            else:
+                err = "Original model has exog data but not exog data passed"
+            raise ValueError(err)
+        if isinstance(existing.data.orig_endog, (pd.Series, pd.DataFrame)):
+            endog = self._concat_new(existing.data.orig_endog, endog, "endog")
+        else:
+            endog = np.concatenate([existing.endog, np.asarray(endog)])
+        if isinstance(existing.data.orig_exog, (pd.Series, pd.DataFrame)):
+            exog = self._concat_new(existing.data.orig_exog, exog, "exog")
+        elif exog is not None:
+            new = array_like(exog, "exog", ndim=2, dtype=np.floating)
+            exog = np.concatenate([existing.exog, new])
+        return endog, exog
+
     def append(self, endog, exog=None, refit=False, fit_kwargs=None):
         """
         Append observations to the ones used to fit the model
@@ -2216,44 +2257,7 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         Freq: Y-DEC, dtype: float64
         """
 
-        def _check(orig, new, name, use_pandas=True):
-            from statsmodels.tsa.statespace.mlemodel import _check_index
-
-            typ = type(orig)
-            if not isinstance(new, typ):
-                raise TypeError(
-                    f"{name} must have the same type as the {name} used to "
-                    f"originally create the model ({typ.__name__})."
-                )
-            if not use_pandas:
-                return np.concatenate([orig, new])
-            start = len(orig)
-            end = start + len(new) - 1
-            _, _, _, append_ix = self.model._get_prediction_index(start, end)
-            _check_index(append_ix, new, title=name)
-            return pd.concat([orig, new], axis=0)
-
-        existing = self.model
-        no_exog = existing.exog is None
-        if no_exog != (exog is None):
-            if no_exog:
-                err = "Original model does not contain exog data but exog data passed"
-            else:
-                err = "Original model has exog data but not exog data passed"
-            raise ValueError(err)
-        if isinstance(existing.data.orig_endog, (pd.Series, pd.DataFrame)):
-            endog = _check(existing.data.orig_endog, endog, "endog")
-        else:
-            endog = _check(existing.endog, np.asarray(endog), "endog", use_pandas=False)
-        if isinstance(existing.data.orig_exog, (pd.Series, pd.DataFrame)):
-            exog = _check(existing.data.orig_exog, exog, "exog")
-        elif exog is not None:
-            exog = _check(
-                existing.exog,
-                array_like(exog, "exog", ndim=2, dtype=np.floating),
-                "endog",
-                use_pandas=False,
-            )
+        endog, exog = self._append_data(endog, exog)
         return self.apply(endog, exog, refit=refit, fit_kwargs=fit_kwargs)
 
 

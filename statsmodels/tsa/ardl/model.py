@@ -1380,6 +1380,69 @@ class ARDLResults(AutoRegResults):
             start=start, end=end, dynamic=False, exog_oos=exog, fixed_oos=fixed
         )
 
+    def append(
+        self, endog, exog=None, refit=False, fit_kwargs=None, *, fixed=None
+    ):
+        """
+        Append observations to the ones used to fit the model
+
+        Creates a new result object using the current fitted parameters
+        where additional observations are appended to the data used
+        to fit the model. The new results can then be used for
+        analysis or forecasting.
+
+        Parameters
+        ----------
+        endog : array_like
+            New observations from the modeled time-series process.
+        exog : array_like, optional
+            New observations of exogenous regressors, if applicable.
+        refit : bool, optional
+            Whether to re-fit the parameters, using the new dataset.
+            Default is False (so parameters from the current results object
+            are used to create the new results object).
+        fit_kwargs : dict, optional
+            Keyword arguments to pass to `fit` (if `refit=True`).
+        fixed : array_like, optional
+            New observations of the fixed regressors, in the same format as
+            the fixed of the model. Required if the model has fixed
+            regressors.
+
+            .. versionadded:: 0.16.0
+
+        Returns
+        -------
+        ARDLResults
+            Updated results object containing results for the new dataset.
+
+        See Also
+        --------
+        ARDLResults.apply
+        statsmodels.tsa.ar_model.AutoRegResults.append
+
+        Notes
+        -----
+        The endog, exog and fixed arguments to this method must be formatted
+        in the same way (e.g., Pandas Series versus Numpy array) as were the
+        arrays passed to the original model. They should consist of new
+        observations that occurred directly after the last observation of the
+        model. For any other kind of dataset, see the apply method.
+        """
+        model = self.model
+        endog, exog = self._append_data(endog, exog)
+        # apply raises if fixed does not match the model
+        if fixed is not None and model._fixed.shape[1]:
+            orig_fixed = model.data.orig_fixed
+            if isinstance(orig_fixed, pd.DataFrame):
+                fixed = _order_fixed_columns(fixed, orig_fixed)
+                fixed = self._concat_new(orig_fixed, fixed, "fixed")
+            else:
+                new = array_like(fixed, "fixed", ndim=2, maxdim=2)
+                fixed = np.concatenate([model._fixed, new])
+        return self.apply(
+            endog, exog, fixed=fixed, refit=refit, fit_kwargs=fit_kwargs
+        )
+
     def apply(
         self,
         endog,
