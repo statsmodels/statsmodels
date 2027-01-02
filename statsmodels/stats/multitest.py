@@ -130,7 +130,8 @@ def multipletests(
         Maximum number of iterations for two-stage fdr, `fdr_tsbh` and
         `fdr_tsbky`. It is ignored by all other methods.
         maxiter=1 (default) corresponds to the two stage method.
-        maxiter=-1 corresponds to full iterations which is maxiter=len(pvals).
+        maxiter=-1 or None corresponds to full iterations which is
+        maxiter=len(pvals).
         maxiter=0 uses only a single stage fdr correction using a 'bh' or 'bky'
         prior fraction of assumed true hypotheses.
     is_sorted : bool, optional
@@ -728,12 +729,16 @@ def fdrcorrection_twostage(
 
         * 'bky' - implements the procedure in Definition 6 of Benjamini, Krieger
            and Yekutieli 2006
-        * 'bh' - the two stage method of Benjamini and Hochberg
+        * 'bh' - the two stage method of Benjamini and Hochberg. The first
+           stage is run at `alpha`. R's ``multtest`` (``proc="TSBH"``) runs it
+           at ``alpha / (1 + alpha)``, and can estimate more true null
+           hypotheses.
 
     maxiter : int or bool, optional
         Maximum number of iterations.
         maxiter=1 (default) corresponds to the two stage method.
-        maxiter=-1 corresponds to full iterations which is maxiter=len(pvals).
+        maxiter=-1 or None corresponds to full iterations which is
+        maxiter=len(pvals).
         maxiter=0 uses only a single stage fdr correction using a 'bh' or 'bky'
         prior fraction of assumed true hypotheses.
         Boolean maxiter is allowed for backwards compatibility with the
@@ -900,8 +905,9 @@ def local_fdr(zscores, null_proportion=1.0, null_pdf=None, deg=7, nbins=30, alph
         The maximum exponent in the polynomial expansion of the
         density of non-null Z-scores
     nbins : int, optional
-        The number of bins for estimating the marginal density
-        of Z-scores.
+        The number of equally spaced bin edges between the smallest and the
+        largest Z-score. The marginal density of the Z-scores is estimated
+        from the ``nbins - 1`` bins.
     alpha : float, optional
         Use Poisson ridge regression with parameter alpha to estimate
         the density of non-null Z-scores.
