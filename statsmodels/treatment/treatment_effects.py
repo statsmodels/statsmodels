@@ -39,6 +39,7 @@ from scipy.linalg import block_diag
 
 from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.gmm import GMM
+from statsmodels.genmod import families
 from statsmodels.regression.linear_model import WLS
 from statsmodels.stats.contrast import ContrastResults
 from statsmodels.tools._decorators import _returns_python_scalars
@@ -69,6 +70,38 @@ def _mom_olsex(params, model):
     resid = model.endog - fitted
     mom = resid[:, None] * exog
     return mom
+
+
+def _dropped_init_kwds(model):
+    """
+    Settings of a model that are lost when it is refit from endog and exog
+
+    Parameters
+    ----------
+    model : instance of a model class
+        The outcome model.
+
+    Returns
+    -------
+    list of str
+        Names of the keyword arguments that change the fit and that
+        ``model.__class__(endog, exog)`` does not have.
+    """
+    kwds = model._get_init_kwds()
+    names = [
+        name for name in ["offset", "exposure", "sigma"] if kwds.get(name) is not None
+    ]
+    for name in ["freq_weights", "var_weights", "weights"]:
+        value = kwds.get(name)
+        if value is not None and not np.all(np.asarray(value) == 1):
+            names.append(name)
+    family = kwds.get("family")
+    if family is not None and not (
+        isinstance(family, families.Gaussian)
+        and isinstance(family.link, families.links.Identity)
+    ):
+        names.insert(0, "family")
+    return names
 
 
 @_returns_python_scalars
@@ -650,6 +683,17 @@ class TreatmentEffect:
     Other outcome models, like Logit and Poisson, will become available in
     future.
 
+    The outcome model is refit on each treatment group from its ``endog`` and
+    ``exog`` only.
+
+    .. versionchanged:: 0.16.0
+
+       ``ra``, ``aipw``, ``aipw_wls`` and ``ipw_ra`` raise a ValueError if the
+       refit would lose a setting of the outcome model: a GLM family other
+       than Gaussian with the identity link, ``offset``, ``exposure``, weights
+       or ``sigma``. Before, the setting was ignored, so that, for example, a
+       GLM with the Binomial family gave the estimates of a linear model.
+
     See `Treatment Effect notebook
     <../examples/notebooks/generated/treatment_effect.html>`__
     for an overview.
@@ -726,6 +770,16 @@ class TreatmentEffect:
             raise ValueError(
                 "treatment must be coded 1 for treated and 0 for untreated "
                 "observations (or True and False)"
+            )
+
+    def _check_outcome_model(self):
+        """Raise if the fits by treatment group do not use the outcome model."""
+        names = _dropped_init_kwds(self.model_pool)
+        if names:
+            raise ValueError(
+                "The outcome model is refit on each treatment group from its "
+                f"endog and exog only, which drops its {', '.join(names)}. Use "
+                "a model without these, for example OLS."
             )
 
     def _diagnostic_sample(self):
@@ -1006,6 +1060,7 @@ class TreatmentEffect:
         --------
         TreatmentEffectResults
         """
+        self._check_outcome_model()
         # need indicator for reordered observations, treated are last.
         # The count is an integer also for a float treatment indicator.
         tind = np.zeros(len(self.treatment))
@@ -1067,6 +1122,7 @@ class TreatmentEffect:
         TreatmentEffectResults
         """
         self._check_treatment_codes()
+        self._check_outcome_model()
         effect_group = _standardize_effect_group(effect_group)
         prob = self.prob_select
         tind = self.treatment
@@ -1116,6 +1172,7 @@ class TreatmentEffect:
         TreatmentEffectResults
         """
         self._check_treatment_codes()
+        self._check_outcome_model()
         effect_group = _standardize_effect_group(effect_group)
         prob = self.prob_select
 
@@ -1180,6 +1237,7 @@ class TreatmentEffect:
         --------
         TreatmentEffectResults
         """
+        self._check_outcome_model()
         treat_mask = self.treat_mask
         endog = self.model_pool.endog
         exog = self.model_pool.exog

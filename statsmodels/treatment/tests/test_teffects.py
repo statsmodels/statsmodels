@@ -12,8 +12,10 @@ import pandas as pd
 import pytest
 
 from statsmodels._options import option_context
-from statsmodels.discrete.discrete_model import Logit, Probit
-from statsmodels.regression.linear_model import OLS
+from statsmodels.discrete.discrete_model import Logit, Poisson, Probit
+from statsmodels.genmod import families
+from statsmodels.genmod.generalized_linear_model import GLM
+from statsmodels.regression.linear_model import GLS, OLS, WLS
 from statsmodels.treatment.treatment_effects import (
     TreatmentEffect,
     _aipw_pom_terms,
@@ -715,3 +717,63 @@ def test_geex(teff_geex, meth, bounds, effect_group):
     q = 1.959963984540054
     assert_allclose(ci[:, 0], res.effect - q * res.sd, rtol=1e-10)
     assert_allclose(ci[:, 1], res.effect + q * res.sd, rtol=1e-10)
+
+
+@pytest.fixture(scope="module")
+def binary_outcome():
+    rng = np.random.default_rng(12345)
+    nobs = 500
+    x1 = rng.standard_normal(nobs)
+    exog = np.column_stack((np.ones(nobs), x1))
+    treatment = (rng.uniform(size=nobs) < 1 / (1 + np.exp(-x1))).astype(int)
+    prob = 1 / (1 + np.exp(0.5 - x1 - 0.7 * treatment))
+    endog = (rng.uniform(size=nobs) < prob).astype(float)
+    res_select = Probit(treatment, exog).fit(disp=0)
+    return endog, exog, treatment, res_select
+
+
+# outcome models whose settings a refit from endog and exog would lose
+DROPPED = {
+    "family": lambda y, x, w: GLM(y, x, family=families.Binomial()),
+    "link": lambda y, x, w: GLM(y, x, family=families.Gaussian(families.links.Log())),
+    "offset": lambda y, x, w: GLM(y, x, offset=w),
+    "exposure": lambda y, x, w: Poisson(y, x, exposure=w),
+    "freq_weights": lambda y, x, w: GLM(y, x, freq_weights=np.ceil(w)),
+    "var_weights": lambda y, x, w: GLM(y, x, var_weights=w),
+    "weights": lambda y, x, w: WLS(y, x, weights=w),
+    "sigma": lambda y, x, w: GLS(y, x, sigma=w),
+}
+
+
+@pytest.mark.parametrize("return_results", [True, False])
+@pytest.mark.parametrize("meth", ["ra", "aipw", "aipw_wls", "ipw_ra"])
+@pytest.mark.parametrize("case", DROPPED)
+def test_outcome_model_settings_not_dropped(binary_outcome, case, meth, return_results):
+    endog, exog, treatment, res_select = binary_outcome
+    weights = np.linspace(1, 2, len(endog))
+    mod = DROPPED[case](endog, exog, weights)
+    teff = TreatmentEffect(mod, treatment, results_select=res_select)
+    name = "family" if case == "link" else case
+    with pytest.raises(ValueError, match=f"drops its {name}"):
+        getattr(teff, meth)(return_results=return_results)
+
+
+def test_ipw_does_not_use_outcome_model(binary_outcome):
+    endog, exog, treatment, res_select = binary_outcome
+    expected = TreatmentEffect(OLS(endog, exog), treatment, res_select)
+    mod = GLM(endog, exog, family=families.Binomial())
+    teff = TreatmentEffect(mod, treatment, res_select)
+    assert_allclose(teff.ipw(return_results=False), expected.ipw(return_results=False))
+
+
+@pytest.mark.parametrize("meth", ["ra", "aipw", "aipw_wls", "ipw_ra"])
+@pytest.mark.parametrize("model", [GLM, WLS, GLS])
+def test_linear_outcome_model(binary_outcome, model, meth):
+    # these are the same model as OLS
+    endog, exog, treatment, res_select = binary_outcome
+    expected = TreatmentEffect(OLS(endog, exog), treatment, res_select)
+    teff = TreatmentEffect(model(endog, exog), treatment, res_select)
+    assert_allclose(
+        getattr(teff, meth)(return_results=False),
+        getattr(expected, meth)(return_results=False),
+    )
