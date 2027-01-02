@@ -422,9 +422,6 @@ def test_dimred_matches_r(method, model, fit_kwds):
     res = model(y, x, **init_kwds).fit(**fit_kwds)
     expected = DIMRED_R.loc[method].to_numpy()
     assert_allclose(_unit_columns(res.params), expected[:, 1:].T, atol=1e-9)
-    if method == "save":
-        # The eigenvalues of fit are not divided by nobs, and not compared
-        return
     eigs = res.eigs
     if model is PHD:
         # dr uses the divisor n for the covariance of exog, PHD uses n - 1

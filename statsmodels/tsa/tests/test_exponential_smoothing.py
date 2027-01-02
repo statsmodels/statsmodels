@@ -409,16 +409,6 @@ def fit_austourists_with_R_params(model, results_R, set_state=False):
     return fit
 
 
-def skip_different_seasonal_update(model_kwargs):
-    # With multiplicative seasonality, ETSModel.smooth divides y[t] by the new
-    # level l[t], while R (and ETSResults.simulate) divide by the prediction of
-    # it from t - 1. The states differ by a term of order alpha * gamma * e[t],
-    # which is negligible only where R estimates gamma to be close to 0. That
-    # is so for all models with multiplicative errors, but not for these.
-    if model_kwargs["error"] == "add" and model_kwargs["seasonal"] == "mul":
-        pytest.skip("ETSModel uses another update of multiplicative seasonals")
-
-
 def get_params_from_R(results_R):
     # get params from R
     params = [results_R[name] for name in ["alpha", "beta", "gamma", "phi"]]
@@ -455,7 +445,6 @@ def test_fit_model_austouritsts(setup_model):
 
 def test_smooth_vs_R(setup_model):
     model_class, model_args, model_kwargs, params, results_R = setup_model
-    skip_different_seasonal_update(model_kwargs)
     model = model_class(*model_args, **model_kwargs)
 
     yhat, xhat = model.smooth(params, return_raw=True)
@@ -469,7 +458,6 @@ def test_smooth_vs_R(setup_model):
 
 def test_residuals_vs_R(setup_model):
     model_class, model_args, model_kwargs, params, results_R = setup_model
-    skip_different_seasonal_update(model_kwargs)
     model = model_class(*model_args, **model_kwargs)
 
     yhat = model.smooth(params, return_raw=True)[0]
@@ -480,7 +468,6 @@ def test_residuals_vs_R(setup_model):
 
 def test_loglike_vs_R(setup_model):
     model_class, model_args, model_kwargs, params, results_R = setup_model
-    skip_different_seasonal_update(model_kwargs)
     model = model_class(*model_args, **model_kwargs)
 
     loglike = model.loglike(params)
@@ -540,7 +527,6 @@ def test_fit_vs_R(setup_model):
 
 def test_predict_vs_R(setup_model):
     model_class, model_args, model_kwargs, params, results_R = setup_model
-    skip_different_seasonal_update(model_kwargs)
     model = model_class(*model_args, **model_kwargs)
 
     fit = fit_austourists_with_R_params(model, results_R, set_state=True)
@@ -557,7 +543,6 @@ def test_predict_vs_R(setup_model):
 
 def test_scale_and_information_criteria_vs_R(setup_model):
     model_class, model_args, model_kwargs, params, results_R = setup_model
-    skip_different_seasonal_update(model_kwargs)
     res = model_class(*model_args, **model_kwargs).smooth(params, param_index="integer")
     n = res.nobs
     # R does not count the last initial seasonal, which is not free
@@ -586,8 +571,7 @@ def _model_from_short_name(name, endog):
     )
 
 
-# AAM differs, see skip_different_seasonal_update
-@pytest.mark.parametrize("name", [key for key in results_ets_mle.MLE if key != "AAM"])
+@pytest.mark.parametrize("name", list(results_ets_mle.MLE))
 def test_mle_vs_R(name, austourists):
     # Models whose maximum likelihood estimates are not on a bound
     expected = results_ets_mle.MLE[name]
