@@ -5,8 +5,11 @@ Created on Sun Jun 30 20:25:22 2013
 Author: Josef Perktold
 """
 
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose
+import pandas as pd
 import pytest
 from scipy import optimize, special, stats
 
@@ -148,6 +151,92 @@ class CheckTLinearModelMixin:
         resf.summary()
         resf.t_test(contr)
         resf.f_test(contr)
+
+
+# Predicted means of TLinearModel of m_marietta on CRSP at CRSP -0.05, 0 and 0.1,
+# and their standard errors, from R 4.6.2: maximum likelihood with stats::optim
+# and the covariance of the two coefficients from stats::optimHess
+PRED_R = {
+    False: (
+        [-0.070435566385, -0.007248593021, 0.119125353707],
+        [0.012948046946, 0.008173143239, 0.020106856100],
+    ),
+    3: (
+        [-0.07053321933, -0.00717828916, 0.11953157118],
+        [0.013005271490, 0.008176511384, 0.019969931111],
+    ),
+}
+
+
+def _check_prediction(pred, mean, se):
+    frame = pred.summary_frame()
+    q = stats.norm.ppf(0.975)
+    # agreement is limited by the numerical Hessian and the convergence of bfgs
+    assert_allclose(frame["predicted"], mean, rtol=1e-4)
+    assert_allclose(frame["se"], se, rtol=1e-4)
+    assert_allclose(frame["ci_lower"], mean - q * np.asarray(se), rtol=1e-4)
+    assert_allclose(frame["ci_upper"], mean + q * np.asarray(se), rtol=1e-4)
+
+
+@pytest.mark.parametrize("which", ["mean", "linear"])
+@pytest.mark.parametrize("fix_df", [False, 3])
+def test_get_prediction(fix_df, which):
+    # get_prediction raised a TypeError
+    mean, se = (np.asarray(v) for v in PRED_R[fix_df])
+    exog = add_constant(mm.CRSP)
+    res = TLinearModel(mm.m_marietta, exog, fix_df=fix_df).fit(
+        method="bfgs", disp=False
+    )
+    new = np.column_stack((np.ones(3), [-0.05, 0.0, 0.1]))
+    with warnings.catch_warnings():
+        # no default log link
+        warnings.simplefilter("error", UserWarning)
+        _check_prediction(res.get_prediction(new, which=which), mean, se)
+        pred = res.get_prediction(which=which)
+
+    # for the data of the model, from the covariance of the coefficients
+    cov = res.cov_params()[:2, :2]
+    assert_allclose(pred.predicted, exog @ res.params[:2], rtol=1e-12)
+    assert_allclose(pred.se, np.sqrt(np.sum(exog @ cov * exog, axis=1)), rtol=1e-12)
+    assert_allclose(res.predict(new, which=which), res.predict(new), rtol=1e-15)
+
+    # remove_data deletes the exog of the model
+    res.remove_data()
+    _check_prediction(res.get_prediction(new, which=which), mean, se)
+
+
+@pytest.mark.parametrize("fix_df", [False, 3])
+def test_get_prediction_average(fix_df):
+    exog = add_constant(mm.CRSP)
+    res = TLinearModel(mm.m_marietta, exog, fix_df=fix_df).fit(
+        method="bfgs", disp=False
+    )
+    weights = np.linspace(0.5, 2, len(mm.CRSP))
+    pred = res.get_prediction(average=True, agg_weights=weights)
+    # the average of w * x'b is xbar'b with xbar the average of w * x
+    xbar = np.mean(weights[:, None] * exog, axis=0)
+    cov = res.cov_params()[:2, :2]
+    assert_allclose(pred.predicted, [xbar @ res.params[:2]], rtol=1e-12)
+    # the delta method uses numerical derivatives
+    assert_allclose(pred.se, [np.sqrt(xbar @ cov @ xbar)], rtol=1e-6)
+
+
+@pytest.mark.parametrize("fix_df", [False, 3])
+def test_get_prediction_formula(fix_df):
+    data = pd.DataFrame({"price": mm.m_marietta, "CRSP": mm.CRSP})
+    mod = TLinearModel.from_formula("price ~ CRSP", data, fix_df=fix_df)
+    res = mod.fit(method="bfgs", disp=False)
+    new = pd.DataFrame({"CRSP": [-0.05, 0.0, 0.1]}, index=["a", "b", "c"])
+    mean, se = (np.asarray(v) for v in PRED_R[fix_df])
+    pred = res.get_prediction(new)
+    assert list(pred.summary_frame().index) == ["a", "b", "c"]
+    _check_prediction(pred, mean, se)
+
+
+def test_predict_which_invalid():
+    mod = TLinearModel(mm.m_marietta, add_constant(mm.CRSP))
+    with pytest.raises(ValueError, match="which"):
+        mod.predict(mod.start_params, which="median")
 
 
 @pytest.mark.parametrize("fix_df", [False, 3])
