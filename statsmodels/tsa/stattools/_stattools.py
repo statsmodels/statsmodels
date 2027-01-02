@@ -1422,6 +1422,8 @@ def pacf_yw(
     nobs = x.shape[0]
     if nlags is None:
         nlags = max(min(int(10 * np.log10(nobs)), nobs - 1), 1)
+    if nlags < 0:
+        raise ValueError(f"nlags must be non-negative, got {nlags}")
     method = string_like(method, "method", options=("adjusted", "mle"))
     if (x.ndim == 1 or x.shape[1:] == (1,)) and 0 < nlags < nobs:
         pacf = _pacf_yw_levinson(x.reshape(-1), nlags, method == "adjusted")
@@ -1505,6 +1507,9 @@ def pacf_burg(
         and forecasting. Springer.
     """
     x = array_like(x, "x", ndim=1)
+    if nlags is not None and nlags < 0:
+        raise ValueError(f"nlags must be non-negative, got {nlags}")
+    demean = bool_like(demean, "demean")
     if demean:
         x = x - x.mean()
     nobs = x.shape[0]
@@ -2752,6 +2757,8 @@ def levinson_durbin_pacf(pacf, nlags=None):
     pacf = pacf[1:]
     n = pacf.shape[0]
     if nlags is not None:
+        if nlags < 1:
+            raise ValueError(f"nlags must be positive, got {nlags}")
         if nlags > n:
             raise ValueError(
                 "Must provide at least as many values from the "
@@ -2809,7 +2816,13 @@ def breakvar_heteroskedasticity_test(
         Length of the subsets to test (h in Notes below).
         If a float in 0 < subset_length < 1, it is interpreted as fraction.
         A value of 1 or more is the number of observations and must be a
-        whole number, such as 40 or 40.0. Default is 1/3.
+        whole number, such as 40 or 40.0, not larger than nobs. Default is
+        1/3.
+
+        .. versionchanged:: 0.16.0
+
+           A subset_length larger than nobs raises a ValueError. Each subset
+           was then the whole sample, which gave a statistic of 1.
     alternative : {"increasing", "decreasing", "two-sided"}, optional
         This specifies the alternative for the p-value calculation. Default
         is two-sided.
@@ -2889,6 +2902,7 @@ def breakvar_heteroskedasticity_test(
         },
         removed_after="0.17",
     )
+    use_f = bool_like(use_f, "use_f")
     squared_resid = array_like(resid, "resid", mindim=2) ** 2
     nobs = len(resid)
 
@@ -2901,6 +2915,11 @@ def breakvar_heteroskedasticity_test(
         raise ValueError(
             "subset_length must be a fraction in (0, 1) or a positive integer, "
             f"got {subset_length!r}"
+        )
+    if h > nobs:
+        raise ValueError(
+            f"subset_length ({subset_length!r}) must not be larger than the number "
+            f"of observations ({nobs})"
         )
 
     numer_resid = squared_resid[-h:]
@@ -2999,7 +3018,8 @@ def grangercausalitytests(x, maxlag, addconst=True):
 
            A sequence with one element, such as ``np.array([3])`` or a
            Series, gives only that lag, as a list does. It used to give
-           all lags up to its element.
+           all lags up to its element. A float with a fractional part in the
+           sequence raises a TypeError. It was truncated to an integer.
     addconst : bool, optional
         Include a constant in the model. Only True is implemented; False
         raises NotImplementedError.
@@ -3075,7 +3095,7 @@ def grangercausalitytests(x, maxlag, addconst=True):
             raise ValueError("maxlag must be a positive integer")
         lags = np.arange(1, maxlag + 1)
     else:
-        lags = np.array([int(lag) for lag in maxlag])
+        lags = np.array([int_like(lag, "maxlag") for lag in maxlag])
         if lags.size == 0 or lags.min() <= 0:
             raise ValueError(
                 "maxlag must be a non-empty list containing only positive integers"
@@ -4540,12 +4560,13 @@ def range_unit_root_test(x, store=False, *, result_object: bool | None = None):
     ----------
     x : array_like, 1d
         The data series to test. A column with shape (nobs, 1) is also
-        accepted.
+        accepted. Must not contain NaN or inf values.
 
         .. versionchanged:: 0.16.0
 
            A column with shape (nobs, 1) now gives the same result as the
-           1-D series.
+           1-D series. NaN or inf values raise a MissingDataError. They were
+           counted as observations, and a statistic was returned.
     store : bool, optional
         If True, then a result instance is returned additionally to
         the RUR statistic (default is False).
@@ -4610,7 +4631,7 @@ def range_unit_root_test(x, store=False, *, result_object: bool | None = None):
        p-value is smaller) or at or above the 95% critical value (the actual
        p-value is larger).
 
-    Missing values are not handled.
+    Missing values are not supported.
 
     References
     ----------
@@ -4619,6 +4640,8 @@ def range_unit_root_test(x, store=False, *, result_object: bool | None = None):
         and outliers. Journal of Time Series Analysis, 27 (4): 545-576.
     """
     x = array_like(x, "x", ndim=1)
+    if not np.isfinite(x).all():
+        raise MissingDataError("`x` must contain only finite values, NaNs or infs found.")
     store = bool_like(store, "store")
     result_object = bool_like(result_object, "result_object", optional=True)
 

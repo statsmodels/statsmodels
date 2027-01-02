@@ -1,0 +1,9 @@
+- ``bds`` and ``range_unit_root_test`` raise a ``MissingDataError`` for NaN or
+  inf values, and ``bds`` a ``ValueError`` for a constant series without
+  ``epsilon``. They returned a statistic, for ``bds`` 0 with a p-value of 1.
+  :pr:`12934`
+- A ``subset_length`` larger than the number of observations in
+  ``breakvar_heteroskedasticity_test`` and a negative ``nlags`` of ``pacf_yw``,
+  ``pacf_burg`` and ``levinson_durbin_pacf`` raise a ``ValueError``, and a
+  fractional lag in the ``maxlag`` of ``grangercausalitytests`` a
+  ``TypeError``. :pr:`12934`

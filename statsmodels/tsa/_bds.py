@@ -24,7 +24,10 @@ from scipy import stats
 
 from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like
-from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
+from statsmodels.tools.sm_exceptions import (
+    MissingDataError,
+    _stacklevel_outside_statsmodels,
+)
 
 
 def distance_indicators(x, epsilon=None, distance=1.5):
@@ -93,6 +96,11 @@ def distance_indicators(x, epsilon=None, distance=1.5):
     #      or [1.5*s, 2.0*s]?
     if epsilon is None:
         epsilon = distance * x.std(ddof=1)
+        if not epsilon > 0:
+            raise ValueError(
+                "The standard deviation of x is not positive, for example because x "
+                "is constant, so no threshold distance can be computed from it."
+            )
 
     return np.abs(x[:, None] - x) < epsilon
 
@@ -208,6 +216,13 @@ def bds(x, max_dim=2, epsilon=None, distance=1.5):
     ----------
     x : array_like
         Observations of time series for which bds statistics is calculated.
+        Must not contain NaN or inf values.
+
+        .. versionchanged:: 0.16.0
+
+           NaN or inf values raise a MissingDataError, and a constant x raises
+           a ValueError if epsilon is not given. A statistic of 0 with a
+           p-value of 1 was returned.
     max_dim : int, optional
         The maximum embedding dimension.
     epsilon : float, optional
@@ -247,6 +262,8 @@ def bds(x, max_dim=2, epsilon=None, distance=1.5):
     x_t^m = (x_t, x_{t-1}, ... x_{t-(m-1)})
     """
     x = array_like(x, "x", ndim=1)
+    if not np.isfinite(x).all():
+        raise MissingDataError("x must contain only finite values, NaNs or infs found.")
     nobs_full = len(x)
 
     if max_dim < 2 or max_dim >= nobs_full:
