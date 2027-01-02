@@ -183,7 +183,12 @@ class QuantReg(RegressionModel):
                which happens in small samples or for quantiles close to 0
                or 1. The standard errors were nan.
         max_iter : int, optional
-            Maximum number of iterations.
+            Maximum number of iterations, at least 1.
+
+            .. versionchanged:: 0.16.0
+
+               A value below 1 raises a ValueError. The starting values, all
+               ones, were returned.
         p_tol : float, optional
             Convergence tolerance. The iterations stop when the change of
             every parameter and the root mean square change of the fitted
@@ -272,6 +277,8 @@ class QuantReg(RegressionModel):
             bandwidth_scale, "bandwidth_scale", optional=True,
             options=("resid", "endog"), lower=False,
         )
+        if not float_like(max_iter, "max_iter") >= 1:
+            raise ValueError(f"max_iter must be at least 1, got {max_iter}")
         # TODO(0.18.0): remove "endog" and this warning; default to "resid"
         if bandwidth_scale is None:
             warnings.warn(

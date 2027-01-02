@@ -763,6 +763,14 @@ def test_fit_q_out_of_range_raises(q):
         QuantReg(y, X).fit(q)
 
 
+@pytest.mark.parametrize("max_iter", [0, -1, np.nan])
+def test_fit_invalid_max_iter_raises(max_iter):
+    # Without an iteration the starting values, all ones, were the estimate
+    endog, exog = _engel()
+    with pytest.raises(ValueError, match="max_iter must be at least 1"):
+        QuantReg(endog, exog).fit(max_iter=max_iter, bandwidth_scale="resid")
+
+
 def test_fit_invalid_options_raise():
     X = np.array([[1, 0], [0, 1], [0, 2.1], [0, 3.1]], dtype=np.float64)
     y = np.array([0, 1, 2, 3], dtype=np.float64)
