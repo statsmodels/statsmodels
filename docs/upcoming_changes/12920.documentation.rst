@@ -1,0 +1,3 @@
+- ``QuantRegSmoothed``, ``ttest_power_het``, ``ttest_sample_size_one_tail``,
+  ``weights_quadratic_spectral`` and ``cov_struct.Fixed`` have docstring
+  examples. :pr:`12920`
