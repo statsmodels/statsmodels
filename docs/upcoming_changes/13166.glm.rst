@@ -1,0 +1,2 @@
+- ``BetaModel`` with ``link_precision=Sqrt()`` can be fit if an observation has
+  a large residual. The default start values were nan. :pr:`13166`
