@@ -1616,6 +1616,24 @@ def test_bounds_test_matches_wald_test(lags, case, trend):
     assert_allclose(bounds_result.statistic, np.squeeze(wald.statistic), rtol=1e-10)
 
 
+@pytest.mark.parametrize("case", [1, 3, 5])
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC1"])
+def test_bounds_test_hold_back(case, cov_type):
+    # hold_back was ignored, so that the test used observations that the model
+    # does not use. Dropping the first observations gives the same regression
+    trend = {1: "n", 3: "c", 5: "ct"}[case]
+    y = dane_data.lrm
+    x = dane_data[["lry", "ibo"]]
+    res = UECM(y, 2, x, 2, trend=trend, hold_back=10).fit()
+    bounds = res.bounds_test(case, cov_type=cov_type)
+    # The first 2 observations of the subset are used by the lags
+    subset = UECM(y.iloc[8:], 2, x.iloc[8:], 2, trend=trend).fit()
+    assert subset.nobs == res.nobs
+    expected = subset.bounds_test(case, cov_type=cov_type)
+    assert_allclose(bounds.statistic, expected.statistic, rtol=1e-10)
+    assert_allclose(bounds.pvalue, expected.pvalue, rtol=1e-8)
+
+
 def test_bounds_test_from_ardl_no_lagged_dendog():
     exog = dane_data[["lry", "ibo", "ide"]]
     ardl = ARDL(dane_data.lrm, 0, exog, 2)
