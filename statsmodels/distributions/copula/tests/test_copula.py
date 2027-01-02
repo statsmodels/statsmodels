@@ -25,7 +25,6 @@ from statsmodels.distributions.copula.archimedean import (
     FrankCopula,
     GumbelCopula,
     _debyem1_expansion,
-    _theta_frank_approx,
 )
 from statsmodels.distributions.copula.copulas import Copula, CopulaDistribution
 import statsmodels.distributions.copula.depfunc_ev as trev
@@ -3219,6 +3218,11 @@ def test_rvs_negative_theta(cop, args):
     assert_allclose(freq, cop.cdf(points, args=args), rtol=0, atol=0.015)
 
 
+# Reference values were computed independently of this implementation by
+# numerically inverting tau(theta) = 1 + 4 * (D_1(theta) - 1) / theta,
+# where D_1 is the first Debye function, evaluated by direct quadrature
+# of its defining integral (scipy.integrate.quad) and solved with
+# brentq. They agree with the values below to the digits shown.
 @pytest.mark.parametrize(
     "tau, theta",
     [
@@ -3238,6 +3242,8 @@ def test_rvs_negative_theta(cop, args):
 def test_frank_theta_from_tau(tau, theta):
     copula = FrankCopula()
     result = copula.theta_from_tau(tau)
+    # atol only matters for the tau == 0 case, where rtol * theta is 0;
+    # for every nonzero case rtol=1e-10 is the binding tolerance.
     assert_allclose(result, theta, rtol=1e-10, atol=1e-12)
     if tau != 0:
         assert_allclose(copula.tau(theta=result), tau, rtol=0, atol=1e-12)
@@ -3250,17 +3256,32 @@ def test_frank_theta_from_tau_roundtrip():
         assert_allclose(copula.theta_from_tau(tau), theta, rtol=1e-10)
 
 
-def test_theta_frank_approx_accuracy():
-    copula = FrankCopula()
-    for tau in np.linspace(-0.999, 0.999, 199):
-        if tau == 0:
-            continue
-        exact = copula.theta_from_tau(float(tau))
-        approx = _theta_frank_approx(float(tau))
-        assert abs(approx / exact - 1) < 2e-7
-
-
-@pytest.mark.parametrize("tau", [-1.0, 1.0, 1.5, -2.0])
+@pytest.mark.parametrize("tau", [1.5, -2.0])
 def test_frank_theta_from_tau_invalid(tau):
     with pytest.raises(ValueError, match="tau must be in"):
+        FrankCopula().theta_from_tau(tau)
+
+
+@pytest.mark.parametrize("tau, theta", [(1.0, np.inf), (-1.0, -np.inf)])
+def test_frank_theta_from_tau_perfect_dependence(tau, theta):
+    # Perfectly dependent data gives tau == +-1 in fit_corr_param; the
+    # theta -> +-inf limit keeps that path working.
+    assert FrankCopula().theta_from_tau(tau) == theta
+
+
+def test_frank_theta_from_tau_zero_is_nonzero():
+    # theta == 0 is rejected by FrankCopula, so tau == 0 must map to a
+    # nonzero theta at the independence limit; otherwise
+    # fit_corr_param on data with sample tau exactly 0 gives a copula
+    # with a NaN cdf.
+    theta = FrankCopula().theta_from_tau(0.0)
+    assert theta != 0.0
+    assert abs(theta) < 1e-12
+    copula = FrankCopula(theta=theta)
+    assert np.isfinite(copula.cdf([0.3, 0.7]))
+
+
+@pytest.mark.parametrize("tau", [np.nan, np.inf, -np.inf])
+def test_frank_theta_from_tau_not_finite(tau):
+    with pytest.raises(ValueError, match="not finite"):
         FrankCopula().theta_from_tau(tau)
