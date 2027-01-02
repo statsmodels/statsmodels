@@ -7013,8 +7013,13 @@ class NegativeBinomialResults(_AlphaBoundaryResultsMixin, CountResults):
 
     @cache_readonly
     def lnalpha(self):
-        """Natural log of alpha, -inf at alpha = 0"""
-        with np.errstate(divide="ignore"):
+        """
+        Natural log of alpha, -inf at alpha = 0
+
+        It is nan if alpha is negative, which GeneralizedPoisson allows for
+        underdispersed data.
+        """
+        with np.errstate(divide="ignore", invalid="ignore"):
             return np.log(self.params[-1])
 
     @cache_readonly
@@ -7023,11 +7028,19 @@ class NegativeBinomialResults(_AlphaBoundaryResultsMixin, CountResults):
         Standard error of the natural log of alpha
 
         This is the delta method standard error, ``bse[-1] / params[-1]``,
-        inf at alpha = 0.
+        inf at alpha = 0. It is nan if alpha is negative, which
+        GeneralizedPoisson allows for underdispersed data.
+
+        .. versionchanged:: 0.16.0
+
+           nan if alpha is negative. Before, the standard error was negative.
         """
         if self.params[-1] == 0:
             # alpha on the bound has the standard error nan
             return np.inf
+        if self.params[-1] < 0:
+            # log(alpha) is not defined
+            return np.nan
         with np.errstate(divide="ignore"):
             return self.bse[-1] / self.params[-1]
 

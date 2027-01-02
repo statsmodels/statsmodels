@@ -6600,6 +6600,18 @@ def test_generalized_poisson_score_p_var_prob_nonzero():
     assert np.all(mod._prob_nonzero(mu, res.params) < 1)
 
 
+def test_generalized_poisson_lnalpha_negative_alpha():
+    # alpha is negative for underdispersed data, log(alpha) is not defined
+    # and its standard error was negative
+    rng = np.random.default_rng(20270104)
+    exog = np.column_stack([np.ones(300), rng.standard_normal(300)])
+    endog = rng.binomial(8, 0.5, size=300)
+    res = GeneralizedPoisson(endog, exog).fit(disp=0)
+    assert res.params[-1] < -0.1
+    assert np.isnan(res.lnalpha)
+    assert np.isnan(res.lnalpha_std_err)
+
+
 def test_poisson_cdf_pdf_match_scipy():
     rng = np.random.RandomState(999)
     n = 50
