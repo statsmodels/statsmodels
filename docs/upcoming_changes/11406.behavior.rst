@@ -1,6 +1,8 @@
 - The covariance matrix of
-  :class:`~statsmodels.tsa.exponential_smoothing.ets.ETSModel` results is
-  computed for the matrix scaled to a unit diagonal, so that it changes
-  for parameters in very different units, and for a singular matrix it
-  is a different generalized inverse, which does not depend on the units
-  of the parameters. :pr:`11406`
+  :class:`~statsmodels.tsa.exponential_smoothing.ets.ETSModel` results
+  is computed for the matrix scaled to a unit diagonal, so that it
+  changes for parameters in very different units, and for a singular
+  matrix it is a different generalized inverse, which does not depend on
+  the units of the parameters. For data scaled by 1e6 the covariance
+  matrix was wrong and ``summary`` warned that it was singular.
+  :pr:`11406`

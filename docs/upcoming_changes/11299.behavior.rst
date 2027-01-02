@@ -1,5 +1,7 @@
-- Extending SARIMAX results with simple differencing now includes differences
-  across the boundary between samples. Previously, differencing used up the
-  first ``d + D*s`` new observations. Appending pandas data also preserves the
-  original observation labels when the model uses simple differencing.
-  :pr:`11299`
+- Extending SARIMAX results with simple differencing now includes
+  differences across the boundary between samples. Previously,
+  differencing used up the first ``d + D*s`` new observations. Appending
+  pandas data also preserves the original observation labels when the
+  model uses simple differencing. Before, ``append`` of pandas data also
+  dropped the first differenced observation and added a missing value at
+  the end, so its loglikelihood and forecasts were wrong. :pr:`11299`
