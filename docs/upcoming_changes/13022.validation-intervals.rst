@@ -1,0 +1,2 @@
+- ``anova_lm`` raises a ValueError if the models to compare have different
+  numbers of observations. :pr:`13022`
