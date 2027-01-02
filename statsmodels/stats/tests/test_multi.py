@@ -933,6 +933,17 @@ def test_null_constrained(estimate_mean, estimate_scale, estimate_prob):
                     rtol=1e-13)
 
 
+@pytest.mark.parametrize("bounds", [(-1, 1), (-2, 2), (-10, 10), (-np.inf, np.inf)])
+def test_null_distribution_all_in_null_region(bounds):
+    # all z-scores are many standard deviations inside the bounds, so the
+    # estimates are the maximum likelihood estimates of a normal sample
+    zs = 0.03 + 0.1 * norm.ppf((np.arange(50) + 0.5) / 50)
+    emp_null = NullDistribution(zs, *bounds)
+    # Nelder-Mead stops when the parameters change by less than 1e-4
+    assert_allclose(emp_null.mean, zs.mean(), rtol=0, atol=2e-4)
+    assert_allclose(emp_null.sd, zs.std(), rtol=0, atol=2e-4)
+
+
 def test_null_distribution_empty_null_region():
     zs = np.array([1.5, 2.0, -3.0, 4.0])
     with pytest.raises(RuntimeError, match="No Z-scores fall between"):

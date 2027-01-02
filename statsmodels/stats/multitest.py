@@ -1100,6 +1100,7 @@ class NullDistribution:
 
             return mean, sd, prob
 
+        from scipy.special import xlogy
         from scipy.stats.distributions import norm
 
         def fun(params):
@@ -1130,7 +1131,8 @@ class NullDistribution:
             cp = p * central_mass
 
             # Binomial term
-            rval = n_zs0 * np.log(cp) + (n_zs - n_zs0) * np.log(1 - cp)
+            # xlogy: if all z-scores are in the region then cp can round to 1
+            rval = n_zs0 * np.log(cp) + xlogy(n_zs - n_zs0, 1 - cp)
 
             # Truncated Gaussian term for null Z-scores
             zv = (zscores0 - d) / s

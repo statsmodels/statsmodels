@@ -1,0 +1,3 @@
+- ``NullDistribution`` returns the maximum likelihood estimates if all z-scores
+  are between ``null_lb`` and ``null_ub``. It returned wrong values or the
+  start values 0 and 1. :pr:`13014`
