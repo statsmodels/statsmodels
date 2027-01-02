@@ -1,0 +1,3 @@
+- Standard errors of :class:`~statsmodels.tsa.api.LocalProjections` are right
+  with redundant regressors, and a fit without residual degrees of freedom or
+  with an unidentified shock raises a ``ValueError``. :pr:`13183`
