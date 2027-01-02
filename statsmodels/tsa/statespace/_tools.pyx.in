@@ -194,6 +194,28 @@ cdef int _{{prefix}}solve_discrete_lyapunov({{cython_type}} * a, {{cython_type}}
     cdef np.float64_t [:] wi
     {{endif}}
 
+    {{if combined_prefix == 'z'}}
+    {{py: real = 's' if prefix == 'c' else 'd'}}
+    if complex_step:
+        a_mat = np.asarray(<{{cython_type}}[:n:1, :n]> a)
+        q_mat = np.asarray(<{{cython_type}}[:n:1, :n]> q)
+        if not (a_mat.imag.any() or q_mat.imag.any()):
+            # Neither matrix is perturbed, so the imaginary part of X, the
+            # derivative with respect to a parameter that is not in them, must
+            # be exactly zero. Solve as real: rounding noise there swamps the
+            # derivative when the step is small, and passes for information
+            # about a parameter that does not enter the model.
+            a_real = a_mat.real.copy(order="F")
+            q_real = q_mat.real.copy(order="F")
+            _{{real}}solve_discrete_lyapunov(
+                <{{TYPES[real][0]}} *> np.PyArray_DATA(a_real),
+                <{{TYPES[real][0]}} *> np.PyArray_DATA(q_real),
+                n,
+            )
+            q_mat[...] = q_real
+            return 0
+    {{endif}}
+
     # Initialize arrays
     dim[0] = n; dim[1] = n;
     apI = np.PyArray_ZEROS(2, dim, {{typenum}}, FORTRAN)

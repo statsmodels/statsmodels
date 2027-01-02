@@ -5912,6 +5912,83 @@ def test_vma_exog_estimates_kfas(kfas_multivariate):
     assert_allclose(res.bse, desired["mle_bse"], rtol=1e-6)
 
 
+class _AR2UnusedParameter(MLEModel):
+    # An AR(2) model with a third parameter that does not enter the model
+
+    param_names = ["ar.L1", "ar.L2", "sigma2", "unused"]
+
+    def __init__(self, endog):
+        super().__init__(endog, k_states=2, k_posdef=1, initialization="stationary")
+        self["design", 0, 0] = 1
+        self["transition", 1, 0] = 1
+        self["selection", 0, 0] = 1
+
+    def update(self, params, **kwargs):
+        params = super().update(params, **kwargs)
+        self["transition", 0, :] = params[:2]
+        self["state_cov", 0, 0] = params[2]
+
+
+@pytest.mark.parametrize("cov_type", ["opg", "oim", "approx", "robust"])
+def test_bse_parameter_without_information(cov_type):
+    # Rounding noise in the derivative with respect to a parameter that does not
+    # enter the model gave it a standard error of about 1e6, and changed those of
+    # the other parameters
+    rng = np.random.default_rng(1234)
+    endog = np.zeros(100)
+    for t in range(2, 100):
+        endog[t] = 0.5 * endog[t - 1] - 0.3 * endog[t - 2] + rng.normal()
+    params = [0.5, -0.3, 1.0]
+
+    res = _AR2UnusedParameter(endog).smooth(params + [0.0], cov_type=cov_type)
+    mod = sarimax.SARIMAX(endog, order=(2, 0, 0))
+    desired = mod.smooth(params, cov_type=cov_type)
+
+    assert_allclose(res.bse[:3], desired.bse, rtol=1e-6)
+    # atol: desired value is zero
+    assert_allclose(res.bse[3], 0, atol=1e-8)
+    assert not np.signbit(res.bse[3])
+    # The z-statistic of the parameter is 0 / 0, without a warning
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", RuntimeWarning)
+        summary = str(res.summary())
+    assert "singular" in summary
+
+
+def _factor_data(sigma2):
+    # Two series with an AR(2) factor, the second one with error variance sigma2
+    rng = np.random.default_rng(1234)
+    factor = np.zeros(100)
+    for t in range(2, 100):
+        factor[t] = 0.5 * factor[t - 1] - 0.3 * factor[t - 2] + rng.normal()
+    endog = np.outer(factor, [0.5, 0.9])
+    endog += rng.normal(size=endog.shape) * np.sqrt([0.5, sigma2])
+    return endog
+
+
+def _assert_score_obs_matches_differences(mod, params):
+    # Second-order forward differences, since a variance is near zero
+    params = np.array(params)
+    step = 1e-5
+    llf = mod.loglikeobs(params)
+    desired = np.column_stack(
+        [
+            (4 * mod.loglikeobs(params + h) - 3 * llf - mod.loglikeobs(params + 2 * h))
+            / (2 * step)
+            for h in step * np.eye(len(params))
+        ]
+    )
+    # atol: the error of the finite differences, for scores near zero
+    assert_allclose(mod.score_obs(params), desired, rtol=1e-6, atol=1e-6)
+
+
+def test_score_obs_small_measurement_variance():
+    # Rounding noise in the stationary initialization gave wrong scores for the
+    # first observations when the variance, and so its complex step, was tiny
+    mod = dynamic_factor.DynamicFactor(_factor_data(1e-12), k_factors=1, factor_order=2)
+    _assert_score_obs_matches_differences(mod, [0.5, 0.9, 0.5, 1e-12, 0.5, -0.3])
+
+
 @pytest.mark.parametrize("missing", [[], [10], [4, 5, 60]])
 def test_summary_ljungbox_missing(missing):
     rng = np.random.default_rng(20270101)

@@ -627,3 +627,14 @@ class TestEnsure2d:
         x = self.ndarray.reshape((100, 2, 2))
         with pytest.raises(ValueError, match="x must be 1 or 2-dimensional"):
             tools._ensure_2d(x, True)
+
+
+def test_pinv_rank_zero_rows_exact():
+    # The rows and columns of variables without information are exactly zero,
+    # not rounding errors, which can be negative variances
+    x = np.random.default_rng(1234).standard_normal((50, 20))
+    x[:, [10, 11]] = 0
+    pinv, rank = tools._pinv_rank(-x.T @ x)
+    assert_equal(pinv[[10, 11]], 0)
+    assert_equal(pinv[:, [10, 11]], 0)
+    assert rank == 18

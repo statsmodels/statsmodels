@@ -3890,7 +3890,8 @@ class MLEResults(_MLEResultsBase):
         self.model.update(self.params, transformed=True, includes_fixed=True)
         if self._rank is None:
             self._rank = rank
-        return -neg_cov
+        # 0 - neg_cov, so that a standard error of zero is not -0
+        return 0.0 - neg_cov
 
     @cache_readonly
     def cov_params_oim(self):
@@ -3929,7 +3930,7 @@ class MLEResults(_MLEResultsBase):
         self.model.update(self.params, transformed=True, includes_fixed=True)
         if self._rank is None:
             self._rank = rank
-        return -neg_cov
+        return 0.0 - neg_cov
 
     @cache_readonly
     def cov_params_opg(self):
