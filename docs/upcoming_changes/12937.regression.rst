@@ -1,0 +1,5 @@
+- ``compare_lm_test``, and ``compare_lr_test`` with ``large_sample=True``, are
+  accurate for badly scaled regressors, such as a quadratic trend in decimal
+  years, where the statistic could be wrong or a ``ValueError`` or
+  ``LinAlgError`` was raised. A rank deficient design gives the statistic of
+  the design without the redundant columns. :pr:`12937`

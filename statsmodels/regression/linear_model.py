@@ -3767,6 +3767,13 @@ class RegressionResults(base.LikelihoodModelResults):
         .. versionchanged:: 0.16.0
 
            A restricted model fit with pandas data no longer raises.
+
+        .. versionchanged:: 0.16.0
+
+           Without two-way clustering, the statistic is computed from an
+           orthonormal basis of the regressors. It was not accurate if the
+           regressors were badly scaled, e.g. the calendar time and its
+           square, and a rank deficient design raised.
         """
         from numpy.linalg import inv
 
@@ -3779,6 +3786,18 @@ class RegressionResults(base.LikelihoodModelResults):
         # restricted may be a wrapped results instance with a Series wresid
         wresid = np.asarray(restricted.wresid)
         wexog = self.model.wexog
+        two_way = self.cov_type == "cluster" and (
+            np.ndim(self.cov_kwds["groups"]) == 2
+        )
+        if not two_way:
+            # The statistic is the same in any basis of the column space of
+            # wexog, and an orthonormal basis avoids the condition number of
+            # wexog' wexog. The two-way correction of a covariance that is not
+            # positive definite is defined in the basis of the regressors.
+            scale = np.linalg.norm(wexog, axis=0)
+            scale[scale == 0] = 1
+            basis = np.linalg.svd(wexog / scale, full_matrices=False)[0]
+            wexog = basis[:, : self.model._rank_before_fit()]
         scores = wexog * wresid[:, None]
 
         n = self.nobs
