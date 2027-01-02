@@ -1454,8 +1454,15 @@ class Power:
         self.start_bqexp = defaultdict(dict)
         for key in ["nobs", "nobs1", "df_num", "df_denom"]:
             self.start_bqexp[key] = {"low": 2.0, "start_upp": 50.0}
+        # max_it limits the search for a df to 5e10: the power computed for much
+        # larger df is not accurate, and a target that no number of constraints
+        # reaches was "solved" there
         for key in ["df_denom"]:
-            self.start_bqexp[key] = {"low": 1.0, "start_upp": 50.0}
+            self.start_bqexp[key] = {"low": 1.0, "start_upp": 50.0, "max_it": 9}
+        for key in ["df_num"]:
+            # a test of one constraint is the most common solution, start below
+            # 1 so that a rounded power above the one at df_num=1 is found
+            self.start_bqexp[key] = {"low": 0.5, "start_upp": 50.0, "max_it": 9}
         for key in ["ratio"]:
             # a float, the expanding bracket search multiplies the upper bound
             # by 10, and an int overflows int64 if there is no solution
@@ -3084,6 +3091,9 @@ class FTestPowerF2(Power):
            ``ncc`` with a nonzero imaginary part are deprecated and give a
            ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
            released.
+
+           A test of one constraint, ``df_num`` close to 1, is solved. ``nan``
+           was returned for most of them.
         """
         power = _check_complex(power, "power")
 
