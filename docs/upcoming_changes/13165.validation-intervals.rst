@@ -1,0 +1,3 @@
+- ``OrderedModel.fit`` raises a ``ValueError`` that names the categories of
+  ``endog`` without observations, unless ``start_params`` is given. It returned
+  slopes of zero or nan, or raised about shapes. :pr:`13165`
