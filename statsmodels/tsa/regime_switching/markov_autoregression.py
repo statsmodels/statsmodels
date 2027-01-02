@@ -196,6 +196,11 @@ class MarkovAutoregression(markov_regression.MarkovRegression):
 
         .. versionchanged:: 0.16.0
 
+           A sequence that contains False raises a TypeError. It gave a
+           switching variance.
+
+        .. versionchanged:: 0.16.0
+
            With ``order`` of 2 or more, the error variance is that of the
            current regime. Before, the variance of the regime ``order - 1``
            periods earlier was used, so the log-likelihood, the estimates

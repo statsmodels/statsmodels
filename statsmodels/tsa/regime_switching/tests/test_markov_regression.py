@@ -4010,6 +4010,15 @@ def test_exog_tvtp_against_hamilton_filter():
     assert_allclose(mod.loglikeobs(params), desired, rtol=1e-10)
 
 
+@pytest.mark.parametrize("switching_variance", [[False], [False, False], [True, False]])
+def test_switching_variance_sequence_with_false_raises(switching_variance):
+    endog, _ = two_regime_data()
+    with pytest.raises(TypeError, match="switching_variance must be a bool"):
+        markov_regression.MarkovRegression(
+            endog, k_regimes=2, switching_variance=switching_variance
+        )
+
+
 @pytest.mark.parametrize(
     "trend, k_exog, kwargs, name",
     [

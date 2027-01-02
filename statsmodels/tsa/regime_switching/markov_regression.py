@@ -85,6 +85,11 @@ class MarkovRegression(markov_switching.MarkovSwitching):
         Whether or not there is regime-specific heteroskedasticity, i.e.
         whether or not the error term has a switching variance. Default is
         False.
+
+        .. versionchanged:: 0.16.0
+
+           A sequence that contains False raises a TypeError. It gave a
+           switching variance.
     dates : array_like, optional
         An array-like object of datetime objects. If a pandas object is given
         for endog or exog, it is assumed to have a DateIndex.
@@ -150,6 +155,11 @@ class MarkovRegression(markov_switching.MarkovSwitching):
         self.trend = string_like(trend, "trend", options=("n", "c", "ct", "t"))
         self.switching_trend = switching_trend
         self.switching_exog = switching_exog
+        # bool() of a sequence is True even if it only holds False
+        if np.ndim(switching_variance) and not np.all(switching_variance):
+            raise TypeError(
+                f"switching_variance must be a bool, got {switching_variance!r}"
+            )
         self.switching_variance = switching_variance
 
         # Exogenous data. With a trend, exog is combined with it into an
