@@ -84,6 +84,7 @@ import pandas as pd
 import pytest
 
 from statsmodels.iolib.summary import Summary
+from statsmodels.tools.numdiff import approx_fprime, approx_hess3
 from statsmodels.tools.sm_exceptions import ValueWarning
 from statsmodels.tsa.statespace.exponential_smoothing import ExponentialSmoothing
 
@@ -901,6 +902,64 @@ class TestHoltWintersNoTrendConcentratedInitialization(CheckConcentratedInitiali
             [0.5, 0.49, 32.0, 2.3, -2.1, -9.3], index=mod.param_names
         )
         super().setup_class(mod, start_params=start_params, rtol=1e-4)
+
+
+@pytest.mark.thread_unsafe(reason="statespace cython code is not thread safe")
+@pytest.mark.parametrize("damped_trend", [False, True])
+@pytest.mark.parametrize("seasonal", [None, 4])
+def test_concentrated_initialization_missing(seasonal, damped_trend):
+    # The initial states maximize the likelihood also with missing values
+    y = aust.copy()
+    y.iloc[[0, 5, 6, 13]] = np.nan
+    observed = y.notna().to_numpy()
+    kwargs = {"trend": True, "damped_trend": damped_trend, "seasonal": seasonal}
+    mod = ExponentialSmoothing(y, initialization_method="concentrated", **kwargs)
+    params = [0.3, 0.1] + [0.2] * bool(seasonal) + [0.9] * damped_trend
+    k = 2 + (seasonal - 1 if seasonal else 0)
+
+    def std_errors(states):
+        known = ExponentialSmoothing(
+            y,
+            initialization_method="known",
+            initial_level=states[0],
+            initial_trend=states[1],
+            initial_seasonal=states[2:] if seasonal else None,
+            **kwargs,
+        )
+        res = known.filter(params)
+        # The variances of the errors, up to the estimated scale
+        error_var = res.forecasts_error_cov[0, 0, observed] / res.scale
+        return res.forecasts_error[0, observed] / np.sqrt(error_var)
+
+    # The errors are linear in the initial states
+    errors = std_errors(np.zeros(k))
+    design = np.column_stack([errors - std_errors(unit) for unit in np.eye(k)])
+    desired = np.linalg.lstsq(design, errors, rcond=None)[0]
+    res = mod.filter(params)
+    assert_allclose(np.ravel(res.initial_state)[:k], desired, rtol=1e-8)
+
+
+@pytest.mark.thread_unsafe(reason="statespace cython code is not thread safe")
+@pytest.mark.parametrize("missing", [False, True])
+def test_concentrated_complex_step(missing):
+    # The concentrated states of the complex step derivatives are computed
+    # without warnings about complex data
+    y = aust.copy()
+    if missing:
+        y.iloc[[0, 5, 6, 13]] = np.nan
+    mod = ExponentialSmoothing(
+        y, trend=True, seasonal=4, initialization_method="concentrated"
+    )
+    params = np.array([0.3, 0.1, 0.2])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        score = mod.score(params)
+        hessian = mod.hessian(params)
+    assert_allclose(
+        score, approx_fprime(params, mod.loglike, centered=True), rtol=1e-5
+    )
+    desired = approx_hess3(params, mod.loglike) / mod.nobs
+    assert_allclose(hessian, desired, rtol=1e-3, atol=1e-3)
 
 
 class TestMultiIndex(CheckExponentialSmoothing):
