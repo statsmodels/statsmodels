@@ -87,7 +87,7 @@ class TsaDescriptive:
         """
         from scipy.signal import lfilter
         xfiltered = lfilter(num, den, self.data)
-        return self.__class__(xfiltered, self.label, self.name + "_filtered")
+        return self._derived(xfiltered, "_filtered")
 
     def detrend(self, order=1):
         """
@@ -107,7 +107,16 @@ class TsaDescriptive:
         """
         from . import tsatools
         xdetrended = tsatools.detrend(self.data, order=order)
-        return self.__class__(xdetrended, self.label, self.name + "_detrended")
+        return self._derived(xdetrended, "_detrended")
+
+    def _derived(self, data, suffix):
+        # A new instance, without the deprecation warning of the class, which
+        # the caller got when creating this instance
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore", "TsaDescriptive is deprecated", FutureWarning
+            )
+            return self.__class__(data, self.label, self.name + suffix)
 
     def fit(self, order=(1, 0, 1), **kwds):
         """

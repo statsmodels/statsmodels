@@ -6,6 +6,8 @@ method is checked against the public function it wraps and, where one
 exists, against a direct computation.
 """
 
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
@@ -24,6 +26,13 @@ DEPRECATED = "TsaDescriptive is deprecated"
 def make(data, label=None, name=""):
     with pytest.warns(FutureWarning, match=DEPRECATED):
         return TsaDescriptive(data, label=label, name=name)
+
+
+def without_future_warning(func, *args, **kwargs):
+    # For methods that return a new instance, which must not warn again
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        return func(*args, **kwargs)
 
 
 @pytest.fixture
@@ -68,8 +77,7 @@ def _ar1_recursion(x):
 @pytest.mark.parametrize("name", ["", "x"])
 def test_filter(data, num, den, reference, name):
     td = make(data, label="lbl", name=name)
-    with pytest.warns(FutureWarning, match=DEPRECATED):
-        out = td.filter(num, den)
+    out = without_future_warning(td.filter, num, den)
     assert type(out) is TsaDescriptive
     assert out.label == "lbl"
     assert out.name == name + "_filtered"
@@ -82,8 +90,7 @@ def test_detrend(data, order):
     t = np.arange(data.shape[0], dtype=float)
     y = data + 2.0 + 0.05 * t - 1e-4 * t**2
     td = make(y, label="lbl", name="x")
-    with pytest.warns(FutureWarning, match=DEPRECATED):
-        out = td.detrend(order=order)
+    out = without_future_warning(td.detrend, order=order)
     assert type(out) is TsaDescriptive
     assert out.label == "lbl"
     assert out.name == "x_detrended"
@@ -97,8 +104,7 @@ def test_detrend(data, order):
 
 def test_detrend_default_order(data):
     td = make(data)
-    with pytest.warns(FutureWarning, match=DEPRECATED):
-        out = td.detrend()
+    out = without_future_warning(td.detrend)
     assert_allclose(out.data, detrend(data, order=1), rtol=1e-12)
 
 
