@@ -1,0 +1,3 @@
+- The influence measures divide by the rank of ``exog`` instead of the number
+  of columns. With redundant columns Cook's distance, ``dffits`` and their
+  thresholds were wrong. :pr:`13035`
