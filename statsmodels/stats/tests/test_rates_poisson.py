@@ -1263,6 +1263,17 @@ def _zero_count_arrays(counts, container):
     return container([5, count1, 12]), container([6, count2, 4])
 
 
+def test_poisson_2indep_score_log_result_value_zero():
+    # value is a limit of another result that is 0, a float subclass. The
+    # statistic was nan in statsmodels 0.15.0 and raised ZeroDivisionError
+    low = confint_poisson(0, 1, method="wald")[0]
+    assert_equal(low, 0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        res = smr.test_poisson_2indep(3, 1, 5, 1, value=low, method="score-log")
+    assert_equal(res.statistic, np.nan)
+    assert_equal(res.pvalue, np.nan)
+
+
 @pytest.mark.parametrize("container", [list, np.array, pd.Series])
 @pytest.mark.parametrize("method", ["score-log", "wald-log"])
 @pytest.mark.parametrize("counts", [(0, 4), (3, 0), (0, 0)])

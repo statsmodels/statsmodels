@@ -1560,7 +1560,9 @@ def test_poisson_2indep(
             value = 1
 
         r = value
-        r_d = r / d  # r1 * n1 / (r2 * n2)
+        # np.divide, a value that is 0 can be a result of statsmodels, a float
+        # subclass, which gives a Python float that cannot be divided by
+        r_d = np.divide(r, d)  # r1 * n1 / (r2 * n2)
 
         if method in ("score-log", "wald-log"):
             y1, y2 = _positive_counts_log(
