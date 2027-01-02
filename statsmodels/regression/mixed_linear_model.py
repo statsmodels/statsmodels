@@ -2669,7 +2669,7 @@ class MixedLM(base.LikelihoodModel):
 
                 if self.reml:
                     ul = _dot(viexog.T, matl1)
-                    ur = ul if sym1 else np.dot(viexog.T, matr1)
+                    ur = ul if sym1 else _dot(viexog.T, matr1)
                     ulr = _dot(ul, ur.T)
                     xtax[jj1] += ulr
                     if not sym1:
@@ -2718,8 +2718,8 @@ class MixedLM(base.LikelihoodModel):
                         um = np.dot(u1, u2)
                         F[jj1][jj2] += um + um.T
                         if not sym2:
-                            u1 = np.dot(viexog.T, matr2)
-                            u2 = np.dot(matl2.T, ev)
+                            u1 = _dot(viexog.T, matr2)
+                            u2 = _dot(matl2.T, ev)
                             um = np.dot(u1, u2)
                             F[jj1][jj2] += um + um.T
 
