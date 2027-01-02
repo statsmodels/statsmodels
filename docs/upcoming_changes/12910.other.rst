@@ -1,0 +1,2 @@
+- The ``FutureWarning`` of ``hdrboxplot(kernel_seed=...)`` points at the line
+  of the caller. :pr:`12910`

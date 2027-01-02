@@ -247,7 +247,8 @@ def _min_max_band(args):
 
 
 @deprecate_kwarg("seed", "rng")
-@deprecate_kwarg("kernel_seed", "kernel_rng")
+# stacklevel=3: this wrapper is called by the wrapper of the decorator above
+@deprecate_kwarg("kernel_seed", "kernel_rng", stacklevel=3)
 def hdrboxplot(
     data,
     ncomp=2,
