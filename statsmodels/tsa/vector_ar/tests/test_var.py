@@ -3430,6 +3430,38 @@ def test_make_lag_names_forms(names, exog, expected):
     assert util.make_lag_names(names, 2, 1, exog) == expected
 
 
+@pytest.mark.parametrize("nlags", [None, 0, 1, 2, 4])
+@pytest.mark.parametrize("k_ar", [0, 1, 3])
+def test_acf_fewer_lags_than_order(k_ar, nlags):
+    # Gamma(h) is the sum over i of Phi_{i+h} Sigma_u Phi_i'. The MA weights
+    # of coefficients this small are far below machine precision at 200
+    neqs = 2
+    coefs = np.random.default_rng(5381).uniform(-0.2, 0.2, (k_ar, neqs, neqs))
+    sigma = np.array([[2.0, 0.5], [0.5, 1.0]])
+    process = VARProcess(coefs, None, sigma)
+    phi = [np.eye(neqs)]
+    for i in range(1, 200):
+        terms = [phi[i - j - 1] @ coefs[j] for j in range(min(i, k_ar))]
+        phi.append(sum(terms, np.zeros((neqs, neqs))))
+    size = (k_ar if nlags is None else nlags) + 1
+    gamma = np.array(
+        [sum(phi[i + h] @ sigma @ phi[i].T for i in range(150)) for h in range(size)]
+    )
+    sd = np.sqrt(np.diag(gamma[0]))
+    # atol for the autocovariances of white noise, which are zero
+    assert_allclose(process.acf(nlags), gamma, rtol=1e-12, atol=1e-15)
+    assert_allclose(
+        process.acorr(nlags), gamma / np.outer(sd, sd), rtol=1e-12, atol=1e-15
+    )
+
+
+@pytest.mark.parametrize("k_ar", [0, 2])
+def test_acf_negative_nlags_raises(k_ar):
+    process = VARProcess(np.zeros((k_ar, 2, 2)), None, np.eye(2))
+    with pytest.raises(ValueError, match="nlags must be non-negative, got -1"):
+        process.acf(-1)
+
+
 def test_acf_to_acorr_list():
     acf = [[[4.0, 1.0], [1.0, 1.0]], [[2.0, 0.5], [0.4, 0.3]]]
     # Divided by sqrt(gamma_ii(0) gamma_jj(0)), the outer product of (2, 1)
