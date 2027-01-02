@@ -1,0 +1,3 @@
+- ``GeneralizedPoisson.fit`` with ``use_transparams=True`` and an alpha of 0 in
+  ``start_params`` no longer stops at the Poisson model, and a fit that raises
+  no longer changes the parameterization of the model. :pr:`13002`
