@@ -508,7 +508,9 @@ def make_poly_basis(x, degree, intercept=True):
     .. deprecated:: 0.16.0
 
        ``make_poly_basis`` is not used in statsmodels. It will be removed
-       after statsmodels 0.18 is released.
+       after statsmodels 0.18 is released. Use
+       :class:`UnivariatePolynomialSmoother`, whose ``basis``, ``der_basis``
+       and ``der2_basis`` have the same columns without the constant.
 
     Parameters
     ----------
@@ -532,7 +534,9 @@ def make_poly_basis(x, degree, intercept=True):
     """
     warnings.warn(
         "make_poly_basis is not used in statsmodels. It is deprecated and "
-        "will be removed after statsmodels 0.18 is released.",
+        "will be removed after statsmodels 0.18 is released. Use "
+        "UnivariatePolynomialSmoother, whose basis, der_basis and der2_basis "
+        "have the same columns without the constant, instead.",
         FutureWarning,
         stacklevel=_stacklevel_outside_statsmodels(),
     )

@@ -56,6 +56,11 @@ class GLSHet2(GLS):
     """
     WLS with heteroscedasticity that depends on explanatory variables
 
+    .. deprecated:: 0.15.0
+
+       ``GLSHet2`` is deprecated and will be removed after statsmodels 0.17 is
+       released. It has no replacement.
+
     Parameters
     ----------
     endog : array_like
@@ -84,7 +89,8 @@ class GLSHet2(GLS):
             "GLSHet2 is deprecated and is not exported from any public "
             "statsmodels API; it has had no test coverage and its behavior "
             "is not guaranteed. It will be removed after statsmodels 0.17 "
-            "is released. If you rely on this class, please open an issue "
+            "is released. It has no replacement. If you rely on this class, "
+            "please open an issue "
             "at https://github.com/statsmodels/statsmodels/issues.",
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
@@ -131,6 +137,11 @@ class GLSHet2(GLS):
 class GLSHet(WLS):
     """
     A regression model with an estimated heteroscedasticity.
+
+    .. deprecated:: 0.15.0
+
+       ``GLSHet`` is deprecated and will be removed after statsmodels 0.17 is
+       released. It has no replacement.
 
     A subclass of WLS, that additionally estimates the weight matrix as a
     function of additional explanatory variables.
@@ -217,7 +228,8 @@ class GLSHet(WLS):
             "GLSHet is deprecated and is not exported from any public "
             "statsmodels API; it has had no test coverage and its behavior "
             "is not guaranteed. It will be removed after statsmodels 0.17 "
-            "is released. If you rely on this class, please open an issue "
+            "is released. It has no replacement. If you rely on this class, "
+            "please open an issue "
             "at https://github.com/statsmodels/statsmodels/issues.",
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),

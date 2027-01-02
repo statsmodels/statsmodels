@@ -290,8 +290,8 @@ class QuantReg(RegressionModel):
         elif bandwidth_scale == "endog":
             warnings.warn(
                 "bandwidth_scale=\"endog\" is deprecated and will be removed "
-                "in statsmodels 0.18.0. The residuals give the scale used by "
-                "Koenker (2005).",
+                "in statsmodels 0.18.0. Use bandwidth_scale=\"resid\" "
+                "instead. The residuals give the scale used by Koenker (2005).",
                 FutureWarning,
                 stacklevel=_stacklevel_outside_statsmodels(),
             )

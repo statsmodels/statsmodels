@@ -92,7 +92,7 @@ def strip4(line):
     """
     warnings.warn(
         "strip4 is deprecated and will be removed after statsmodels 0.18 is "
-        "released.",
+        "released. It has no replacement.",
         FutureWarning,
         stacklevel=_stacklevel_outside_statsmodels(),
     )

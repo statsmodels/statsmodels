@@ -77,6 +77,11 @@ class NonlinearLS(Model):  # or subclass a model
     r"""
     Base class for estimation of a non-linear model with least squares
 
+    .. deprecated:: 0.15.0
+
+       ``NonlinearLS`` is deprecated and will be removed after statsmodels
+       0.17 is released. It has no replacement.
+
     This class is supposed to be subclassed, and the subclass has to provide a method
     `_predict` that defines the non-linear function `f(params)` that is predicting the endogenous
     variable. The model is assumed to be
@@ -120,37 +125,6 @@ class NonlinearLS(Model):  # or subclass a model
     missing : str, optional
         Available options are 'none', 'drop', and 'raise'. Currently not
         used in `__init__`.
-
-    Examples
-    --------
-    A subclass defines the non-linear function in ``_predict``:
-
-    >>> import numpy as np
-    >>> from statsmodels.miscmodels.nonlinls import NonlinearLS
-    >>> class Myfunc(NonlinearLS):
-    ...
-    ...     def _predict(self, params):
-    ...         x = self.exog
-    ...         a, b, c = params
-    ...         return a*np.exp(-b*x) + c
-    ...
-
-    If we have data (y, x), we can create an instance and fit it with:
-
-    >>> rng = np.random.default_rng(12345)
-    >>> x = np.linspace(0, 4, 50)
-    >>> y = 2.5 * np.exp(-1.3 * x) + 0.5 + 0.2 * rng.standard_normal(50)
-    >>> mymod = Myfunc(y, x)
-    >>> myres = mymod.fit(nparams=3)
-
-    and use the non-linear regression results, for example:
-
-    >>> myres.params.round(2)
-    array([2.36, 1.2 , 0.5 ])
-    >>> myres.bse.round(3)
-    array([0.122, 0.141, 0.06 ])
-    >>> myres.tvalues.round(2)
-    array([19.36,  8.51,  8.44])
     """
 
     # NOTE: This needs to call super for data checking
@@ -159,7 +133,8 @@ class NonlinearLS(Model):  # or subclass a model
             "NonlinearLS is deprecated and is not exported from any public "
             "statsmodels API; it has had no test coverage and its behavior "
             "is not guaranteed. It will be removed after statsmodels 0.17 "
-            "is released. If you rely on this class, please open an issue "
+            "is released. It has no replacement. If you rely on this class, "
+            "please open an issue "
             "at https://github.com/statsmodels/statsmodels/issues.",
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
