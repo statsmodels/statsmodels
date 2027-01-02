@@ -172,6 +172,11 @@ class Runs:
 
         .. versionchanged:: 0.16.0
 
+           A single observation gives z = 0 and a p-value of 1. It used to
+           give an infinite z and a p-value of 2.
+
+        .. versionchanged:: 0.16.0
+
            A ``correction`` that is not a bool (or the integer 0 or 1) is
            deprecated.
 
@@ -183,7 +188,8 @@ class Runs:
         n_r = self.n_runs
         n = npo + nne
         if n_r == 1:
-            pval = 1 / (2.0 ** (min(n, 1024) - 1))
+            # half of the p-value, which is 1 for a single observation
+            pval = min(1 / (2.0 ** (min(n, 1024) - 1)), 0.5)
             z = -stats.norm.isf(pval)
             return z, pval * 2
         npn = npo * nne

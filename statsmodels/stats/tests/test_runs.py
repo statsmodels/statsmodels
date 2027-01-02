@@ -57,6 +57,15 @@ def test_single_run():
     assert_almost_equal(expected, results)
 
 
+@pytest.mark.parametrize(
+    "func", [runstest_1samp, lambda x: Runs(x).runs_test()], ids=["1samp", "Runs"]
+)
+def test_single_observation(func):
+    # one observation is a single run with probability 1
+    z, pvalue = func([1])
+    assert_allclose([z, pvalue], [0, 1], rtol=0, atol=0)
+
+
 # |R - mu| < 0.5: with the continuity correction z is 0 and the p-value 1.
 # DescTools::RunsTest(x, exact=FALSE, correct=TRUE) in R gives z = 0, p = 1
 # for both sequences, and correct=FALSE the uncorrected values below.
