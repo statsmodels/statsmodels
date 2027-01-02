@@ -2472,6 +2472,11 @@ class Poisson(CountModel):
            An ``offset`` or ``exposure`` with one column, such as a one-column
            DataFrame, is used as 1d. It gave an array with a column for each
            row of the offset or exposure.
+
+        .. versionchanged:: 0.16.0
+
+           With ``which="prob"``, the probability of a value in `y_values`
+           that is not a nonnegative integer is 0. It could be positive.
         """
         # Note docstring is reused by other count models
 
@@ -2506,7 +2511,7 @@ class Poisson(CountModel):
                 offset=offset,
             )[:, None]
             # uses broadcasting
-            return stats.poisson._pmf(y_values, mu)
+            return stats.poisson.pmf(y_values, mu)
         else:
             raise ValueError("Value of the `which` option is not recognized")
 

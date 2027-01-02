@@ -1,0 +1,2 @@
+- ``Poisson`` ``predict(which="prob")`` returns 0 for ``y_values`` that are
+  negative or not integers. :pr:`13005`

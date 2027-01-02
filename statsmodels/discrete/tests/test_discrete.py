@@ -4025,6 +4025,18 @@ def test_poisson_results_predict_prob(n, use_exog):
     assert_allclose(prob, stats.poisson.pmf(counts[None, :], mu[:, None]), rtol=1e-12)
 
 
+def test_poisson_predict_prob_not_a_count():
+    # only nonnegative integers have positive probability
+    endog, exog, _, _ = _count_model_data(nobs=60)
+    res = Poisson(endog, exog).fit(disp=0)
+    y_values = np.array([-1, -0.5, 0, 1, 1.5])
+    prob = res.predict(exog=exog[:3], which="prob", y_values=y_values)
+    mu = np.exp(exog[:3] @ res.params)
+    assert_allclose(prob[:, [0, 1, 4]], 0, atol=0)
+    expected = np.column_stack([np.exp(-mu), mu * np.exp(-mu)])
+    assert_allclose(prob[:, [2, 3]], expected, rtol=1e-13)
+
+
 @pytest.mark.parametrize("formula", [False, True])
 def test_poisson_results_predict_prob_dataframe(formula):
     # With a DataFrame exog, predict returns a Series, which pandas 3 does not
