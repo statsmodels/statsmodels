@@ -108,13 +108,22 @@ def __getattr__(name):
     return _removed_name(name)
 
 
-def opt_wrapper(func):
+def opt_wrapper(func, upper=None):
     def f(*args, **kwargs):
         # The smoothers return the array of residuals
         err = func(*args, **kwargs)
-        # The sum is inf where the parameters make a multiplicative trend explode
-        with np.errstate(over="ignore"):
-            return err.T @ err
+        # The sum is inf or nan where the parameters make a multiplicative
+        # trend explode
+        with np.errstate(over="ignore", invalid="ignore"):
+            value = err.T @ err
+            # A comparison with nan is False
+            if upper is None or value <= upper:
+                return value
+            # Increase with the log of the sum above `upper`, since an optimizer
+            # can stop at a constant
+            largest = np.finfo(float).max
+            value = min(largest, value)
+            return upper * (1 + np.log(value / upper))
 
     return f
 
@@ -1055,6 +1064,18 @@ class ExponentialSmoothing(TimeSeriesModel):
         initial_p = scaled[sel]
         # Ensure parameters are transformed internally
         hw_args.transform = True
+        # A multiplicative trend explodes at some trial points. The line search
+        # of the optimizer stops at a sum of squares that is nan, and takes a
+        # tiny step after a huge one, so use the log of a sum that is a large
+        # multiple of that of the start and of the data. SLSQP takes a shorter
+        # step after nan itself, and can stop at a limited value
+        sum_squares = opt_wrapper(func)
+        upper = None
+        if str(method).upper() != "SLSQP":
+            start = sum_squares(initial_p, hw_args)
+            upper = float(hw_args.y @ hw_args.y)
+            upper = 1e4 * (max(upper, start) if np.isfinite(start) else upper)
+        obj = opt_wrapper(func, upper)
         if method in ("least_squares", "ls"):
             # Least squares uses a different format for bounds
             ls_bounds = lb, ub
@@ -1085,11 +1106,9 @@ class ExponentialSmoothing(TimeSeriesModel):
             default_kwargs[BASINHOPPING_RNG] = _basinhopping_rng(
                 default_kwargs.pop("seed", None), default_kwargs.pop("rng", None)
             )
-            obj = opt_wrapper(func)
             res = basinhopping(obj, initial_p, **default_kwargs)
             success = res.lowest_optimization_result.success
         else:
-            obj = opt_wrapper(func)
             self._check_blocked_keywords(kwargs, ("args", "bounds", "method"))
             res = minimize(
                 obj,
@@ -1100,6 +1119,9 @@ class ExponentialSmoothing(TimeSeriesModel):
                 **kwargs,
             )
             success = res.success
+        if method not in ("least_squares", "ls"):
+            # The optimizer can report the value of its last trial point
+            res.fun = sum_squares(res.x, hw_args)
         # finally transform to restricted space
         scaled[sel] = res.x
         scaled[:3] = to_restricted(scaled, sel, hw_args.bounds, self._restrict_trend)
@@ -1241,6 +1263,12 @@ class ExponentialSmoothing(TimeSeriesModel):
            The data are divided by a scale before the optimization. Before,
            the estimates depended on the units of the data, and fits of data
            with large values often stopped far from the minimum.
+
+        .. versionchanged:: 0.16.0
+
+           The optimizer does not stop at parameters for which a multiplicative
+           trend or season makes the sum of squared errors nan or huge, and
+           ``mle_retvals.fun`` is the sum at the returned parameters.
 
         References
         ----------
