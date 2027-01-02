@@ -5,12 +5,23 @@ Created on Fri Jun 28 14:19:26 2013
 Author: Josef Perktold
 """
 
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_almost_equal, assert_array_less
+import pytest
 from scipy import stats
 
 from statsmodels.base.model import GenericLikelihoodModel
 from statsmodels.iolib.summary import Summary
+from statsmodels.miscmodels.count import (
+    PoissonGMLE,
+    PoissonOffsetGMLE,
+    PoissonZiGMLE,
+)
+from statsmodels.miscmodels.ordinal_model import OrderedModel
+from statsmodels.miscmodels.tmodel import TLinearModel
+from statsmodels.tools.sm_exceptions import ValueWarning
 
 
 class MyPareto(GenericLikelihoodModel):
@@ -240,6 +251,30 @@ class TestTwoPeakLLHNoExog:
         assert_allclose(res_bs[2].mean(0), self.params, rtol=1e-1)
         # SMOKE test,
         res.summary()
+
+
+@pytest.mark.parametrize(
+    "model_class",
+    [OrderedModel, TLinearModel, PoissonGMLE, PoissonOffsetGMLE, PoissonZiGMLE],
+)
+def test_unknown_init_keyword(model_class):
+    # a misspelled option was set as an attribute and had no effect
+    rng = np.random.default_rng(4711)
+    exog = rng.standard_normal((30, 2))
+    endog = rng.integers(0, 3, size=30)
+    with pytest.warns(ValueWarning, match="unknown kwargs \\['dist'\\]"):
+        model_class(endog, exog, dist="logit")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ValueWarning)
+        model_class(endog, exog, missing="drop", hasconst=False)
+
+
+def test_subclass_init_keywords():
+    # keywords of other subclasses set attributes as before
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ValueWarning)
+        mod = MyPareto(np.arange(1.0, 10.0), my_option=3)
+    assert mod.my_option == 3
 
 
 def test_reduceparams_expandparams_roundtrip():

@@ -1,4 +1,5 @@
 from itertools import combinations, permutations
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose
@@ -17,7 +18,7 @@ from statsmodels.genmod import families
 from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools.numdiff import approx_fprime
-from statsmodels.tools.sm_exceptions import ModelWarning
+from statsmodels.tools.sm_exceptions import ModelWarning, ValueWarning
 
 from .results.results_r import load_results_r
 
@@ -2008,6 +2009,22 @@ def test_conditional_mnlogit_negative_endog():
     groups = np.repeat([0, 1], 3)
     with pytest.raises(ValueError, match="negative"):
         ConditionalMNLogit(np.array([-1, 0, 1, 0, 1, 0]), exog, groups=groups)
+
+
+def test_conditional_unknown_keyword(conditional_model):
+    # for example exposure, which the conditional models do not support, was
+    # ignored
+    model_class = type(conditional_model)
+    endog, exog = conditional_model.endog, conditional_model.exog
+    groups = conditional_model.groups
+    with pytest.warns(ValueWarning, match="unknown kwargs \\['exposure'\\]"):
+        model_class(endog, exog, groups=groups, exposure=np.ones(len(endog)))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ValueWarning)
+        model_class(
+            endog, exog, groups=groups, offset=np.zeros(len(endog)),
+            missing="drop",
+        )
 
 
 @pytest.mark.parametrize("model_class", [ConditionalLogit, ConditionalPoisson])

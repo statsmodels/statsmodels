@@ -101,6 +101,7 @@ class _ConditionalModel(base.LikelihoodModel):
                 raise ValueError(msg)
 
         super().__init__(endog, exog, missing=missing, **kwargs)
+        self._check_kwargs(kwargs, self._row_inputs)
 
         if self.data.const_idx is not None:
             msg = "Conditional models should not have an intercept in the design matrix"
