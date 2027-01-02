@@ -25,6 +25,11 @@ class TSMLEModel(LikelihoodModel):
     """
     Univariate time series model for estimation with maximum likelihood
 
+    .. deprecated:: 0.15.0
+
+       ``TSMLEModel`` is deprecated and will be removed after statsmodels 0.17
+       is released. It has been superseded by ``statsmodels.tsa.statespace``.
+
     Parameters
     ----------
     endog : array_like

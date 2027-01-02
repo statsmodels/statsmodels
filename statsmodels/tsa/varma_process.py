@@ -50,6 +50,8 @@ def _deprecated(name, alternative=None):
     )
     if alternative is not None:
         msg += f" Use {alternative} instead."
+    else:
+        msg += " It has no replacement."
     warnings.warn(msg, FutureWarning, stacklevel=_stacklevel_outside_statsmodels())
 
 
@@ -60,7 +62,7 @@ def varfilter(x, a):
     .. deprecated:: 0.16.0
 
        varfilter is not used by statsmodels and will be removed after
-       statsmodels 0.18 is released.
+       statsmodels 0.18 is released. It has no replacement.
 
     x can be 2d, a can be 1d, 2d, or 3d
 
@@ -231,7 +233,7 @@ def vargenerate(ar, u, initvalues=None):
     .. deprecated:: 0.16.0
 
        vargenerate is not used by statsmodels and will be removed after
-       statsmodels 0.18 is released.
+       statsmodels 0.18 is released. It has no replacement.
 
     similar to gauss
     uses loop
@@ -254,32 +256,6 @@ def vargenerate(ar, u, initvalues=None):
         (nobs + max(nlags - 1, len(initvalues)), nvars); the presample
         values, including the initial condition y_0 = 0, are not
         trimmed.
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> from statsmodels.tsa.varma_process import vargenerate
-
-    Generate a random sample of a VAR
-
-    >>> nobs, nvars = 10, 2
-    >>> rng = np.random.default_rng(12345)
-    >>> u = rng.standard_normal((nobs, nvars))
-    >>> a21 = np.array([[[1.0, 0.0], [0.0, 1.0]], [[-0.8, 0.0], [0.0, -0.6]]])
-    >>> sar = vargenerate(a21, u)
-    >>> sar.shape
-    (11, 2)
-
-    Impulse response to an initial shock to the first variable
-
-    >>> imp = np.zeros((nobs, nvars))
-    >>> imp[0, 0] = 1
-    >>> irf = vargenerate(a21, imp)
-    >>> irf[:4]
-    array([[0.  , 0.  ],
-           [1.  , 0.  ],
-           [0.8 , 0.  ],
-           [0.64, 0.  ]])
     """
     _deprecated("vargenerate")
     return _vargenerate(ar, u, initvalues)
@@ -346,20 +322,6 @@ def padone(x, front=0, back=0, axis=0, fillvalue=0):
     -----
     .. versionchanged:: 0.16.0
        Fixed a TypeError that was raised for every input.
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> from statsmodels.tsa.varma_process import padone
-    >>> padone(np.ones((2,3)),1,3,axis=1)
-    array([[0., 1., 1., 1., 0., 0., 0.],
-           [0., 1., 1., 1., 0., 0., 0.]])
-
-    >>> padone(np.ones((2,3)),1,1, fillvalue=np.nan)
-    array([[nan, nan, nan],
-           [ 1.,  1.,  1.],
-           [ 1.,  1.,  1.],
-           [nan, nan, nan]])
     """
     _deprecated("padone", "numpy.pad")
     # primitive version
@@ -409,18 +371,6 @@ def trimone(x, front=0, back=0, axis=0):
     -----
     .. versionchanged:: 0.16.0
        Fixed a TypeError that was raised for every input.
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> from statsmodels.tsa.varma_process import trimone
-    >>> xp = np.pad(np.ones((2, 3)), ((0, 0), (1, 3)))
-    >>> xp
-    array([[0., 1., 1., 1., 0., 0., 0.],
-           [0., 1., 1., 1., 0., 0., 0.]])
-    >>> trimone(xp,1,3,1)
-    array([[1., 1., 1.],
-           [1., 1., 1.]])
     """
     _deprecated("trimone", "slicing")
     shape = np.array(x.shape)
@@ -497,28 +447,15 @@ class _Var:
     """
     Obsolete VAR class, use tsa.VAR instead, for internal use only
 
+    .. deprecated:: 0.15.0
+
+       ``_Var`` is deprecated and will be removed after statsmodels 0.17 is
+       released. Use ``statsmodels.tsa.api.VAR`` instead.
+
     Parameters
     ----------
     y : ndarray or DataFrame
         The data, of shape (nobs, nvars), with observations in rows.
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> from statsmodels.tsa.varma_process import _Var
-    >>> rng = np.random.default_rng(0)
-    >>> a = np.array([[0.8, 0.0], [-0.1, 0.8]])
-    >>> y = np.zeros((500, 2))
-    >>> for t in range(1, 500):
-    ...     y[t] = a @ y[t - 1] + rng.standard_normal(2)
-    >>> v = _Var(y)
-    >>> v.fit(1)
-    >>> v.arhat.round(2)
-    array([[[ 1.  ,  0.  ],
-            [ 0.  ,  1.  ]],
-    <BLANKLINE>
-           [[-0.83,  0.09],
-            [ 0.02, -0.75]]])
     """
 
     def __init__(self, y):
@@ -637,23 +574,6 @@ class _Var:
            ``df_resid``: it scaled ``inv(xred.T @ xred)`` by the residual
            sum of squares of each equation instead of its residual
            variance.
-
-        Examples
-        --------
-        The block of the first equation is the matching block of the
-        covariance of the VAR estimates:
-
-        >>> import numpy as np
-        >>> from statsmodels.tsa.api import VAR
-        >>> from statsmodels.tsa.varma_process import _Var
-        >>> rng = np.random.default_rng(12345)
-        >>> y = rng.standard_normal((100, 2))
-        >>> v = _Var(y)
-        >>> v.fit(1)
-        >>> v.covmat()
-        >>> cov = VAR(y).fit(1, trend="n").cov_params()
-        >>> np.allclose(v.paramcov[:, :, 0], cov[0::2, 0::2])
-        True
         """
         # The residual variance of each equation, with the degrees of freedom
         # of VAR: the observations in the regression less the coefficients of

@@ -1,3 +1,13 @@
+"""
+Holt-Winters exponential smoothing
+
+.. deprecated:: 0.16.0
+
+   ``PY_SMOOTHERS`` is not used by ``ExponentialSmoothing``, is deprecated and
+   will be removed after statsmodels 0.18 is released. ``ExponentialSmoothing``
+   uses the smoothers in ``SMOOTHERS``.
+"""
+
 import warnings
 
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels

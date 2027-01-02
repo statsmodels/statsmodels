@@ -23,6 +23,11 @@ class TsaDescriptive:
     """
     Collection of descriptive statistical methods for time series
 
+    .. deprecated:: 0.15.0
+
+       ``TsaDescriptive`` is deprecated and will be removed after statsmodels
+       0.17 is released. It has no replacement.
+
     Parameters
     ----------
     data : ndarray or Series
@@ -52,7 +57,8 @@ class TsaDescriptive:
             "TsaDescriptive is deprecated. Although documented, it has had "
             "no test coverage and no internal callers, and its behavior is "
             "not guaranteed. It will be removed after statsmodels 0.17 is "
-            "released. If you rely on this class, please open an issue at "
+            "released. It has no replacement. If you rely on this class, "
+            "please open an issue at "
             "https://github.com/statsmodels/statsmodels/issues.",
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),

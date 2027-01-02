@@ -1251,11 +1251,14 @@ def _raises_2d(arg, shape):
     return f"^{arg} must be 1-D, got an array with shape {re.escape(str(shape))}$"
 
 
-def _warns_2d(arg):
-    # The message for input with more than one dimension that returned before
+def _warns_2d(arg, *, wrong_row=False):
+    # The message for input with more than one dimension that returned before.
+    # wrong_row is for the functions whose result for a row is wrong.
+    suffix = " The result for a row is wrong." if wrong_row else ""
     return (
         f"^{arg} must be 1-D. Passing an array with 2 dimensions is deprecated "
-        "and will raise a ValueError after statsmodels 0.18 is released.$"
+        "and will raise a ValueError after statsmodels 0.18 is released."
+        f"{re.escape(suffix)}$"
     )
 
 
@@ -1375,7 +1378,8 @@ def test_white_noise_2d_deprecated(func, arg, shape):
     # after the first.
     polynomials = {"ar": [1.0], "ma": [1.0]}
     polynomials[arg] = _as_2d([1.0, -0.5] if arg == "ar" else [1.0, 0.4], shape)
-    with pytest.warns(FutureWarning, match=_warns_2d(arg)) as record:
+    match = _warns_2d(arg, wrong_row=shape == "row")
+    with pytest.warns(FutureWarning, match=match) as record:
         res = func(polynomials["ar"], polynomials["ma"], 4)
     assert_allclose(res, [1.0, 0.0, 0.0, 0.0], rtol=1e-15)
     # arma_acf and arma_pacf call arma_acovf, which does not warn again, and

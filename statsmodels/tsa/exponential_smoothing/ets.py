@@ -2955,6 +2955,10 @@ class ETSResults(base.StateSpaceMLEResults):
         **simulate_kwargs
             Additional arguments passed to the ``simulate`` method.
 
+            .. deprecated:: 0.15
+
+               The ``random_state`` keyword is deprecated. Use ``rng``.
+
         Returns
         -------
         PredictionResults

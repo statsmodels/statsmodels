@@ -228,7 +228,9 @@ def normality_summary(results):
         "statsmodels.tsa.vector_ar.output.normality_summary is deprecated and "
         "is not exported from any public statsmodels API; it has no callers "
         "in statsmodels. It will be removed after statsmodels 0.18 is "
-        "released. If you rely on this function, please open an issue at "
+        "released. Use the summary method of the result of "
+        "VARResults.test_normality instead. If you rely on this function, "
+        "please open an issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,
         stacklevel=_stacklevel_outside_statsmodels(),
@@ -244,7 +246,8 @@ def hypothesis_test_table(results, title, null_hyp):
 
     .. deprecated:: 0.16.0
         ``hypothesis_test_table`` has no callers in statsmodels. It will be
-        removed after statsmodels 0.18 is released.
+        removed after statsmodels 0.18 is released. For the tests of
+        ``VARResults``, use the ``summary`` method of the result instead.
 
     Parameters
     ----------
@@ -265,7 +268,9 @@ def hypothesis_test_table(results, title, null_hyp):
         "statsmodels.tsa.vector_ar.output.hypothesis_test_table is deprecated "
         "and is not exported from any public statsmodels API; it has no "
         "callers in statsmodels. It will be removed after statsmodels 0.18 "
-        "is released. If you rely on this function, please open an issue at "
+        "is released. For the tests of VARResults, use the summary method of "
+        "the result instead. If you rely on this function, please open an "
+        "issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,
         stacklevel=_stacklevel_outside_statsmodels(),

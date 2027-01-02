@@ -581,9 +581,12 @@ def miso_lfilter(ar, ma, x, useic=False):
 
            ``x``, ``ar`` and ``ma`` are converted with ``array_like``, so a
            list or tuple ``x``, a column ``ar`` and a 1-d ``x`` or ``ma``
-           work where they raised, and ``useic`` can be an ndarray. A 2-d
-           ``ma`` without one column per column of a 2-d ``x`` is
-           deprecated.
+           work where they raised, and ``useic`` can be an ndarray.
+
+        .. deprecated:: 0.16.0
+
+           A 2-d ``ma`` without one column per column of a 2-d ``x`` is
+           deprecated and will raise a ValueError in statsmodels 0.18.
     useic : array_like or bool, optional
         Initial conditions for the AR filter, as accepted by
         ``scipy.signal.lfiltic``: the values of the filtered series before

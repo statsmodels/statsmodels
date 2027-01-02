@@ -310,6 +310,12 @@ def detrend(x, order=1, axis=0):
         columns. A negative value counts from the last axis, so that -1 is
         the last axis.
 
+        .. deprecated:: 0.16.0
+
+           A value that is out of bounds for `x` is used as axis 0, with a
+           ``FutureWarning``. It will raise after statsmodels 0.18 is
+           released.
+
     Returns
     -------
     ndarray, Series, or DataFrame
@@ -879,7 +885,7 @@ def unintegrate_levels(x, d):
 
     .. deprecated:: 0.16.0
         ``unintegrate_levels`` has no callers in statsmodels. It will be
-        removed after statsmodels 0.18 is released.
+        removed after statsmodels 0.18 is released. It has no replacement.
 
     Parameters
     ----------
@@ -902,7 +908,8 @@ def unintegrate_levels(x, d):
         "statsmodels.tsa.tsatools.unintegrate_levels is deprecated and is not "
         "exported from any public statsmodels API; it has no callers in "
         "statsmodels. It will be removed after statsmodels 0.18 is released. "
-        "If you rely on this function, please open an issue at "
+        "It has no replacement. If you rely on this function, please open an "
+        "issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,
         stacklevel=_stacklevel_outside_statsmodels(),
@@ -918,7 +925,7 @@ def unintegrate(x, levels):
 
     .. deprecated:: 0.16.0
         ``unintegrate`` has no callers in statsmodels. It will be removed
-        after statsmodels 0.18 is released.
+        after statsmodels 0.18 is released. It has no replacement.
 
     Parameters
     ----------
@@ -933,23 +940,13 @@ def unintegrate(x, levels):
     -------
     y : ndarray
         The original series de-differenced
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> from statsmodels.tsa.tsatools import unintegrate, unintegrate_levels
-    >>> x = np.array([1, 3, 9., 19, 8.])
-    >>> levels = unintegrate_levels(x, 2)
-    >>> levels
-    array([1., 2.])
-    >>> unintegrate(np.diff(x, 2), levels)
-    array([ 1.,  3.,  9., 19.,  8.])
     """
     warnings.warn(
         "statsmodels.tsa.tsatools.unintegrate is deprecated and is not "
         "exported from any public statsmodels API; it has no callers in "
         "statsmodels. It will be removed after statsmodels 0.18 is released. "
-        "If you rely on this function, please open an issue at "
+        "It has no replacement. If you rely on this function, please open an "
+        "issue at "
         "https://github.com/statsmodels/statsmodels/issues.",
         FutureWarning,
         stacklevel=_stacklevel_outside_statsmodels(),

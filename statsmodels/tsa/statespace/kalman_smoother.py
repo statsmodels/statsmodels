@@ -317,9 +317,14 @@ class KalmanSmoother(KalmanFilter):
             .. versionchanged:: 0.16.0
 
                `smooth_univariate` sets the univariate smoothing flag if
-               univariate filtering is used. Before, it was ignored. Without
-               univariate filtering, it is still ignored and raises a
-               FutureWarning.
+               univariate filtering is used. Before, it was ignored.
+
+            .. deprecated:: 0.16.0
+
+               ``smooth_univariate=True`` without univariate filtering is
+               still ignored, with a FutureWarning. After statsmodels 0.18 is
+               released, the flag will be set, and smoothing will raise a
+               ValueError.
 
         Notes
         -----
@@ -448,10 +453,14 @@ class KalmanSmoother(KalmanFilter):
             .. versionchanged:: 0.16.0
 
                `smooth_method` is used. Before, it was ignored and the
-               smoothing method of the model was always used. A method that
-               cannot be used with the filter method (univariate smoothing
-               without univariate filtering, or the reverse) is still
-               ignored, with a FutureWarning.
+               smoothing method of the model was always used.
+
+            .. deprecated:: 0.16.0
+
+               A method that cannot be used with the filter method
+               (univariate smoothing without univariate filtering, or the
+               reverse) is still ignored, with a FutureWarning. After
+               statsmodels 0.18 is released, it will raise a ValueError.
         results : type or object, optional
             Not used. A new object of the model's results class is always
             returned.

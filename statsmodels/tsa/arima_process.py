@@ -68,6 +68,8 @@ def _validate_lags(value, name, bool_deprecated=False):
 
 # The start of the FutureWarning of _require_1d
 _NOT_1D_DEPRECATED = r"\w+ must be 1-D\. Passing an array with"
+# The functions that return a result for a row, which is wrong
+_ROW_RESULT_IS_WRONG = ("arma_acovf", "arma_acf", "arma_pacf")
 
 
 def _require_1d(*names):
@@ -115,10 +117,15 @@ def _require_1d(*names):
                     f"{name} must be 1-D, got an array with shape {shape}"
                 ) from exc
             for name, shape in not_1d:
-                warnings.warn(
+                msg = (
                     f"{name} must be 1-D. Passing an array with {len(shape)} "
                     "dimensions is deprecated and will raise a ValueError after "
-                    "statsmodels 0.18 is released.",
+                    "statsmodels 0.18 is released."
+                )
+                if func.__name__ in _ROW_RESULT_IS_WRONG and shape[-1] > 1:
+                    msg += " The result for a row is wrong."
+                warnings.warn(
+                    msg,
                     FutureWarning,
                     stacklevel=_stacklevel_outside_statsmodels(),
                 )
@@ -221,8 +228,9 @@ def arma_acovf(ar, ma, nobs=10, sigma2=1, dtype=None):
         .. deprecated:: 0.16.0
 
            2-D input that returned a result is deprecated and will raise a
-           ValueError after statsmodels 0.18 is released. Other 2-D input
-           raises a ValueError.
+           ValueError after statsmodels 0.18 is released. The result for a
+           row with more than one element is wrong. Other 2-D input raises a
+           ValueError.
     ma : array_like
         The coefficients for moving-average lag polynomial, including zero lag.
         Must be 1-D.
@@ -230,8 +238,9 @@ def arma_acovf(ar, ma, nobs=10, sigma2=1, dtype=None):
         .. deprecated:: 0.16.0
 
            2-D input that returned a result is deprecated and will raise a
-           ValueError after statsmodels 0.18 is released. Other 2-D input
-           raises a ValueError.
+           ValueError after statsmodels 0.18 is released. The result for a
+           row with more than one element is wrong. Other 2-D input raises a
+           ValueError.
     nobs : int, optional
         The number of terms (lags plus zero lag) to include in returned acovf.
     sigma2 : float, optional
@@ -321,8 +330,9 @@ def arma_acf(ar, ma, lags=10):
         .. deprecated:: 0.16.0
 
            2-D input that returned a result is deprecated and will raise a
-           ValueError after statsmodels 0.18 is released. Other 2-D input
-           raises a ValueError.
+           ValueError after statsmodels 0.18 is released. The result for a
+           row with more than one element is wrong. Other 2-D input raises a
+           ValueError.
     ma : array_like
         Coefficients for moving-average lag polynomial, including zero lag.
         Must be 1-D.
@@ -330,8 +340,9 @@ def arma_acf(ar, ma, lags=10):
         .. deprecated:: 0.16.0
 
            2-D input that returned a result is deprecated and will raise a
-           ValueError after statsmodels 0.18 is released. Other 2-D input
-           raises a ValueError.
+           ValueError after statsmodels 0.18 is released. The result for a
+           row with more than one element is wrong. Other 2-D input raises a
+           ValueError.
     lags : int, optional
         The number of terms (lags plus zero lag) to include in returned acf.
 
@@ -364,8 +375,9 @@ def arma_pacf(ar, ma, lags=10):
         .. deprecated:: 0.16.0
 
            2-D input that returned a result is deprecated and will raise a
-           ValueError after statsmodels 0.18 is released. Other 2-D input
-           raises a ValueError.
+           ValueError after statsmodels 0.18 is released. The result for a
+           row with more than one element is wrong. Other 2-D input raises a
+           ValueError.
     ma : array_like
         The coefficients for moving-average lag polynomial, including zero lag.
         Must be 1-D.
@@ -373,8 +385,9 @@ def arma_pacf(ar, ma, lags=10):
         .. deprecated:: 0.16.0
 
            2-D input that returned a result is deprecated and will raise a
-           ValueError after statsmodels 0.18 is released. Other 2-D input
-           raises a ValueError.
+           ValueError after statsmodels 0.18 is released. The result for a
+           row with more than one element is wrong. Other 2-D input raises a
+           ValueError.
     lags : int, optional
         The number of terms (lags plus zero lag) to include in returned pacf.
         Must be a positive integer.

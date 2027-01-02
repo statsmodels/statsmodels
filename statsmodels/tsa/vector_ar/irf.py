@@ -822,13 +822,18 @@ class IRAnalysis(BaseIRAnalysis):
 
                Each value must be between 0 and periods - 1. A valid
                component could be rejected and a value of periods or more
-               could pass the check. Negative values select eigenvalues
-               from the end; they are deprecated and issue a FutureWarning.
+               could pass the check.
 
                With fewer than `periods` replications, a value that selects
                one of the zero eigenvalues (see `repl`) raises a
                ``ValueError``. The band used one of their eigenvectors,
                which are not determined.
+
+            .. deprecated:: 0.16.0
+
+               Negative values select eigenvalues from the end; they issue a
+               FutureWarning and will raise a ValueError after statsmodels
+               0.18 is released.
 
         Returns
         -------
@@ -990,8 +995,13 @@ class IRAnalysis(BaseIRAnalysis):
 
                Each value must be between 0 and periods - 1. A valid
                component could be rejected and a value of periods or more
-               could pass the check. Negative values select eigenvalues
-               from the end; they are deprecated and issue a FutureWarning.
+               could pass the check.
+
+            .. deprecated:: 0.16.0
+
+               Negative values select eigenvalues from the end; they issue a
+               FutureWarning and will raise a ValueError after statsmodels
+               0.18 is released.
 
         Returns
         -------
@@ -1151,14 +1161,18 @@ class IRAnalysis(BaseIRAnalysis):
             .. versionchanged:: 0.16.0
 
                Each value must be between 0 and neqs * periods - 1. Values
-               of neqs * periods or more were not checked. Negative values
-               select eigenvalues from the end; they are deprecated and
-               issue a FutureWarning.
+               of neqs * periods or more were not checked.
 
                `component` is used and no longer overwritten. It was
                ignored: the largest eigenvalue was always used, and the
                indices of the largest eigenvalues were written into the
                array passed.
+
+            .. deprecated:: 0.16.0
+
+               Negative values select eigenvalues from the end; they issue a
+               FutureWarning and will raise a ValueError after statsmodels
+               0.18 is released.
 
         Returns
         -------
