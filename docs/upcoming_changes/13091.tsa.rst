@@ -1,0 +1,3 @@
+- ``ARDLResults.apply`` raises if ``fixed`` does not match the model. With
+  ``refit=True`` it, and ``append``, fit a model without the fixed regressors.
+  The columns of a DataFrame ``fixed`` are selected by name. :pr:`13091`
