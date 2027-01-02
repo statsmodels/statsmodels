@@ -658,3 +658,81 @@ def test_remove_data_overridden_base_class_data():
     res.remove_data()
     assert res._cache["resid_pearson"] is resid_pearson
     assert "resid_response" not in res._cache
+
+
+def _removed_data_results(name):
+    rng = np.random.default_rng(12345)
+    exog = sm.add_constant(rng.standard_normal((100, 2)))
+    endog = exog @ [1.0, 0.5, -0.5] + rng.standard_normal(100)
+    binary = (endog > 1).astype(float)
+    counts = np.floor(np.exp(endog / 3))
+    groups = np.repeat(np.arange(20), 5)
+    factories = {
+        "ols": lambda: sm.OLS(endog, exog).fit(),
+        "wls": lambda: sm.WLS(endog, exog, weights=np.ones(100)).fit(),
+        "glm": lambda: sm.GLM(binary, exog, family=sm.families.Binomial()).fit(),
+        "logit": lambda: sm.Logit(binary, exog).fit(disp=False),
+        "poisson": lambda: sm.Poisson(counts, exog).fit(disp=False),
+        "rlm": lambda: sm.RLM(endog, exog).fit(),
+        "quantreg": lambda: sm.QuantReg(endog, exog).fit(bandwidth_scale="resid"),
+        "mixedlm": lambda: sm.MixedLM(
+            endog + rng.standard_normal(20)[groups], exog, groups=groups
+        ).fit(),
+        "gee": lambda: sm.GEE(endog, exog, groups=groups).fit(),
+        # results of PHReg with array data are not wrapped
+        "phreg": lambda: sm.PHReg(np.exp(endog), exog[:, 1:]).fit(),
+        "sarimax": lambda: sm.tsa.SARIMAX(endog, order=(1, 0, 0)).fit(disp=False),
+        "arima": lambda: sm.tsa.ARIMA(endog, order=(1, 0, 0)).fit(),
+    }
+    return factories[name]()
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "ols",
+        "wls",
+        "glm",
+        "logit",
+        "poisson",
+        "quantreg",
+        "mixedlm",
+        "gee",
+        "phreg",
+        "sarimax",
+        "arima",
+    ],
+)
+def test_summary_after_remove_data_raises(name):
+    res = _removed_data_results(name)
+    res.remove_data()
+    match = r"removed by remove_data\(\).*summary\(\) must be called before"
+    with pytest.raises(ValueError, match=match):
+        res.summary()
+    unpickled, _ = check_pickle(res)
+    with pytest.raises(ValueError, match=match):
+        unpickled.summary()
+
+
+@pytest.mark.parametrize("name", ["ols", "logit", "mixedlm", "phreg", "arima"])
+def test_summary_before_remove_data(name):
+    res = _removed_data_results(name)
+    expected = res.summary().tables[1]
+    res.remove_data()
+    assert str(res.summary().tables[1]) == str(expected)
+    unpickled, _ = check_pickle(res)
+    assert str(unpickled.summary().tables[1]) == str(expected)
+
+
+def test_summary_after_remove_data_without_data():
+    # the summary of RLM does not need the data
+    res = _removed_data_results("rlm")
+    res.remove_data()
+    res.summary()
+
+
+def test_summary_error_with_data_unchanged():
+    # only an error after remove_data is replaced
+    res = _removed_data_results("ols")
+    with pytest.raises(TypeError):
+        res.summary(alpha="a")
