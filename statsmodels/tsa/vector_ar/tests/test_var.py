@@ -3276,6 +3276,17 @@ def test_reorder_by_position():
         res.reorder([0, 1])
 
 
+@pytest.mark.parametrize(
+    "order",
+    [[0, 0, 1], [-1, 0, 1], [1, 2, 3], ["realgdp", "realgdp", "realinv"]],
+    ids=["repeated", "negative", "too_large", "repeated_name"],
+)
+def test_reorder_not_a_permutation_raises(order):
+    res = VAR(get_macrodata()).fit(maxlags=2)
+    with pytest.raises(ValueError, match="each variable exactly once"):
+        res.reorder(order)
+
+
 @pytest.mark.parametrize("signif", [0, 1, 1.5])
 def test_causality_invalid_signif(bivariate_var_result, signif):
     with pytest.raises(ValueError, match="signif has to be between 0 and 1"):
