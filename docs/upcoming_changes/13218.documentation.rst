@@ -1,0 +1,2 @@
+- The docstring of ``VECMResults.test_whiteness`` says how its degrees of
+  freedom differ from those of the R package vars. :pr:`13218`
