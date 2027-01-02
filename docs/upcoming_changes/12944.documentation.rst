@@ -1,0 +1,4 @@
+- Corrected the docstrings of ``use_correction`` of the HAC and panel
+  covariances, of ``demean`` and ``use_lr`` of ``compare_lm_test``, of the
+  default ``weights`` of ``get_prediction`` and of the exception of
+  ``cov_cluster_2groups``. :pr:`12944`
