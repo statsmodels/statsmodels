@@ -3327,6 +3327,14 @@ def test_plot_acorr_endog(bivariate_var_result, close_figures):
         assert_allclose(dashed, [-bound, bound], rtol=1e-12)
 
 
+@pytest.mark.thread_unsafe(reason="uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("resid, kind", [(True, "residuals"), (False, "endog")])
+def test_plot_acorr_title(bivariate_var_result, close_figures, resid, kind):
+    fig = bivariate_var_result.plot_acorr(nlags=3, resid=resid)
+    assert fig.get_suptitle().startswith(f"ACF plots for {kind} with")
+
+
 def _var_forms_data(form, y):
     index = None
     if form == "datetime":

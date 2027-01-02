@@ -1,0 +1,2 @@
+- ``VARResults.plot_acorr(resid=False)`` no longer titles the plot as residual
+  autocorrelations. :pr:`13185`
