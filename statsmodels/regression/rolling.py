@@ -18,7 +18,11 @@ from pandas import DataFrame, MultiIndex, Series
 from scipy import stats
 
 from statsmodels.base import model
-from statsmodels.base.model import LikelihoodModelResults, Model
+from statsmodels.base.model import (
+    LikelihoodModelResults,
+    Model,
+    _conf_int_alpha,
+)
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.formula.formulatools import get_matrices_eval_env
 from statsmodels.regression.linear_model import (
@@ -1230,6 +1234,8 @@ class RollingRegressionResults:
         return self._wrap(pvalues)
 
     def _conf_int(self, alpha):
+        if np.ndim(alpha) == 0:
+            alpha = _conf_int_alpha(alpha, 1.0)
         bse = np.asarray(self.bse)
 
         if self.use_t:
@@ -1254,6 +1260,11 @@ class RollingRegressionResults:
         alpha : float, optional
             The significance level for the confidence interval. The default
             `alpha` = .05 returns a 95% confidence interval.
+
+            .. versionchanged:: 0.16.0
+
+               A value outside [0, 1] raises a ValueError, and 0 and 1 are
+               deprecated. Such values gave NaN or swapped limits.
 
         Returns
         -------

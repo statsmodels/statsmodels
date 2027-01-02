@@ -942,6 +942,15 @@ def test_summary_title():
     assert res.summary(title="Process fit").title == "Process fit"
 
 
+@pytest.mark.parametrize("alpha", [5, -1, 1.5, np.nan])
+def test_summary_alpha_outside_unit_interval(alpha):
+    # These gave limits that are nan, or swapped
+    rng = np.random.default_rng(20231)
+    res = run_arrays(50, model1, False, rng=rng)
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        res.summary(alpha=alpha)
+
+
 def test_summary_normal_labels():
     # The statistics use the normal distribution and are labelled z and
     # P>|z|; they were labelled tvalues and P>|t|

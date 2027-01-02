@@ -563,6 +563,18 @@ def test_plot_recursive_coefficient_bool(variables, close_figures):
 
 @pytest.mark.thread_unsafe(reason="uses matplotlib")
 @pytest.mark.matplotlib
+@pytest.mark.parametrize("alpha", [5, -1, np.nan])
+def test_plot_recursive_coefficient_alpha_outside_unit_interval(
+    alpha, close_figures
+):
+    # These gave a confidence band of nan, or one with the limits swapped
+    res = RecursiveLS(endog.values, exog.values).fit()
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        res.plot_recursive_coefficient(alpha=alpha)
+
+
+@pytest.mark.thread_unsafe(reason="uses matplotlib")
+@pytest.mark.matplotlib
 @pytest.mark.parametrize("alpha", [0.01, 0.05, 0.1])
 def test_plot_cusum_bounds(alpha, close_figures):
     # The bounds are the lines through (d, +-a sqrt(T - d)) and

@@ -1445,6 +1445,11 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
         alpha : float, optional
             Significance level for the confidence intervals.
 
+            .. versionchanged:: 0.16.0
+
+               A value outside [0, 1] raises a ValueError, and 0 and 1 are
+               deprecated. Such values gave NaN or swapped limits.
+
         Returns
         -------
         Summary
@@ -1483,6 +1488,7 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
 
         from scipy.stats.distributions import norm
 
+        alpha = base._conf_int_alpha(alpha, 1.0)
         # The parameters are asymptotically normal
         df["z"] = df.coef / df["std err"]
         df["P>|z|"] = 2 * norm.sf(np.abs(df["z"]))

@@ -1,0 +1,3 @@
+- ``conf_int`` of the rolling regressions, ``plot_recursive_coefficient`` of
+  ``RecursiveLS`` and ``summary`` of ``ProcessMLE`` raise ``ValueError`` for
+  ``alpha`` outside [0, 1] and warn for 0 and 1. :pr:`13130`
