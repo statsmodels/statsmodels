@@ -1,0 +1,4 @@
+- ``GLS`` raises a ``ValueError`` for a ``sigma`` matrix that is not symmetric,
+  of which only the lower triangle was used, ``fit_regularized`` for a negative
+  ``alpha`` or ``L1_wt`` outside [0, 1], and ``OLS.predict`` for an ``offset``
+  that is not a scalar or 1-d, which gave a 2-d result. :pr:`12940`
