@@ -847,12 +847,21 @@ class RecursiveLSResults(MLEResults):
 
            The constant is not counted for a model that has one. The
            divisor was ``df_model``, which counts it.
+
+        .. versionchanged:: 0.16.0
+
+           Nan without a coefficient to count, as in OLS.
         """
-        return self.ess / (self.df_model - self.k_constant)
+        df = self.df_model - self.k_constant
+        if df <= 0:
+            return np.nan
+        return self.ess / df
 
     @cache_readonly
     def mse_resid(self):
-        """Mean squared error of the residuals"""
+        """Mean squared error of the residuals, nan if df_resid is 0"""
+        if self.df_resid <= 0:
+            return np.nan
         return self.ssr / self.df_resid
 
     @cache_readonly
@@ -870,9 +879,14 @@ class RecursiveLSResults(MLEResults):
            - 1``. It was ``df_resid + df_model``.
         """
         if self.k_constant:
-            return self.centered_tss / (self.df_resid + self.df_model - 1)
+            df = self.df_resid + self.df_model - 1
+            tss = self.centered_tss
         else:
-            return self.uncentered_tss / (self.df_resid + self.df_model)
+            df = self.df_resid + self.df_model
+            tss = self.uncentered_tss
+        if df <= 0:
+            return np.nan
+        return tss / df
 
     def _apply(self, mod, refit=False, fit_kwargs=None):
         # The coefficients are the state of the model and the scale is

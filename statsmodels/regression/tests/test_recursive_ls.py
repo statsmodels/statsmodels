@@ -945,6 +945,30 @@ def test_summary_after_remove_data():
     assert isinstance(res.summary(), Summary)
 
 
+def test_mse_without_degrees_of_freedom():
+    # As in OLS, nan where there is nothing to divide by. These raised
+    # ZeroDivisionError, or gave a negative mean square when every coefficient
+    # was constrained
+    rng = np.random.default_rng(2207)
+    y = rng.standard_normal(20) + 1
+    x = add_constant(rng.standard_normal((20, 1)))
+    res = RecursiveLS(y, np.ones(20)).fit()
+    assert np.isnan(res.mse_model)
+    assert_allclose(res.mse_resid, y.var(ddof=1), rtol=1e-8)
+    for constraints in ("x1 = 1", ["const = 1", "x1 = 1"]):
+        res = RecursiveLS(y, x, constraints=constraints).fit()
+        assert np.isnan(res.mse_model)
+        assert np.isfinite(res.mse_resid)
+    # as many parameters as observations
+    with np.errstate(invalid="ignore"):
+        res = RecursiveLS(y[:2], x[:2]).fit()
+        assert np.isnan(res.mse_resid)
+        res = RecursiveLS(y[:1], np.ones(1)).fit()
+        assert np.isnan(res.mse_resid)
+        assert np.isnan(res.mse_model)
+        assert np.isnan(res.mse_total)
+
+
 def test_constraints_numpy_endog():
     # The numpy branch of the constraint setup used to write the constraint
     # columns into the original endog array without ever appending them:
