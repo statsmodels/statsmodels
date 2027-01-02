@@ -493,3 +493,22 @@ def test_misspelled_cov_kwds_time_series(name):
     assert len(record) == 1
     assert record[0].filename == __file__
     assert_allclose(res.cov_params_default, expected.cov_params_default, rtol=1e-10)
+
+
+@pytest.mark.parametrize("model", [OLS, Poisson])
+def test_hac_use_correction_numpy_bool(data, model):
+    # A NumPy bool, e.g., the result of a comparison, raised a TypeError
+    endog, exog = data[:2]
+    cov_kwds = {"maxlags": 2, "use_correction": np.True_}
+    res = model(endog, exog).fit(cov_type="HAC", cov_kwds=cov_kwds)
+    nobs, k_params = exog.shape
+    if model is OLS:
+        scores = exog * res.resid[:, None]
+        bread = np.linalg.inv(exog.T @ exog)
+    else:
+        scores, bread = _sandwich_parts(res)
+    # Bartlett kernel with two lags and nobs / (nobs - k_params)
+    meat = _hac_meat(scores, [1.0, 2 / 3, 1 / 3])
+    expected = bread @ meat @ bread * nobs / (nobs - k_params)
+    assert_allclose(res.cov_params(), expected, rtol=1e-10)
+    assert "with small sample correction" in res.cov_kwds["description"]
