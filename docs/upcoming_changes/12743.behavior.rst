@@ -1,0 +1,5 @@
+- ``qic`` and ``cic`` of ``OrdinalGEE`` and ``NominalGEE`` treated the binary
+  indicators of one response as independent observations. The quasi-likelihood
+  is now the multinomial log-likelihood, and the penalty uses the information
+  under independence of the observations, so ``qic``, ``qicu`` and ``cic``
+  change. :pr:`12743`
