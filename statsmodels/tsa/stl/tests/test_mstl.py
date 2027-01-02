@@ -107,6 +107,21 @@ def test_auto_fit_with_box_cox(data):
     assert isinstance(mod.est_lmbda, float)
 
 
+@pytest.mark.parametrize("lmbda", [0, 0.0])
+def test_box_cox_zero_takes_logs(data, lmbda):
+    # The Box-Cox transform with lambda 0 is the log
+    res = MSTL(endog=data, periods=(5, 7), lmbda=lmbda).fit()
+    expected = MSTL(endog=np.log(data), periods=(5, 7)).fit()
+    assert_allclose(res.observed, np.log(data), rtol=1e-13)
+    assert_allclose(res.trend, expected.trend, rtol=1e-12)
+    assert_allclose(res.seasonal, expected.seasonal, rtol=1e-12, atol=1e-12)
+
+
+def test_box_cox_false_is_no_transform(data):
+    res = MSTL(endog=data, periods=5, lmbda=False).fit()
+    assert_allclose(res.observed, data)
+
+
 def test_stl_kwargs_smoke(data):
     stl_kwargs = {
         "period": 12,
