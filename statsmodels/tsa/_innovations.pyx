@@ -19,14 +19,16 @@ def innovations_algo(acov, nobs=None, rtol=None):
     Parameters
     ----------
     acov : array_like
-        Array containing autocovariances including lag 0.
+        Array containing autocovariances including lag 0. Must be the
+        autocovariances of a stationary process (positive definite). This is not
+        checked, and `sigma2` can be negative if they are not.
     nobs : int, optional
         Number of periods to run the algorithm.  If not provided, nobs is
         equal to the length of acovf.
     rtol : float, optional
         Tolerance used to check for convergence. Default value is 0 which will
         never prematurely end the algorithm. Checks after 10 iterations and
-        stops if sigma2[i] - sigma2[i - 10] < rtol * sigma2[0]. When the
+        stops if sigma2[i - 10] - sigma2[i] < rtol * sigma2[0]. When the
         stopping condition is met, the remaining values in theta and sigma2
         are forward filled using the value of the final iteration.
 
