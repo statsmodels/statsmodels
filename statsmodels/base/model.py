@@ -1004,6 +1004,15 @@ class LikelihoodModel(Model):
                     For a list of methods and their arguments, see
                     documentation of `scipy.optimize.minimize`.
                     If no method is specified, then BFGS is used.
+                bounds, constraints : optional
+                    Passed to `scipy.optimize.minimize`, which gives a
+                    RuntimeWarning if the method cannot use them.
+
+                    .. versionchanged:: 0.16.0
+
+                       They were ignored without a warning for a method
+                       given in another case, for example "l-bfgs-b", and
+                       for "COBYLA" bounds.
 
         .. versionchanged:: 0.16.0
 

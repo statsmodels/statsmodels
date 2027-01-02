@@ -419,34 +419,29 @@ def _fit_minimize(
 
     # Use Hessian/Jacobian only if they're required by the method
     no_hess = [
-        "Nelder-Mead",
-        "Powell",
-        "CG",
-        "BFGS",
-        "L-BFGS-B",
-        "TNC",
-        "COBYLA",
-        "SLSQP",
+        "nelder-mead",
+        "powell",
+        "cg",
+        "bfgs",
+        "l-bfgs-b",
+        "tnc",
+        "cobyla",
+        "cobyqa",
+        "slsqp",
     ]
-    no_jac = ["Nelder-Mead", "Powell", "COBYLA"]
-    if kwargs["min_method"] in no_hess:
+    no_jac = ["nelder-mead", "powell", "cobyla", "cobyqa"]
+    # SciPy does not distinguish upper and lower case. min_method can also be
+    # a callable
+    name = kwargs["min_method"]
+    name = name.lower() if isinstance(name, str) else name
+    if name in no_hess:
         hess = None
-    if kwargs["min_method"] in no_jac:
+    if name in no_jac:
         score = None
 
-    # Use bounds/constraints only if they're allowed by the method
-    has_bounds = ["L-BFGS-B", "Nelder-Mead", "Powell", "TNC", "SLSQP", "trust-constr"]
-    has_constraints = ["COBYLA", "SLSQP", "trust-constr"]
-
-    if "bounds" in kwargs.keys() and kwargs["min_method"] in has_bounds:
-        bounds = kwargs["bounds"]
-    else:
-        bounds = None
-
-    if "constraints" in kwargs.keys() and kwargs["min_method"] in has_constraints:
-        constraints = kwargs["constraints"]
-    else:
-        constraints = ()
+    # SciPy warns if the method cannot handle bounds or constraints
+    bounds = kwargs.get("bounds")
+    constraints = kwargs.get("constraints", ())
 
     if retall:
         # minimize does not return the iterations, collect them with the

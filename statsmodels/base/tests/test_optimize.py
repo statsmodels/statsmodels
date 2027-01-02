@@ -228,6 +228,47 @@ def test_minimize_scipy_nm():
     assert_almost_equal(xopt, [2, 3.5], 4)
 
 
+@pytest.mark.parametrize(
+    "min_method",
+    ["l-bfgs-b", "nelder-mead", "powell", "tnc", "slsqp", "COBYLA", "cobyla"],
+)
+def test_minimize_bounds_any_case(min_method):
+    # bounds were dropped for a name in another case and for COBYLA
+    func = fit_funcs["minimize"]
+    xopt, _ = func(
+        dummy_bounds_constraint_func,
+        None,
+        (3, 4.5),
+        (),
+        {"min_method": min_method, "bounds": dummy_bounds_tight()},
+        hess=None,
+        full_output=False,
+        disp=0,
+        maxiter=1000,
+    )
+    # the minimum (1, 2.5) is below both lower bounds, and COBYLA has the
+    # lowest precision
+    assert_allclose(xopt, [2, 3.5], rtol=1e-3)
+
+
+@pytest.mark.parametrize("key", ["bounds", "constraints"])
+def test_minimize_unsupported_bounds_warns(key):
+    func = fit_funcs["minimize"]
+    value = dummy_bounds_tight() if key == "bounds" else dummy_constraints()
+    with pytest.warns(RuntimeWarning, match=f"cannot handle {key}"):
+        xopt, _ = func(
+            dummy_bounds_constraint_func,
+            None,
+            (3, 4.5),
+            (),
+            {"min_method": "CG", key: value},
+            hess=None,
+            full_output=False,
+            disp=0,
+        )
+    assert_allclose(xopt, [1, 2.5], rtol=1e-4)
+
+
 @pytest.mark.parametrize("min_method", ["L-BFGS-B", "TNC"])
 def test_minimize_no_hess_method(min_method):
     # GH#9140: L-BFGS-B and TNC do not accept a Hessian, so `hess` must not
