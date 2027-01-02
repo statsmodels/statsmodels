@@ -1,0 +1,3 @@
+- ``DistributedModel`` with a ridge or elastic net penalty no longer adds
+  ``alpha * (1 - L1_wt)`` to the gradient in the debiasing step, which shifted
+  all coefficients. :pr:`13144`
