@@ -1,0 +1,4 @@
+- ``SlicedAverageVarianceEstimation`` with ``bc=False`` divides the weighted
+  sum over the slices by the number of observations, not by the number of
+  slices. ``eigs`` are smaller by the mean slice size; ``params`` do not
+  change. :pr:`12755`
