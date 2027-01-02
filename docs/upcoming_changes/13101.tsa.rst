@@ -1,0 +1,2 @@
+- ``deconvolve`` raised a broadcasting error if ``n`` was smaller than
+  ``len(num) - len(den) + 1``. :pr:`13101`
