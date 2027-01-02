@@ -1,0 +1,3 @@
+- :func:`~statsmodels.nonparametric.kde.kdensity` with ``weights`` and a
+  rule-of-thumb ``bw``, which is the default, gives the same ``FutureWarning``
+  as ``KDEUnivariate.fit``. :pr:`12908`
