@@ -6438,6 +6438,12 @@ class DiscreteResults(base.LikelihoodModelResults):
         they are close to the AIC and the BIC if the model is correctly
         specified.
 
+        .. versionchanged:: 0.16.0
+
+           "gbic" counts the same parameters as "bic". It did not count the
+           dispersion parameter of the count models, and counted too few
+           parameters and observations for multinomial models.
+
         References
         ----------
         .. [BurnhamAnderson2002] Burnham KP, Anderson KR (2002). Model Selection
