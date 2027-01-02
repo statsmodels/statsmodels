@@ -1,0 +1,4 @@
+- Division by zero of a scalar result, for example ``1 / res.scale``, gives inf
+  or nan as in 0.15.0. Since results are Python floats this is deprecated, and
+  it will raise a ``ZeroDivisionError`` in 0.18. Use ``np.divide`` to keep inf
+  and nan. :pr:`12978`
