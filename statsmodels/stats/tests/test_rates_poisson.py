@@ -3347,6 +3347,27 @@ def test_power_equivalence_negbin_poisson_limit(
     assert_allclose(pow_nb, pow_p, rtol=1e-13)
 
 
+@pytest.mark.parametrize(
+    "dispersion, std_null, power",
+    [
+        (0, 1.5811388300841897, 0.89073187866259623),
+        (1e-16, 1.5811388300841897, 0.89073187866259623),
+        (1e-12, 1.5811388300848221, 0.89073187866236786),
+        (1e-8, 1.581138836408745, 0.89073187637860391),
+    ],
+)
+def test_power_negbin_score_small_dispersion(dispersion, std_null, power):
+    # The constrained rate is a root of a quadratic equation whose leading
+    # coefficient is proportional to dispersion. With dispersion=1e-16 the
+    # quadratic formula lost all but one digit, the power was 0.802.
+    # mpmath 1.3 with 50 digits: formulas of Zhu (2017) for method_var="score"
+    res = power_negbin_ratio_2indep(
+        0.6, 1, 100, dispersion=dispersion, method_var="score"
+    )
+    assert_allclose(res.std_null, std_null, rtol=1e-13)
+    assert_allclose(res.power, power, rtol=1e-13)
+
+
 @pytest.mark.parametrize("method_var", ["score", "alt", "ftotal"])
 def test_power_negbin_dispersion_array(method_var):
     # dispersion is documented as array_like, the result is the array of the
