@@ -153,6 +153,20 @@ def test_denton_indicator_forms(form):
 
 
 @pytest.mark.parametrize(
+    "form",
+    [lambda x: x[None], lambda x: x[None, :, None], lambda x: pd.DataFrame(x[None])],
+    ids=["row", "3-d row", "one-row frame"],
+)
+def test_denton_indicator_row_deprecated(form):
+    # a row worked in 0.15.0
+    benchmark = np.array([4000.0, 4161.4])
+    expected = dentonm(INDICATOR, benchmark)
+    with pytest.warns(FutureWarning, match="leading dimension of size 1"):
+        res = dentonm(form(INDICATOR), benchmark)
+    assert_allclose(res, expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
     "form", ["list", "tuple", "series", "column", "dataframe", "int"]
 )
 def test_denton_benchmark_forms(form):

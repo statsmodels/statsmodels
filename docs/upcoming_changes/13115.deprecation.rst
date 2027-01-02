@@ -1,0 +1,3 @@
+- ``dentonm`` with an ``indicator`` that has a leading dimension of size 1,
+  such as a ``(1, nobs)`` row, is deprecated and gives a ``FutureWarning``. It
+  will raise a ``ValueError`` after statsmodels 0.18 is released. :pr:`13115`
