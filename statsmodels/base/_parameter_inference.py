@@ -275,6 +275,11 @@ def score_test(
 
         .. versionchanged:: 0.16.0
 
+           With cov_type "HC0", "separate" raises a NotImplementedError.
+           Before, the joint test was returned.
+
+        .. versionchanged:: 0.16.0
+
            The standard deviation of the score accounts for the estimation
            of the parameters that the constraints do not restrict. Before,
            it was the square root of the diagonal of the information matrix,
@@ -592,6 +597,11 @@ def score_test(
     if cov_type == "nonrobust":
         cov_score_test = -hessian
     elif cov_type.upper() == "HC0":
+        if hypothesis == "separate":
+            raise NotImplementedError(
+                'hypothesis="separate" is only implemented for '
+                'cov_type="nonrobust"'
+            )
         if demean is None:
             warnings.warn(
                 'score_test with cov_type="HC0" uses the covariance of the '
