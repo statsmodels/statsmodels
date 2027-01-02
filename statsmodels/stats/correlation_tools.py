@@ -627,7 +627,12 @@ class FactoredPSDMatrix:
     Parameters
     ----------
     diag : 1d array_like
-        See above
+        See above. A single value is used for every row.
+
+        .. versionchanged:: 0.16.0
+
+           With a single value, ``to_matrix`` added it to every element and
+           ``logdet`` counted it once.
     root : 2d array_like
         See above. A 1d `root` is used as a single column.
 
@@ -653,10 +658,14 @@ class FactoredPSDMatrix:
     """
 
     def __init__(self, diag, root):
-        self.diag = array_like(diag, "diag", dtype=np.floating, allow_complex=False)
+        self.diag = array_like(
+            diag, "diag", dtype=np.floating, ndim=1, allow_complex=False
+        )
         self.root = array_like(
             root, "root", dtype=np.floating, ndim=2, allow_complex=False
         )
+        if len(self.diag) == 1:
+            self.diag = np.full(len(self.root), self.diag[0])
         root = self.root / np.sqrt(self.diag)[:, None]
         u, s, vt = np.linalg.svd(root, 0)
         self.factor = u
@@ -676,8 +685,12 @@ class FactoredPSDMatrix:
         Parameters
         ----------
         rhs : array_like
-            A 2 dimensional array with the same number of rows as the
+            A 1 or 2 dimensional array with the same number of rows as the
             PSD matrix represented by the class instance.
+
+            .. versionchanged:: 0.16.0
+
+               A 1 dimensional `rhs` is a vector. It gave a square matrix.
 
         Returns
         -------
@@ -699,6 +712,8 @@ class FactoredPSDMatrix:
         qval = -1 + 1 / np.sqrt(1 + self.scales)
 
         # Decorrelate in the general case.
+        if np.ndim(rhs) == 1:
+            return self.decorrelate(np.asarray(rhs)[:, None])[:, 0]
         rhs = rhs / np.sqrt(self.diag)[:, None]
         rhs1 = np.dot(self.factor.T, rhs)
         rhs1 *= qval[:, None]
@@ -715,8 +730,12 @@ class FactoredPSDMatrix:
         Parameters
         ----------
         rhs : array_like
-            A 2 dimensional array with the same number of rows as the
+            A 1 or 2 dimensional array with the same number of rows as the
             PSD matrix represented by the class instance.
+
+            .. versionchanged:: 0.16.0
+
+               A 1 dimensional `rhs` is a vector. It gave a square matrix.
 
         Returns
         -------
@@ -729,6 +748,8 @@ class FactoredPSDMatrix:
         This function exploits the factor structure for efficiency.
         """
 
+        if np.ndim(rhs) == 1:
+            return self.solve(np.asarray(rhs)[:, None])[:, 0]
         qval = -self.scales / (1 + self.scales)
         dr = np.sqrt(self.diag)
         rhs = rhs / dr[:, None]
