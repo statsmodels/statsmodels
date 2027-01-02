@@ -829,7 +829,8 @@ class ARDL(AutoReg):
             x.append(fixed)
         _x = np.column_stack(x)
         _x[: self._hold_back] = np.nan
-        return _x[start:]
+        # end is the last observation in the sample
+        return _x[start : end + 1 + num_oos]
 
     def predict(
         self,

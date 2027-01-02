@@ -1,0 +1,3 @@
+- ``ARDL`` ``predict`` and ``get_prediction`` with ``exog`` or ``fixed`` and an
+  ``end`` inside the sample return the predictions from ``start`` to ``end``.
+  They returned those of the last observations. :pr:`13081`
