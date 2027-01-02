@@ -474,6 +474,29 @@ def test_formula_ivgmm_instrument(data, option):
             assert "IVGMM.from_formula" in str(rec[0].message)
 
 
+@pytest.mark.parametrize("container", [np.asarray, pd.DataFrame])
+def test_formula_ivgmm_instrument_missing(data, container):
+    # the rows that the formula drops are dropped from the instrument, which
+    # raised "instrument is not the same length as endog"
+    df = data["exog"].assign(y=data["endog"])
+    df.loc["r5", "x1"] = np.nan
+    instrument = data["exog"].copy()
+    instrument.loc["r9", "x2"] = np.nan
+    keep = ~df.index.isin(["r5", "r9"])
+    kwds = {"optim_args": {"disp": 0, "gtol": 1e-10}}
+    mod = IVGMM.from_formula("y ~ x1", df, instrument=container(instrument))
+    ref = IVGMM.from_formula("y ~ x1", df[keep], instrument=instrument[keep])
+    assert mod.nobs == keep.sum()
+    assert_allclose(mod.instrument, ref.instrument)
+    assert_allclose(mod.fit(**kwds).params, ref.fit(**kwds).params, rtol=1e-6)
+    # the labels are matched before the rows are dropped
+    with option_context("future.match_labels", True):
+        shuffled = IVGMM.from_formula(
+            "y ~ x1", df, instrument=instrument.iloc[data["perm"]]
+        )
+    assert_allclose(shuffled.instrument, ref.instrument)
+
+
 def test_unlabelled_endog(data):
     # endog without an index has no labels to match
     weights = data["weights"]

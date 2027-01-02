@@ -161,6 +161,12 @@ class GMM(Model):
            result. After statsmodels 0.18 is released, it is matched by label,
            as now with the option ``future.match_labels``, see
            :ref:`labelled_inputs`.
+
+        .. versionchanged:: 0.16.0
+
+           With `from_formula`, an instrument with a row for each row of the
+           data is accepted if the data have missing values: the rows that the
+           formula drops are dropped from it. It raised a ValueError.
     k_moms : int, optional
         number of moment conditions. If None, then it is set equal to the
         number of columns of instruments. Needed to determine the shape of
@@ -242,6 +248,16 @@ class GMM(Model):
         instrument = _match_extra_rows(
             type(self).__name__, endog, {"instrument": instrument}, kwargs=kwds
         )["instrument"]
+        # from_formula has dropped the rows with missing values from endog and
+        # exog, the same rows are dropped from an instrument with all the rows
+        dropped = kwds.get("missing_idx")
+        if dropped is not None and instrument is not None:
+            if np.shape(instrument)[:1] == np.shape(dropped):
+                keep = ~np.asarray(dropped)
+                if hasattr(instrument, "iloc"):
+                    instrument = instrument.iloc[keep]
+                else:
+                    instrument = np.asarray(instrument)[keep]
         instrument = self._check_inputs(instrument, endog)  # attaches if needed
         super().__init__(endog, exog, missing=missing, instrument=instrument)
         #         self.endog = endog
