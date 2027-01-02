@@ -1,0 +1,5 @@
+- The results of ``fit_regularized`` with ``refit=True`` of ``OLS`` and ``GLM``
+  have the ``df_model`` and ``df_resid`` of the fit of the selected columns.
+  ``df_model`` counted the constant, so that the information criteria and the F
+  statistic differed from those of that fit, and ``df_resid`` ignored
+  ``freq_weights``. :pr:`13065`

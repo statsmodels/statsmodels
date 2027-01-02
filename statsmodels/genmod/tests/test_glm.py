@@ -6327,6 +6327,35 @@ def test_regularized_no_df_resid(k_exog, refit):
         assert_allclose(res.bse[selected], res_selected.bse, rtol=1e-10)
 
 
+@pytest.mark.parametrize("weights", [False, True])
+@pytest.mark.parametrize("constant", [True, False])
+def test_regularized_refit_degrees_of_freedom(weights, constant):
+    # df_model of the refit was the number of selected columns, one more than
+    # that of the fit of these columns, and df_resid used the number of rows
+    rng = np.random.default_rng(20270104)
+    exog = add_constant(rng.standard_normal((100, 3)))
+    endog = rng.poisson(np.exp(exog @ [0.5, 0.5, 0.0, 0.0]))
+    if not constant:
+        exog = exog[:, 1:]
+    freq_weights = rng.integers(1, 5, 100) if weights else None
+    family = sm.families.Poisson()
+    model = GLM(endog, exog, family=family, freq_weights=freq_weights)
+    df_model, df_resid = model.df_model, model.df_resid
+    res = model.fit_regularized(alpha=0.2, refit=True)
+    selected = np.flatnonzero(res.params)
+    assert 0 < selected.size < exog.shape[1]
+    expected = GLM(
+        endog, exog[:, selected], family=family, freq_weights=freq_weights
+    ).fit()
+    assert res.df_model == expected.df_model
+    assert res.df_resid == expected.df_resid
+    assert_allclose(res.aic, expected.aic, rtol=1e-10)
+    assert_allclose(res.bic_llf, expected.bic_llf, rtol=1e-10)
+    assert_allclose(res.bic_deviance, expected.bic_deviance, rtol=1e-10)
+    # those of the model are unchanged
+    assert (model.df_model, model.df_resid) == (df_model, df_resid)
+
+
 @pytest.mark.parametrize("retall", [False, True])
 @pytest.mark.parametrize("method", ["bfgs", "BFGS", "cg", "ncg"])
 def test_gradient_fit_counts_iterations(method, retall):

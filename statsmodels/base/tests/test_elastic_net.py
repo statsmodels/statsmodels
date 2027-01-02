@@ -196,7 +196,9 @@ def test_refit(randhie_data):
     bse = pd.Series(0.0, index=exog.columns)
     bse[selected] = res_sub.bse
     assert_allclose(res.bse, bse, rtol=1e-5)
-    assert_equal(res.df_model, selected.sum())
+    assert_equal(res.df_model, res_sub.df_model)
+    assert_equal(res.df_resid, res_sub.df_resid)
+    assert_allclose(res.aic, res_sub.aic, rtol=1e-10)
     assert res.regularized
     assert res.method == "elastic_net"
     # the degrees of freedom of the model are restored after the refit
