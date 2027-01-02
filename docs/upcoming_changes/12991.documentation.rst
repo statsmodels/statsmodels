@@ -1,0 +1,2 @@
+- Correct the docstrings of the oneway anova and equivalence functions, for
+  example what the Wellek equivalence margin and effect size are. :pr:`12991`
