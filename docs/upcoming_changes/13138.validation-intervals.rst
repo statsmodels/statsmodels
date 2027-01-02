@@ -1,0 +1,2 @@
+- ``QuantReg.fit`` raises ``ValueError`` if ``max_iter`` is less than 1. The
+  start values were returned as estimates. :pr:`13138`
