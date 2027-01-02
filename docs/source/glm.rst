@@ -31,6 +31,60 @@ Detailed examples can be found here:
 * `GLM <examples/notebooks/generated/glm.ipynb>`_
 * `Formula <examples/notebooks/generated/glm_formula.ipynb>`_
 
+Common questions
+----------------
+
+.. _glm-domain-warning:
+
+What does the ``DomainWarning`` about the link function mean?
+    The link function does not force the fitted mean into the range that the
+    family allows, for example to be positive. This is the case for the default
+    link of the Gamma family (inverse power), the identity link of the Gamma,
+    Poisson and NegativeBinomial families, and the log link of the Binomial
+    family. The estimates can still be fine if all means are valid. Check
+    ``res.converged`` and the range of ``res.fittedvalues``, and note that
+    predictions for new data can fall outside of the range. A link that keeps
+    the mean valid, such as the log link for Gamma and Poisson or the logit link
+    for Binomial, avoids this. Not every combination that can leave the range
+    warns, for example Tweedie with the identity link does not.
+
+.. _glm-negative-binomial:
+
+How are the parameters of the negative binomial defined?
+    The variance is ``mu + alpha * mu**2``. The GLM family
+    :class:`~statsmodels.genmod.families.family.NegativeBinomial` takes
+    ``alpha`` as fixed: it is not estimated, and the default of 1 warns with a
+    ``ValueWarning``. The discrete model
+    :class:`~statsmodels.discrete.discrete_model.NegativeBinomial` (or
+    ``smf.negativebinomial``) estimates ``alpha`` together with the
+    coefficients by maximum likelihood, and returns it as ``params["alpha"]``.
+    ``MASS::glm.nb`` in R reports ``theta``, which is ``1 / alpha``.
+    :class:`~statsmodels.discrete.discrete_model.NegativeBinomialP` with
+    ``p=1`` has variance ``mu + alpha * mu``. In
+    :class:`~statsmodels.discrete.count_model.ZeroInflatedNegativeBinomialP`,
+    ``alpha`` is the last parameter.
+
+.. code-block:: python
+
+    import numpy as np
+    import pandas as pd
+    import statsmodels.api as sm
+    import statsmodels.formula.api as smf
+
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=500)
+    mu = np.exp(1 + 0.5 * x)
+    data = pd.DataFrame({"x": x, "y": rng.negative_binomial(2, 2 / (2 + mu))})
+
+    res = smf.negativebinomial("y ~ x", data).fit(disp=False)
+    alpha = res.params["alpha"]
+    print(res.params, 1 / alpha)  # theta of glm.nb
+
+    # the same coefficients with GLM and the estimated alpha
+    family = sm.families.NegativeBinomial(alpha=alpha)
+    print(smf.glm("y ~ x", data, family=family).fit().params)
+
+
 Technical Documentation
 -----------------------
 

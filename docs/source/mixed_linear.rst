@@ -98,6 +98,110 @@ There are some notebook examples on the Wiki:
 
 
 
+Common questions
+----------------
+
+.. _mixedlm-nested:
+
+Nested random effects
+^^^^^^^^^^^^^^^^^^^^^
+
+If one random factor is nested in another, for example tissue samples within
+subjects, use the outer factor as ``groups`` and a variance component for the
+inner one:
+
+.. code-block:: python
+
+    import numpy as np
+    import pandas as pd
+    import statsmodels.formula.api as smf
+
+    rng = np.random.default_rng(0)
+    subject = np.repeat(np.arange(30), 12)
+    tissue = np.tile(np.repeat(np.arange(3), 4), 30)
+    y = (
+        1
+        + rng.normal(0, 2, 30)[subject]
+        + rng.normal(0, 1, (30, 3))[subject, tissue]
+        + rng.normal(0, 0.5, 360)
+    )
+    data = pd.DataFrame(
+        {"y": y, "subject": subject, "tissue": tissue, "x": rng.normal(size=360)}
+    )
+
+    model = smf.mixedlm(
+        "y ~ x",
+        data,
+        groups="subject",
+        re_formula="1",  # random intercept of each subject
+        vc_formula={"tissue": "0 + C(tissue)"},  # tissues within a subject
+    )
+    res = model.fit()
+    print(res.summary())
+    print(res.fe_params)  # fixed effects
+    print(res.cov_re)  # variance of the subject intercepts
+    print(res.vcomp)  # variance of the tissue effects
+    print(res.scale)  # residual variance
+
+.. _mixedlm-results:
+
+Reading the results
+^^^^^^^^^^^^^^^^^^^
+
+``res.fe_params`` are the fixed effects, ``res.cov_re`` is the covariance
+matrix of the random effects, ``res.vcomp`` holds the variances of the variance
+components, in the order of ``model.exog_vc.names``, and ``res.scale`` is the
+residual variance. All of these are variances and covariances, not standard
+deviations, and ``summary()`` shows the same values.
+
+The first entries of ``res.params`` are the fixed effects. The remaining entries
+are the variance parameters *divided by* ``scale``, which is why they differ
+from the summary.
+
+.. _mixedlm-weights:
+
+Prior weights
+^^^^^^^^^^^^^
+
+``MixedLM`` has no ``weights`` argument. A model with error variance
+``scale / w`` for each observation is the unweighted model of the data
+multiplied by ``sqrt(w)``: multiply the response, the fixed effects design and
+the random effects design, including their constant columns.
+
+.. code-block:: python
+
+    import numpy as np
+    import pandas as pd
+    import statsmodels.api as sm
+
+    rng = np.random.default_rng(0)
+    groups = np.repeat(np.arange(20), 5)
+    x = rng.normal(size=100)
+    w = rng.choice([0.5, 1.0, 2.0], size=100)
+    y = 1 + 2 * x + rng.normal(size=20)[groups] + rng.normal(size=100) / np.sqrt(w)
+
+    sqrt_w = np.sqrt(w)
+    exog = pd.DataFrame({"const": 1.0, "x": x})
+    res = sm.MixedLM(
+        y * sqrt_w,
+        exog.mul(sqrt_w, axis=0),
+        groups=groups,
+        exog_re=exog[["const"]].mul(sqrt_w, axis=0),
+    ).fit()
+    print(res.fe_params, res.cov_re, res.scale)
+
+    fitted = res.fittedvalues / sqrt_w  # on the scale of y
+    llf = res.llf + 0.5 * np.log(w).sum()  # log-likelihood of y
+
+The parameters and their standard errors need no correction. Note that
+
+- ``fittedvalues`` and ``resid`` are on the scale of the transformed data,
+- ``llf`` of the results, and therefore ``aic`` and ``bic``, is that of the
+  transformed data, and is shifted by ``0.5 * sum(log(w))``,
+- this works with arrays and DataFrames, not directly with ``from_formula``;
+  with variance components, their design matrices must be multiplied too.
+
+
 Technical Documentation
 -----------------------
 
