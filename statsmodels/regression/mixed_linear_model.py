@@ -3598,6 +3598,116 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         """
         return self.model.endog - self.fittedvalues
 
+    def _rsquared_variances(self):
+        """
+        Variances of the fixed and random effects parts of the model
+
+        Returns
+        -------
+        var_fe : float
+            The sample variance of ``exog @ fe_params``.
+        var_re : float
+            The variance of the random effects and variance components of
+            an observation, averaged over the observations.
+        """
+        model = self.model
+        var_fe = np.var(np.dot(model.exog, self.fe_params), ddof=1)
+        var_re = 0.0
+        for group_ix in range(model.n_groups):
+            if model.k_re > 0:
+                z = model.exog_re_li[group_ix]
+                var_re += np.sum(np.dot(z, self.cov_re) * z)
+            for vcomp, mats in zip(self.vcomp, model.exog_vc.mats, strict=True):
+                z = mats[group_ix]
+                z2 = z.multiply(z) if sparse.issparse(z) else z**2
+                var_re += vcomp * z2.sum()
+        return var_fe, var_re / model.n_totobs
+
+    @cache_readonly
+    def rsquared_marginal(self):
+        r"""
+        Marginal R-squared, the share of the variance explained by the fixed effects
+
+        See Also
+        --------
+        rsquared_conditional
+            The share explained by the fixed and the random effects.
+
+        Notes
+        -----
+        The definition of Nakagawa and Schielzeth [1]_ is
+
+        .. math::
+
+           R^2_m = \frac{\sigma^2_f}{\sigma^2_f + \sigma^2_r + \sigma^2}
+
+        where :math:`\sigma^2_f` is the sample variance of the linear
+        predictor of the fixed effects, :math:`\sigma^2_r` is the variance
+        of the random effects and of the variance components, and
+        :math:`\sigma^2` is `scale`. With random slopes the variance of the
+        random effects differs between observations, and
+        :math:`\sigma^2_r` is its mean over the observations [2]_.
+
+        .. versionadded:: 0.16.0
+
+        References
+        ----------
+        .. [1] Nakagawa, S. and Schielzeth, H. (2013). A general and simple
+           method for obtaining R2 from generalized linear mixed-effects
+           models. Methods in Ecology and Evolution, 4, 133-142.
+        .. [2] Johnson, P. C. D. (2014). Extension of Nakagawa and
+           Schielzeth's R2 GLMM to random slopes models. Methods in Ecology
+           and Evolution, 5, 944-946.
+
+        Examples
+        --------
+        >>> import statsmodels.api as sm
+        >>> import statsmodels.formula.api as smf
+        >>> data = sm.datasets.grunfeld.load_pandas().data
+        >>> mod = smf.mixedlm("invest ~ value + capital", data, groups="firm")
+        >>> res = mod.fit()
+        >>> print(round(res.rsquared_marginal, 3))
+        0.816
+        """
+        var_fe, var_re = self._rsquared_variances()
+        return var_fe / (var_fe + var_re + self.scale)
+
+    @cache_readonly
+    def rsquared_conditional(self):
+        r"""
+        Conditional R-squared, the share explained by fixed and random effects
+
+        See Also
+        --------
+        rsquared_marginal
+            The share explained by the fixed effects alone.
+
+        Notes
+        -----
+        The definition of Nakagawa and Schielzeth (2013) is
+
+        .. math::
+
+           R^2_c = \frac{\sigma^2_f + \sigma^2_r}
+                        {\sigma^2_f + \sigma^2_r + \sigma^2}
+
+        The terms are those of `rsquared_marginal`.
+
+        .. versionadded:: 0.16.0
+
+        Examples
+        --------
+        >>> import statsmodels.api as sm
+        >>> import statsmodels.formula.api as smf
+        >>> data = sm.datasets.grunfeld.load_pandas().data
+        >>> mod = smf.mixedlm("invest ~ value + capital", data, groups="firm")
+        >>> res = mod.fit()
+        >>> print(round(res.rsquared_conditional, 3))
+        0.950
+        """
+        var_fe, var_re = self._rsquared_variances()
+        return (var_fe + var_re) / (var_fe + var_re + self.scale)
+
     @cache_readonly
     def bse_fe(self):
         """Return the standard errors of the fixed effect regression coefficients."""

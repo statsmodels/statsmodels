@@ -19,6 +19,7 @@ from scipy import sparse, stats
 
 from statsmodels import option_context
 from statsmodels.base import _penalties as penalties
+from statsmodels.datasets import grunfeld
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.iolib.summary2 import Summary
 from statsmodels.regression.linear_model import OLS
@@ -4600,3 +4601,64 @@ def test_fit_regularized_zero_coefficient_reenters(reml, expected):
     res = model.fit_regularized(alpha=40.0, reml=reml, ptol=1e-10, gtol=1e-8)
     # rtol: precision of the variances of the two packages
     assert_allclose(res.fe_params, expected, rtol=1e-5, atol=1e-10)
+
+
+def _rsquared_model(case, use_sparse):
+    # The models of the reference values of test_mixedlm_rsquared
+    if case == "grunfeld":
+        data = grunfeld.load_pandas().data
+        return MixedLM.from_formula(
+            "invest ~ value + capital", data, groups="firm", re_formula="1"
+        )
+    results_dir = Path(__file__).parent / "results"
+    if case == "penicillin":
+        # crossed effects: one group, and no random effects other than the vc
+        data = pd.read_csv(results_dir / "penicillin.csv")
+        data["one"] = 1
+        vc_formula = {"plate": "0 + C(plate)", "sample": "0 + C(sample)"}
+        return MixedLM.from_formula(
+            "diameter ~ 1",
+            data,
+            groups="one",
+            vc_formula=vc_formula,
+            use_sparse=use_sparse,
+        )
+    data = pd.read_csv(results_dir / "dietox.csv")
+    groups, re_formula, vc_formula = {
+        "intercept": ("Pig", "1", None),
+        "slope": ("Pig", "~Time", None),
+        "nested": ("Litter", "1", {"Pig": "0 + C(Pig)"}),
+    }[case]
+    return MixedLM.from_formula(
+        "Weight ~ Time",
+        data,
+        groups=groups,
+        re_formula=re_formula,
+        vc_formula=vc_formula,
+        use_sparse=use_sparse,
+    )
+
+
+@pytest.mark.parametrize(
+    "case, use_sparse, reml, marginal, conditional",
+    [
+        # R 4.6.2, MuMIn 1.48.19 r.squaredGLMM of lme4 2.0.6 fits
+        ("intercept", False, True, 0.9170089949, 0.9817748043),
+        ("intercept", False, False, 0.9178734685, 0.9817807532),
+        ("slope", False, True, 0.9169544176, 0.9903106638),
+        ("slope", False, False, 0.9179103425, 0.9903005941),
+        ("nested", False, True, 0.9165272430, 0.9817842051),
+        ("nested", True, True, 0.9165272430, 0.9817842051),
+        ("nested", False, False, 0.9178842470, 0.9817803752),
+        ("penicillin", False, True, 0.0, 0.9363368240),
+        ("penicillin", True, False, 0.0, 0.9271721443),
+        ("grunfeld", False, True, 0.8157015627, 0.9497409157),
+        ("grunfeld", False, False, 0.8285752282, 0.9493149275),
+    ],
+)
+def test_mixedlm_rsquared(case, use_sparse, reml, marginal, conditional):
+    res = _rsquared_model(case, use_sparse).fit(reml=reml)
+    # rtol: the precision of the variances of the two packages
+    # atol: the marginal value of a model with only a constant is rounding
+    assert_allclose(res.rsquared_marginal, marginal, rtol=2e-4, atol=1e-12)
+    assert_allclose(res.rsquared_conditional, conditional, rtol=2e-4)
