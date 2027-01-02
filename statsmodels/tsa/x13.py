@@ -811,9 +811,9 @@ def x13_arima_analysis(
             flags=re.IGNORECASE,
         )
         spec_outputs = re.search(
-            r"x1[123]\s?\{[^}]*save\s*=\s*\(", spec, flags=re.DOTALL | re.IGNORECASE
+            r"x1[123]\s*\{[^}]*save\s*=\s*\(", spec, flags=re.DOTALL | re.IGNORECASE
         )
-        spec_x_block = re.search(r"x1[123]\s?\{", spec, flags=re.DOTALL | re.IGNORECASE)
+        spec_x_block = re.search(r"x1[123]\s*\{", spec, flags=re.DOTALL | re.IGNORECASE)
 
         # merge in expected types of output
         # (d11=final seasonally adjusted series)
