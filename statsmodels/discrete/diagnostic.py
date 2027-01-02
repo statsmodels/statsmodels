@@ -70,11 +70,17 @@ class CountDiagnostic:
 
         Parameters
         ----------
-        bin_edges : array_like, optional
+        bin_edges : array_like
             This defines which counts are included in the test on frequencies
             and how counts are combined in bins.
-            The default if bin_edges is None will change in future.
             See Notes and Example sections below.
+
+            .. versionchanged:: 0.16.0
+
+               None, the default, raises a ``ValueError``. It used one bin for
+               each count up to the largest one, for which the test rejects
+               also if the model is correct.
+
         method : {"opg"}, optional
             Currently only `method = "opg"` is available.
             If method is None, the OPG will be used, but the default might
@@ -95,11 +101,8 @@ class CountDiagnostic:
 
         Notes
         -----
-        Warning: The current default can have many empty or nearly empty bins.
-        The default number of bins is given by max(endog).
-        Currently it is recommended to limit the number of bins explicitly,
-        see Examples below.
-        Binning will change in future and automatic binning will be added.
+        The test rejects too often if bins have few observations. Use bins
+        that have many, see Examples below.
 
         Currently only the outer product of gradient, OPG, method is
         implemented. In many case, the OPG version of a specification test
@@ -153,12 +156,16 @@ class CountDiagnostic:
                     FutureWarning,
                     stacklevel=_stacklevel_outside_statsmodels(),
                 )
-        kwds = {}
-        if bin_edges is not None:
-            # the last bin, which may be open (inf), is dropped in the test
-            kwds["y_values"] = np.arange(bin_edges[-2] + 1)
+        if bin_edges is None:
+            raise ValueError(
+                "bin_edges is required, for example bin_edges=np.arange(5) to "
+                "test the frequencies of the counts 0 to 2. Use bins that have "
+                "many observations."
+            )
+        # the last bin, which may be open (inf), is dropped in the test
+        y_values = np.arange(bin_edges[-2] + 1)
         results = getattr(self.results, "_results", self.results)
-        probs = np.asarray(results.predict(which="prob", **kwds))
+        probs = np.asarray(results.predict(which="prob", y_values=y_values))
         res = test_chisquare_prob(
             self.results, probs, bin_edges=bin_edges
         )

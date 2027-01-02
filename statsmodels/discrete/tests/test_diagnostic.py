@@ -359,7 +359,8 @@ def test_chisquare_prob_rank_deficient(chisquare_models):
 
 
 @pytest.mark.parametrize("name", ["poisson", "nb2"])
-@pytest.mark.parametrize("bin_edges", _bin_edges)
+# without None, which the method does not accept
+@pytest.mark.parametrize("bin_edges", _bin_edges[1:])
 @pytest.mark.parametrize("method", [None, "opg"])
 def test_count_diagnostic_chisquare_prob(chisquare_models, name, bin_edges, method):
     res, probs_fn, score = chisquare_models[name]
@@ -369,13 +370,9 @@ def test_count_diagnostic_chisquare_prob(chisquare_models, name, bin_edges, meth
         warnings.simplefilter("error")
         out = res.get_diagnostic().test_chisquare_prob(bin_edges=bin_edges, method=method)
 
-    if bin_edges is None:
-        n_counts = endog.max() + 1
-    else:
-        # predicted probabilities for the counts up to the start of the
-        # last bin, which is not used in the test
-        n_counts = bin_edges[-2] + 1
-    probs = probs_fn(np.arange(n_counts))
+    # predicted probabilities for the counts up to the start of the last bin,
+    # which is not used in the test
+    probs = probs_fn(np.arange(bin_edges[-2] + 1))
     statistic, df, diff, _ = _chisquare_prob_reference(
         endog, score, probs, bin_edges
     )
@@ -665,6 +662,12 @@ class TestPoissonDiagnosticClass:
 
         cls.endog = y
         cls.exog = exog
+
+    def test_chisquare_prob_bin_edges_required(self):
+        # one bin for each count up to the maximum rejected also a correct model
+        diag = PoissonDiagnostic(Poisson(self.endog, self.exog).fit(disp=0))
+        with pytest.raises(ValueError, match="bin_edges is required"):
+            diag.test_chisquare_prob()
 
     @pytest.mark.parametrize("method", [None, "opg", "OPG"])
     def test_chisquare_prob_method(self, method):
