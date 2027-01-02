@@ -1,0 +1,8 @@
+- ``recursive_olsresiduals`` and ``linear_harvey_collier`` require ``skip`` to
+  be at least the rank of ``exog``, unless ``lamda`` is positive. :pr:`13039`
+- ``linear_rainbow`` rejects ``frac`` above 1 and ``het_goldfeldquandt`` a
+  negative ``drop``. :pr:`13039`
+- ``breaks_cusumolsresid`` rejects ``resid`` with more than one column. The
+  columns were joined into one series. :pr:`13039`
+- ``kstest_exponential`` rejects data with a negative mean, and
+  ``reset_ramsey`` an ``exog`` that holds only a constant. :pr:`13039`
