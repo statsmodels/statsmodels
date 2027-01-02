@@ -7487,6 +7487,28 @@ def test_negativebinomial_rejects_alpha_kwarg():
     assert mod.k_extra == 1
 
 
+@pytest.mark.parametrize(
+    "model_class",
+    [
+        Poisson,
+        NegativeBinomial,
+        NegativeBinomialP,
+        GeneralizedPoisson,
+        ZeroInflatedPoisson,
+        HurdleCountModel,
+    ],
+)
+def test_count_model_negative_endog_raises(model_class):
+    # a missing value code such as -1 is not a count, the log-likelihood was
+    # -inf and some optimizers reported convergence
+    rng = np.random.default_rng(20270105)
+    exog = np.column_stack((np.ones(50), rng.standard_normal(50)))
+    endog = rng.poisson(2, size=50)
+    endog[:3] = -1
+    with pytest.raises(ValueError, match="endog must be counts"):
+        model_class(endog, exog)
+
+
 @pytest.mark.parametrize("start", [np.zeros(2), np.array([1.0, 0.0])])
 def test_poisson_newton_large_exog_starting_values(start):
     # The full Newton steps from these starting values need 96 and 36
