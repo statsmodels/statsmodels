@@ -376,9 +376,8 @@ def anova1_lm_single(
     on the order of the terms when the design is unbalanced.
     """
     mgr = FormulaManager()
-    slices = [
-        mgr.get_slice(model_spec, name) for name in mgr.get_term_names(model_spec)
-    ]
+    # formulaic does not find every interaction by its name
+    slices = [mgr.get_slice(model_spec, term) for term in model_spec.terms]
     # Rank-deficient designs are only decomposed for OLS. The fit of a WLS,
     # GLS or GLSAR model must have full rank, see _check_full_rank.
     if isinstance(model.model, OLS) and model.model.rank < exog.shape[1]:
