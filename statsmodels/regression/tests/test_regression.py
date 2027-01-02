@@ -513,7 +513,7 @@ class TestTtest2:
         data = longley.load()
         data.exog = add_constant(data.exog, prepend=False)
         res1 = OLS(data.endog, data.exog).fit()
-        cls.Ttest1 = res1.t_test(R)
+        cls.Ttest1 = res1.t_test(R, future_shape=True)
 
     def test_tvalue(self):
         assert_almost_equal(self.Ttest1.tvalue, -4.0167754636397284, DECIMAL_4)
