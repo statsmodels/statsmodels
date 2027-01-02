@@ -16,6 +16,7 @@ from scipy import stats
 
 from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.data import PandasData
+from statsmodels.base.model import _conf_int_alpha
 import statsmodels.base.wrapper as wrap
 from statsmodels.formula.formulatools import advance_eval_env
 from statsmodels.iolib.summary import Summary, summary_params
@@ -1476,6 +1477,7 @@ class ARDLResults(AutoRegResults):
             exc.args = (error, ) + exc.args
             raise exc.with_traceback(exc.__traceback__) from exc
 
+        refit = bool_like(refit, "refit", optional=True)
         if refit:
             fit_kwargs = {} if fit_kwargs is None else fit_kwargs
             return mod.fit(**fit_kwargs)
@@ -2013,6 +2015,7 @@ def ardl_select_order(
         hold_back, "hold_back", optional=True, bool_deprecated="numpy"
     )
     ic = string_like(ic, "ic", options=("aic", "bic", "hqic"))
+    glob = bool_like(glob, "glob")
 
     def ics_from_ssr(ssr, nobs, df_model):
         sigma2 = 1.0 / nobs * ssr
@@ -3001,7 +3004,13 @@ class UECMResults(ARDLResults):
         Parameters
         ----------
         alpha : float, optional
-            The intervals have coverage 1 - alpha. The default is 0.05.
+            The intervals have coverage 1 - alpha. The default is 0.05. Must
+            be in (0, 1).
+
+            .. versionchanged:: 0.16.0
+
+               A value outside (0, 1) raises a ValueError. It gave intervals
+               of nan, of zero width or with the limits in the wrong order.
 
         Returns
         -------
@@ -3011,6 +3020,9 @@ class UECMResults(ARDLResults):
             model was constructed with pandas data.
         """
         alpha = float_like(alpha, "alpha")
+        # The normalized coefficient has standard error 0, so that there is no
+        # interval for alpha of 0
+        alpha = _conf_int_alpha(alpha, self.ci_bse)
 
         if self.use_t:
             q = stats.t(self.df_resid).ppf(1 - alpha / 2)
@@ -3324,6 +3336,7 @@ class UECMResults(ARDLResults):
             )
         if case not in (1, 2, 3, 4, 5):
             raise ValueError(f"case must be one of 1, 2, 3, 4 or 5, got {case!r}")
+        asymptotic = bool_like(asymptotic, "asymptotic")
         trend: Literal["n", "c", "ct"]
         if case == 1:
             trend = "n"

@@ -1732,6 +1732,7 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         """Shared helper for plotting predictions"""
         from statsmodels.graphics.utils import _import_mpl, create_mpl_fig
 
+        in_sample = bool_like(in_sample, "in_sample")
         _import_mpl()
         fig = create_mpl_fig(fig, figsize)
         start = 0 if start is None else start
@@ -2119,6 +2120,7 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
                 "The number of exog variables passed must match the original "
                 f"number of exog values ({existing.exog.shape[1]})"
             )
+        refit = bool_like(refit, "refit", optional=True)
         if refit:
             fit_kwargs = {} if fit_kwargs is None else fit_kwargs
             return mod.fit(**fit_kwargs)
@@ -2356,6 +2358,7 @@ def ar_select_order(
     [1, 2, 9]
     """
     ic = string_like(ic, "ic", options=("aic", "hqic", "bic"))
+    glob = bool_like(glob, "glob")
     full_mod = AutoReg(
         endog,
         maxlag,

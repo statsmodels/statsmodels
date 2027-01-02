@@ -2240,6 +2240,15 @@ def test_uecm_ci_summary_alpha(use_t):
     assert_allclose(shown, ci, atol=5.01e-4)
 
 
+@pytest.mark.parametrize("alpha", [-0.5, 0, 1.9, np.nan])
+def test_ci_conf_int_invalid_alpha(alpha):
+    res = UECM(dane_data.lrm, 2, dane_data[["lry"]], 2).fit()
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        res.ci_conf_int(alpha=alpha)
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        res.ci_summary(alpha=alpha)
+
+
 def test_uecm_results_ci_types():
     # pandas input gives pandas output of the cointegrating vector, labelled
     # by the level variables, and ndarray input gives ndarrays

@@ -15,7 +15,7 @@ import numpy as np
 from scipy.stats import norm
 
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools._validation import string_like
+from statsmodels.tools._validation import bool_like, string_like
 from statsmodels.tools.eval_measures import aic, aicc, bic, hqic
 from statsmodels.tools.numdiff import approx_fprime, approx_fprime_cs, approx_hess_cs
 from statsmodels.tools.sm_exceptions import (
@@ -744,6 +744,7 @@ class _MLEResultsBase(tsbase.TimeSeriesModelResults):
         if method is None:
             method = "breakvar"
         _ = string_like(method, "method", options=("breakvar",))
+        use_f = bool_like(use_f, "use_f")
         self._check_standardized_forecasts_error()
 
         d, _ = self._diagnostic_burn()
@@ -819,6 +820,7 @@ class _MLEResultsBase(tsbase.TimeSeriesModelResults):
         if method is None:
             method = "ljungbox"
         method = string_like(method, "method", options=("ljungbox", "boxpierce"))
+        df_adjust = bool_like(df_adjust, "df_adjust")
         self._check_standardized_forecasts_error()
 
         from statsmodels.stats.diagnostic import acorr_ljungbox
