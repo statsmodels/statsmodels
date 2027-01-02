@@ -1202,6 +1202,27 @@ def test_deconvolve_n_terms():
     assert_allclose(rem, np.r_[np.zeros(n), 0.5**n], rtol=1e-15)
 
 
+@pytest.mark.parametrize("n", [1, 2, 3, 4, 7])
+def test_deconvolve_n_smaller_than_full_quotient(n):
+    # The quotient is the series of num / den, and num = den * quot + rem
+    num = np.array([2.0, 1.0, 4.0, 3.0, -1.0])
+    den = np.array([2.0, 1.0])
+    quot, rem = deconvolve(num, den, n=n)
+    expected = np.zeros(n)
+    for k in range(n):
+        term = num[k] if k < len(num) else 0.0
+        expected[k] = (term - (den[1] * expected[k - 1] if k else 0.0)) / den[0]
+    assert_allclose(quot, expected, rtol=1e-14)
+    product = np.convolve(den, quot)
+    size = max(len(num), len(product))
+    total = np.zeros(size)
+    total[: len(product)] += product
+    total[: len(rem)] += rem
+    assert_allclose(total, np.r_[num, np.zeros(size - len(num))], atol=1e-12)
+    # atol for the terms of the remainder that the quotient cancels
+    assert_allclose(rem[:n], 0, atol=1e-14)
+
+
 COEFFICIENT_FORMS = ("list", "tuple", "series")
 
 
