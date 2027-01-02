@@ -352,6 +352,8 @@ MultiComparison is a convenience class for multiple comparisons similar to one w
 ANOVA: Tukey HSD and Games-Howell in `MultiComparison.tukeyhsd` and
 `pairwise_tukeyhsd`, with the results in `TukeyHSDResults`, and pairwise tests with
 a p-value correction in `MultiComparison.allpairtest`.
+`pairwise_tukeyhsd_from_stats` computes the same results from the mean, variance and
+number of observations of each group.
 `MultiComparison.dunnett_t3` performs Dunnett's T3 test for the pairwise comparison of
 means when the variances differ across groups.
 
@@ -376,6 +378,7 @@ means when the variances differ across groups.
    MultiComparison
    TukeyHSDResults
    pairwise_tukeyhsd
+   pairwise_tukeyhsd_from_stats
    tukeyhsd
 
 .. module:: statsmodels.stats.multitest
