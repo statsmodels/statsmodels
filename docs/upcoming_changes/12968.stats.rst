@@ -1,0 +1,4 @@
+- ``etest_poisson_2indep``, ``test_poisson_2indep``, ``tost_poisson_2indep``
+  and ``nonequivalence_poisson_2indep`` with ``compare="diff"`` and a zero
+  count returned a nan p-value for some values of the difference under the null
+  hypothesis. :pr:`12968`
