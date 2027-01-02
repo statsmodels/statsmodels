@@ -1,0 +1,4 @@
+- A key of ``wargs`` of ``GMM.fit`` that no weight method uses, and a keyword
+  that is not an argument of ``TreatmentEffect``, have no effect. They now give
+  a ``FutureWarning`` and will raise a ``TypeError`` after statsmodels 0.18 is
+  released. :pr:`13206`
