@@ -40,7 +40,8 @@ from statsmodels.stats.oneway import (
     wellek_to_f2,
 )
 import statsmodels.stats.power as smpwr
-from statsmodels.stats.robust_compare import scale_transform
+from statsmodels.stats.robust_compare import scale_transform, trim_mean
+from statsmodels.tools.sm_exceptions import ValueWarning
 
 # Reference values from R, see results/generate_results_oneway.R
 R_ONEWAY = {
@@ -770,6 +771,23 @@ class TestOnewayScale:
         assert_allclose(res.pvalue, res2.pvalue, rtol=1e-13)
         assert_allclose(res.statistic, res2.statistic, rtol=1e-13)
         assert_allclose(res.df, res2.df)
+
+    def test_equivalence_trimmed_without_trimming_warns(self):
+        # the default trim_frac_mean is 0, so "trimmed" does not trim
+        with pytest.warns(ValueWarning, match='the same as center="mean"'):
+            res = smo.equivalence_scale_oneway(self.data, 0.5, center="trimmed")
+        expected = smo.equivalence_scale_oneway(self.data, 0.5, center="mean")
+        assert_allclose(res.pvalue, expected.pvalue, rtol=1e-13)
+
+    def test_equivalence_trimmed_does_not_warn(self):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            res = smo.equivalence_scale_oneway(
+                self.data, 0.5, center="trimmed", trim_frac_mean=0.2
+            )
+            samples = [np.abs(x - trim_mean(x, 0.2)) for x in self.data]
+            expected = equivalence_oneway(samples, 0.5, use_var="bf")
+        assert_allclose(res.pvalue, expected.pvalue, rtol=1e-13)
 
     @pytest.mark.parametrize("container", ["ndarray", "list", "frame"])
     def test_long_format(self, container):

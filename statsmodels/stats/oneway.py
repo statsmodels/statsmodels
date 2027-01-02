@@ -32,7 +32,10 @@ from statsmodels.tools._validation import (
 from statsmodels.tools._validation.labels import _match_elementwise
 from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
+from statsmodels.tools.sm_exceptions import (
+    ValueWarning,
+    _stacklevel_outside_statsmodels,
+)
 
 
 def _data_index(data):
@@ -2434,6 +2437,11 @@ def equivalence_scale_oneway(
     center : {"median", "mean", "trimmed"} or float, optional
         Statistic used for centering observations. If a float, then this
         value is used to center. Default is median.
+
+        .. versionchanged:: 0.16.0
+
+           "trimmed" with a `trim_frac_mean` of 0 issues a ``ValueWarning``. It
+           gives the same result as "mean".
     transform : {"abs", "square", "identity"} or callable, optional
         Transformation for the centered observations. If a callable, then this
         function is called on the centered data.
@@ -2473,6 +2481,14 @@ def equivalence_scale_oneway(
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
     """
+    if center == "trimmed" and trim_frac_mean == 0:
+        warnings.warn(
+            'center="trimmed" with trim_frac_mean=0 does not trim and is the same '
+            'as center="mean". Set trim_frac_mean to the fraction to trim in each '
+            "tail, for example 0.1.",
+            ValueWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
     xxd = [
         scale_transform(x, center=center, transform=transform, trim_frac=trim_frac_mean)
         for x in _oneway_samples(data, groups, "equivalence_scale_oneway")
