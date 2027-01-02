@@ -1221,6 +1221,25 @@ def test_smoothed_fit_covariance_options(name, value):
         QuantRegSmoothed(endog, exog).fit(**{name: value})
 
 
+@pytest.mark.parametrize("name", ["covjac", "covjhj", "bsejac", "bsejhj"])
+def test_smoothed_likelihood_covariances_raise(name):
+    # These treat the smoothed check function as a log-likelihood, for example
+    # bsejhj was 0
+    endog, exog = _engel()
+    res = QuantRegSmoothed(endog, exog).fit()
+    with pytest.raises(NotImplementedError, match="not a log-likelihood"):
+        getattr(res, name)
+
+
+def test_compare_f_test_raises():
+    # The F test of least squares was computed from the quantile residuals
+    endog, exog = _engel()
+    full = QuantReg(endog, exog).fit(bandwidth_scale="resid")
+    restricted = QuantReg(endog, exog[:, :1]).fit(bandwidth_scale="resid")
+    with pytest.raises(NotImplementedError, match="compare_f_test"):
+        full.compare_f_test(restricted)
+
+
 @pytest.mark.parametrize("q", [0, 1, 1.5])
 def test_smoothed_invalid_q(q):
     endog, exog = _engel()

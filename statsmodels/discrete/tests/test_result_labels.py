@@ -199,9 +199,13 @@ def test_arrays_stay_arrays():
 def test_generic_likelihood(fit):
     res = fit(lambda x: x)
     names = res.params.index
-    for name in ("hessv", "covjac", "covjhj"):
+    # QuantRegSmoothed has no covariances that are based on a likelihood
+    likelihood = not isinstance(res.model, QuantRegSmoothed)
+    covs = ("covjac", "covjhj") if likelihood else ()
+    bses = ("bsejac", "bsejhj") if likelihood else ()
+    for name in ("hessv", *covs):
         _check_cov(res, name)
-    for name in ("bsejac", "bsejhj"):
+    for name in bses:
         value = getattr(res, name)
         assert isinstance(value, pd.Series)
         assert_index_equal(value.index, names)
@@ -212,5 +216,5 @@ def test_generic_likelihood(fit):
     assert_allclose(res.score_obsv, res._results.score_obsv, rtol=1e-12)
 
     res = fit(np.asarray)
-    for name in ("hessv", "covjac", "covjhj", "bsejac", "bsejhj", "score_obsv"):
+    for name in ("hessv", "score_obsv", *covs, *bses):
         assert type(getattr(res, name)) is np.ndarray, name
