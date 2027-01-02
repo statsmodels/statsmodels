@@ -30,6 +30,7 @@ from statsmodels.datasets import danish_data, macrodata
 from statsmodels.tools.sm_exceptions import ConvergenceWarning
 from statsmodels.tools.testing import warns_or_none
 from statsmodels.tsa.vector_ar.hypothesis_test_results import ErrorBand
+from statsmodels.tsa.vector_ar.irf import IRAnalysis
 from statsmodels.tsa.vector_ar.svar_model import SVAR, SVARResults
 from statsmodels.tsa.vector_ar.var_model import VAR
 from statsmodels.tsa.vector_ar.vecm import VECM
@@ -241,6 +242,13 @@ def test_irf_var1_closed_form(var1_res):
     assert_allclose(irf.lr_effects, lr, rtol=1e-10)
     assert_allclose(irf.orth_lr_effects, lr @ chol, rtol=1e-10)
     assert_allclose(irf.P, chol, rtol=1e-12)
+
+
+@pytest.mark.parametrize("order", [[1, 0, 2], [0, 1, 2], "abc"])
+def test_irf_order_not_implemented(macro_res, order):
+    # The argument was ignored
+    with pytest.raises(NotImplementedError, match="order is not implemented"):
+        IRAnalysis(macro_res, order=order)
 
 
 def test_irf_var2_companion_and_long_run(macro_res):
