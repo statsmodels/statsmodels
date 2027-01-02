@@ -1,9 +1,12 @@
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose
+import pandas as pd
 import pytest
 
 from statsmodels.datasets import anes96
-from statsmodels.graphics.boxplots import beanplot, violinplot
+from statsmodels.graphics.boxplots import adjusted_boxplot, beanplot, violinplot
 
 try:
     from matplotlib.axes import Axes
@@ -658,3 +661,156 @@ def test_beanplot_legend_text(age_and_labels, close_figures):
 
     fig, ax = plt.subplots(1, 1)
     beanplot(age, ax=ax, labels=labels, plot_opts={"bean_legend_text": "text"}, rng=rs)
+
+
+# Data with the values that adjboxStats of the R package robustbase 0.99-7
+# gives for them (R 4.6.2): lower whisker, lower hinge, median, upper hinge,
+# upper whisker and the outliers. The first two samples have observations just
+# inside and just outside of each fence, which is 0.923157 and 38.390753 for
+# the first one. They have medcouples 0.54 and -0.54.
+ADJ_RIGHT = [-1.6, 0.92, 0.93, 1.3, 1.4, 1.6, 1.7, 1.8, 2.0, 2.2, 2.3, 2.5,
+             2.8, 3.1, 3.5, 4.0, 4.6, 5.3, 6.5, 8.0, 9.5, 12, 38.3, 38.5]
+ADJ_CASES = [
+    pytest.param(
+        ADJ_RIGHT,
+        [0.93, 1.65, 2.65, 5.9, 38.3],
+        [-1.6, 0.92, 38.5],
+        id="right-skewed",
+    ),
+    pytest.param(
+        [-v for v in ADJ_RIGHT],
+        [-38.3, -5.9, -2.65, -1.65, -0.93],
+        [-38.5, -0.92, 1.6],
+        id="left-skewed",
+    ),
+    pytest.param(
+        [1.2, 0.4, 7.1, 2.2, 3.0, 0.9, 15.0, 1.7, 2.6, 0.5, 4.8],
+        [0.4, 1.05, 2.2, 3.9, 7.1],
+        [15.0],
+        id="odd-size",
+    ),
+    pytest.param(
+        [0, 2, 2, 2, 2, 2, 3, 3, 4, 7, 12, 20],
+        [2.0, 2.0, 2.5, 5.5, 20.0],
+        [0.0],
+        id="ties",
+    ),
+    pytest.param([1, 2, 2, 3, 30], [2.0, 2.0, 2.0, 3.0, 3.0], [1.0, 30.0], id="small"),
+]
+
+
+def _drawn_boxes(ax):
+    # Axes.bxp adds seven lines for each box
+    assert len(ax.lines) % 7 == 0
+    boxes = []
+    for i in range(0, len(ax.lines), 7):
+        box, low, high, low_cap, high_cap, median, fliers = ax.lines[i : i + 7]
+        q1, q3 = box.get_ydata().min(), box.get_ydata().max()
+        whislo, whishi = low.get_ydata()[1], high.get_ydata()[1]
+        assert_allclose(low.get_ydata()[0], q1, rtol=1e-12)
+        assert_allclose(high.get_ydata()[0], q3, rtol=1e-12)
+        assert_allclose(low_cap.get_ydata(), whislo, rtol=1e-12)
+        assert_allclose(high_cap.get_ydata(), whishi, rtol=1e-12)
+        med = median.get_ydata()
+        assert_allclose(med[0], med[1], rtol=1e-12)
+        stats = [whislo, q1, med[0], q3, whishi]
+        position = np.mean(median.get_xdata())
+        boxes.append((position, stats, np.sort(fliers.get_ydata())))
+    return boxes
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("data, stats, outliers", ADJ_CASES)
+def test_adjusted_boxplot_reference(data, stats, outliers, close_figures):
+    # The order of the observations does not matter
+    data = np.random.default_rng(5362).permutation(data)
+    fig = adjusted_boxplot([data])
+    ((position, drawn, fliers),) = _drawn_boxes(fig.axes[0])
+    assert_allclose(position, 1)
+    assert_allclose(drawn, stats, rtol=1e-12)
+    assert_allclose(fliers, outliers, rtol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("positions", [None, [0.0, 2.0, 5.0]])
+def test_adjusted_boxplot_ax_labels_positions(positions, close_figures):
+    data = [ADJ_RIGHT, [-v for v in ADJ_RIGHT], [1, 2, 2, 3, 30]]
+    fig, ax = plt.subplots()
+    out = adjusted_boxplot(data, ax=ax, labels=["a", "b", "c"], positions=positions)
+    assert out is fig
+    expected = [1, 2, 3] if positions is None else positions
+    boxes = _drawn_boxes(ax)
+    assert_allclose([box[0] for box in boxes], expected)
+    # One box for each dataset
+    assert_allclose([box[1][2] for box in boxes], [2.65, -2.65, 2.0], rtol=1e-12)
+    assert_allclose(ax.get_xticks(), expected)
+    fig.canvas.draw()
+    assert [t.get_text() for t in ax.get_xticklabels()] == ["a", "b", "c"]
+    assert_allclose(ax.get_xlim(), (min(expected) - 0.5, max(expected) + 0.5))
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_adjusted_boxplot_small_groups(close_figures):
+    # No warning of medcouple, which is undefined below three observations
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        fig = adjusted_boxplot([[3.0], [1.0, 5.0], [1.0, 2.0, 7.0]])
+    boxes = _drawn_boxes(fig.axes[0])
+    assert_allclose(boxes[0][1], [3, 3, 3, 3, 3])
+    assert_allclose(boxes[1][1], [1, 1, 3, 5, 5])
+    assert_allclose(boxes[2][1], [1, 1.5, 2, 4.5, 7])
+    assert all(box[2].size == 0 for box in boxes)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "dtype", ["bool", "int8", "uint8", np.intp, "float32", "float64", "complex128"]
+)
+def test_adjusted_boxplot_dtypes(dtype, close_figures):
+    rng = np.random.default_rng(1)
+    data = [rng.integers(0, 2, 31), (rng.random(40) < 0.2).astype(int)]
+
+    def boxes(groups):
+        fig = adjusted_boxplot(groups)
+        return _drawn_boxes(fig.axes[0])
+
+    expected = boxes([values.astype(float) for values in data])
+    actual = boxes([values.astype(dtype) for values in data])
+    for act, exp in zip(actual, expected, strict=True):
+        # float32 is compared at single precision
+        assert_allclose(act[1], exp[1], rtol=1e-6)
+        assert_allclose(act[2], exp[2], rtol=1e-6)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_adjusted_boxplot_nullable(nullable_dtype, close_figures):
+    data = pd.Series([1, 2, 2, 3, 30]).astype(nullable_dtype)
+    fig = adjusted_boxplot([data])
+    ((_, stats, fliers),) = _drawn_boxes(fig.axes[0])
+    assert_allclose(stats, [2, 2, 2, 3, 3])
+    assert_allclose(fliers, [1, 30])
+    data.iloc[0] = pd.NA
+    with pytest.raises(ValueError, match="missing or infinite"):
+        adjusted_boxplot([data])
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        [[1.0, np.nan, 2.0]],
+        [[1.0, np.inf, 2.0]],
+        [[1.0, 2.0], []],
+        # one dataset that is not in a sequence
+        np.arange(10.0),
+        [np.ones((5, 2))],
+    ],
+    ids=["nan", "inf", "empty", "not-a-sequence", "2d"],
+)
+def test_adjusted_boxplot_invalid_data_raises(data):
+    with pytest.raises(ValueError, match="sequence of non-empty 1-d arrays"):
+        adjusted_boxplot(data)
