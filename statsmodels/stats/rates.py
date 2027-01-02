@@ -572,6 +572,12 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
 
     elif method == "midp-c":
         # note local alpha above is for one tail
+        if np.any(np.greater_equal(alpha, 0.5) & np.greater(count, 0)):
+            # the start interval of the root search needs 2 * alpha < 1
+            raise ValueError(
+                "alpha must be smaller than 0.5 for a one-sided interval of "
+                f"method 'midp-c' with a positive count, got {alpha}"
+            )
         ci = _invert_test_confint(
             count, n, alpha=2 * alpha, method="midp-c", method_start="exact-c"
         )
