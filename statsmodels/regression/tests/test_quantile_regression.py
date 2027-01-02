@@ -525,12 +525,62 @@ def test_use_t_summary():
     X = np.array([[1, 0], [0, 1], [0, 2.1], [0, 3.1]], dtype=np.float64)
     y = np.array([0, 1, 2, 3], dtype=np.float64)
 
-    # use_t is not a parameter of fit, the t distribution is the default
+    # the t distribution is the default
     res = QuantReg(y, X).fit(0.5, bandwidth="chamberlain")
     assert res.use_t
     summ = res.summary()
     assert "P>|t|" in str(summ)
     assert "P>|z|" not in str(summ)
+
+
+@pytest.mark.parametrize("use_t", [None, True, False])
+def test_fit_use_t(use_t):
+    rng = np.random.default_rng(20270102)
+    X = sm.add_constant(rng.standard_normal((12, 2)))
+    y = X @ np.array([1.0, 0.5, 0.0]) + rng.standard_normal(12)
+    default = QuantReg(y, X).fit(0.5, bandwidth_scale="resid")
+    res = QuantReg(y, X).fit(0.5, bandwidth_scale="resid", use_t=use_t)
+
+    assert res.use_t is (use_t is not False)
+    assert_allclose(res.params, default.params, rtol=1e-12)
+    assert_allclose(res.bse, default.bse, rtol=1e-12)
+    # 12 observations, 3 parameters
+    dist = scipy.stats.norm if use_t is False else scipy.stats.t(9)
+    tvalues = res.params / res.bse
+    pvalues = 2 * dist.sf(np.abs(tvalues))
+    half_width = dist.ppf(0.975) * res.bse
+    assert_allclose(res.pvalues, pvalues, rtol=1e-12)
+    assert_allclose(
+        res.conf_int(),
+        np.column_stack([res.params - half_width, res.params + half_width]),
+        rtol=1e-12,
+    )
+    tt = res.t_test(np.eye(3)[1])
+    assert_allclose(tt.pvalue, pvalues[1], rtol=1e-12)
+    assert_allclose(tt.conf_int()[0], res.conf_int()[1], rtol=1e-12)
+    wald = res.wald_test(np.eye(3)[1:], scalar=True)
+    assert wald.distribution == ("chi2" if use_t is False else "F")
+    frame = res.get_prediction(X[:2]).summary_frame()
+    assert_allclose(
+        frame["mean_ci_upper"] - frame["mean"],
+        dist.ppf(0.975) * frame["mean_se"],
+        rtol=1e-12,
+    )
+
+    header = "P>|z|" if use_t is False else "P>|t|"
+    assert header in str(res.summary())
+    assert header in str(res.summary2())
+
+
+def test_fit_use_t_not_a_bool():
+    rng = np.random.default_rng(20270102)
+    X = sm.add_constant(rng.standard_normal(30))
+    y = X @ np.array([1.0, 0.5]) + rng.standard_normal(30)
+    with pytest.warns(FutureWarning, match="use_t must be a bool or None") as rec:
+        res = QuantReg(y, X).fit(0.5, bandwidth_scale="resid", use_t=0)
+    assert len(rec) == 1
+    assert rec[0].filename == __file__
+    assert res.use_t is False
 
 
 def test_alpha_summary():
@@ -784,7 +834,7 @@ def test_fit_invalid_options_raise():
 @pytest.mark.parametrize(
     "kwargs, names",
     [
-        ({"use_t": False}, "use_t"),
+        ({"disp": False}, "disp"),
         ({"cov_type": "HC0"}, "cov_type"),
         ({"start_params": [0.0, 1.0], "maxiter": 5}, "maxiter, start_params"),
     ],

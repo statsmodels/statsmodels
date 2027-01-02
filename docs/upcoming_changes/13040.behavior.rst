@@ -1,0 +1,3 @@
+- ``QuantReg.fit(use_t=False)`` gives p-values, confidence intervals and tests
+  that use the normal distribution. ``use_t`` was ignored and the t
+  distribution was always used. :pr:`13040`
