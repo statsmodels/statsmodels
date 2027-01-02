@@ -1593,6 +1593,32 @@ def test_anova_generic_bf_scalar_variance(variances):
     assert_allclose(res_equal.statistic, f_stat, rtol=1e-13)
 
 
+@pytest.mark.filterwarnings("ignore::RuntimeWarning")
+@pytest.mark.parametrize(
+    "data, statistic, pvalue",
+    [
+        # R summary(aov(y ~ g)) and scipy.stats.f_oneway
+        ([[1, 2, 4, 8], [3, 5, 9], [7]], 0.6041300527240777, 0.5821035535618498),
+        ([[1, 2, 4], [8], [3]], 5.257142857142856, 0.15981735159817353),
+    ],
+)
+def test_anova_oneway_equal_single_observation(data, statistic, pvalue):
+    # a sample with one observation has no variance, the pooled variance of the
+    # standard anova does not need it
+    data = [np.asarray(x, dtype=float) for x in data]
+    res = anova_oneway(data, use_var="equal")
+    assert_allclose([res.statistic, res.pvalue], [statistic, pvalue], rtol=1e-12)
+
+    means = [x.mean() for x in data]
+    variances = [x.var(ddof=1) if len(x) > 1 else np.nan for x in data]
+    nobs = [len(x) for x in data]
+    res = anova_generic(means, variances, nobs, use_var="equal")
+    assert_allclose([res.statistic, res.pvalue], [statistic, pvalue], rtol=1e-12)
+    # Cohen's f squared is the between sum of squares over nobs * mse
+    f2 = smo.effectsize_oneway(means, variances, nobs, use_var="equal")
+    assert_allclose(f2, statistic * (len(data) - 1) / sum(nobs), rtol=1e-12)
+
+
 @pytest.mark.parametrize("use_var", ["unequal", "equal", "bf"])
 def test_anova_generic_lists(use_var):
     # means and nobs were documented as ndarray and lists raised
