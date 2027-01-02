@@ -1,0 +1,2 @@
+- ``GaussianCopula`` and ``StudentTCopula`` now raise ``ValueError`` when a scalar
+  ``corr`` is used with ``k_dim`` other than 2. :issue:`12980`, :pr:`13024`
