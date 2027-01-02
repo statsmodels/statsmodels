@@ -2284,6 +2284,26 @@ def test_poisson_2indep_ratio_default_method(value):
     assert_allclose(res.pvalue, res_score.pvalue, rtol=1e-13)
 
 
+@pytest.mark.parametrize("compare", ["ratio", "diff"])
+def test_poisson_2indep_etest_method_names(compare):
+    # exposures differ, so that the two statistics differ
+    def pvalue(method):
+        return smr.test_poisson_2indep(
+            5, 10, 8, 25, method=method, compare=compare
+        ).pvalue
+
+    score = pvalue("etest-score")
+    wald = pvalue("etest-wald")
+    assert score != wald
+    for method, expected in [("etest_score", score), ("etest_wald", wald)]:
+        with pytest.warns(FutureWarning, match="will raise a ValueError"):
+            assert_allclose(pvalue(method), expected, rtol=1e-13)
+    # these names were used as "etest-score"
+    for method in ["etest-Wald", "etest-walt", "etestx"]:
+        with pytest.raises(ValueError, match="not recognized"):
+            pvalue(method)
+
+
 @pytest.mark.parametrize(
     "count1, exposure1, count2, exposure2",
     [

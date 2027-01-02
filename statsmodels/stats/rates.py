@@ -1438,6 +1438,14 @@ def test_poisson_2indep(
         - 'etest-score' or 'etest': etest with score test statistic
         - 'etest-wald': etest with wald test statistic
 
+        .. versionchanged:: 0.16.0
+
+           A name that starts with "etest" and is none of these raises a
+           ``ValueError``; it used the score statistic unless it ended with
+           "wald". Names that end with "score" or "wald" are deprecated, give
+           a ``FutureWarning`` and will raise a ``ValueError`` in statsmodels
+           0.18.
+
     compare : {'diff', 'ratio'}, optional
         Default is "ratio".
         If compare is `ratio`, then the hypothesis test is for the
@@ -1550,6 +1558,18 @@ def test_poisson_2indep(
     rates_cmle = None
 
     compare = string_like(compare, "compare", options=("diff", "ratio"), lower=False)
+    etest_names = ("etest", "etest-score", "etest-wald")
+    is_etest = isinstance(method, str) and method.startswith("etest")
+    if is_etest and method not in etest_names:
+        # the name selects the statistic by its end, "wald" or else "score"
+        if not method.endswith(("score", "wald")):
+            raise ValueError(f'method "{method}" not recognized')
+        warnings.warn(
+            f'method "{method}" is deprecated and will raise a ValueError in '
+            "statsmodels 0.18. Use 'etest-score' or 'etest-wald'.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
     if compare == "ratio":
         if method is None:
             # default method
