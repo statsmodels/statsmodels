@@ -11,7 +11,6 @@ from scipy.special import expit
 
 from statsmodels.base.data import PandasData
 import statsmodels.base.wrapper as wrap
-from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.iolib.summary import forg
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.iolib.tableformatting import fmt_params
@@ -38,6 +37,11 @@ class ExponentialSmoothing(MLEModel):
     ----------
     endog : array_like
         The observed time-series process :math:`y`
+
+        .. versionchanged:: 0.16.0
+
+           With missing values and 'concentrated' initialization, the initial
+           states maximize the likelihood. They did not, so results change.
     trend : bool, optional
         Whether or not to include a trend component. Default is False.
     damped_trend : bool, optional
@@ -697,24 +701,53 @@ class ExponentialSmoothing(MLEModel):
         w[0] = Z
         for i in range(self.nobs - 1):
             w[i + 1] = w[i].dot(D)
-        mod_ols = GLM(y_tilde, w)
 
-        # If we have seasonal parameters, constrain them to sum to zero
-        # (otherwise the initial level gets confounded with the sum of the
-        # seasonals).
+        missing = np.isnan(self.endog[:, 0])
+        if missing.any():
+            # After a missing observation the gain of the filter is not R and
+            # the variance of the errors is not constant, so use those of the
+            # filter, which do not depend on the initial states. Phi has the
+            # predicted states that follow from each unit initial state
+            kfilter = self.ssm.filter(complex_step=np.iscomplexobj(w))
+            gain = kfilter.kalman_gain
+            Phi = self["transition", :, 1:]
+            for i in range(self.nobs):
+                w[i] = self["design"].dot(Phi)[0]
+                Phi = self["transition"].dot(Phi)
+                if not missing[i]:
+                    Phi = Phi - np.outer(gain[:, 0, i], w[i])
+            std = np.sqrt(kfilter.forecasts_error_cov[0, 0])
+            std = np.where(missing, 1.0, std)
+            w = w / std[:, None]
+            y_tilde = y_tilde / std
+
+        # Least squares regression of the errors of the observed periods. If
+        # we have seasonal parameters, constrain them to sum to zero (otherwise
+        # the initial level gets confounded with the sum of the seasonals).
+        basis = np.eye(len(D))
         if self.seasonal:
-            R = np.zeros_like(Z)
-            R[0, -self.seasonal_periods:] = 1.
-            q = np.zeros((1, 1))
-            res_ols = mod_ols.fit_constrained((R, q))
-        else:
-            res_ols = mod_ols.fit()
+            sums = np.zeros((len(D), 1))
+            sums[-self.seasonal_periods:] = 1.
+            basis = np.linalg.qr(sums, mode="complete")[0][:, 1:]
+        x = w[~missing].dot(basis)
+        y_tilde = y_tilde[~missing]
+        # Complex values come from complex step differentiation, which needs an
+        # analytic function: solve for the real part, then for the first order
+        # change due to the imaginary part
+        x_pinv = np.linalg.pinv(x.real)
+        coef = x_pinv.dot(y_tilde.real)
+        if np.iscomplexobj(x) or np.iscomplexobj(y_tilde):
+            resid = y_tilde.real - x.real.dot(coef)
+            coef = coef + 1j * (
+                x_pinv.dot(y_tilde.imag - x.imag.dot(coef))
+                + x_pinv.dot(x_pinv.T.dot(x.imag.T.dot(resid))))
+        coef = basis.dot(coef)
 
         # Separate into individual components
-        initial_level = res_ols.params[0]
-        initial_trend = res_ols.params[1] if self.trend else None
+        initial_level = coef[0]
+        initial_trend = coef[1] if self.trend else None
         initial_seasonal = (
-            res_ols.params[-self.seasonal_periods:] if self.seasonal else None)
+            coef[-self.seasonal_periods:] if self.seasonal else None)
 
         return initial_level, initial_trend, initial_seasonal
 
