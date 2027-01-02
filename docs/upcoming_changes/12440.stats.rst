@@ -1,6 +1,8 @@
-- In ``statsmodels.stats.proportion``, ``binom_test``, ``binom_tost``,
-  ``binom_tost_reject_interval`` and ``power_binom_tost`` raised for labelled
-  ``count`` and ``nobs`` (or ``low`` and ``upp``) without identical labels;
+- In ``statsmodels.stats.proportion``, ``binom_test``, ``binom_tost``
+  and ``binom_tost_reject_interval`` paired labelled ``count`` and ``nobs`` (or
+  ``low`` and ``upp``) by position, so the results change for labels in another
+  order, and other labels now raise a ``ValueError``; ``power_binom_tost``
+  used its inputs partly by label and partly by position;
   ``proportion_effectsize``, ``std_prop``, ``samplesize_confint_proportion``,
   ``score_test_proportions_2indep``, ``power_ztost_prop`` and
   ``samplesize_proportions_2indep_onetail`` aligned their inputs by label, with

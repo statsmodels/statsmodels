@@ -2,5 +2,6 @@
   and bools instead of NumPy scalars, for example the statistic and p-value of
   ``ttest_ind``. Arrays and pandas results are not changed. Dividing a number
   by a result that is 0 raises ``ZeroDivisionError``, use ``np.divide`` to get
-  inf or nan. NumPy methods are not available, use ``round(pvalue, 2)`` instead
-  of ``pvalue.round(2)``. :pr:`12598`
+  inf or nan. NumPy methods such as ``pvalue.round(2)`` give a
+  ``FutureWarning`` and will raise in statsmodels 0.18, use
+  ``round(pvalue, 2)``. :pr:`12598`

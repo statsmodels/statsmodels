@@ -2,4 +2,5 @@
   ``method="score-log"`` returns different limits for valid input: the
   interval for counts 3 and 4 changes from (0.0738, 11.45) to (0, 7.31),
   the limits can be 0 or ``inf`` (also for counts like 20 and 4), and
-  the interval is ``nan`` when a count is 0. :pr:`11473`
+  the interval is ``nan`` for the elements of an array with a count of 0; a
+  zero count raises a ``ValueError`` if both counts are scalars. :pr:`11473`
