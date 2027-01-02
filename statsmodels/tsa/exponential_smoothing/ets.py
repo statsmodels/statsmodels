@@ -1271,8 +1271,12 @@ class ETSModel(base.StateSpaceMLEModel):
         disp : bool, optional
             Set to True to print convergence messages.
         callback : callable, optional
-            Called after each iteration, as callback(xk), where xk is the
-            current parameter vector.
+            Called after each iteration, as callback(xk), where xk holds the
+            values that are estimated, in the order of `param_names`. Without
+            bounds for them, it has smoothing_trend / smoothing_level and
+            smoothing_seasonal / (1 - smoothing_level) in place of the two
+            parameters. One initial seasonal is left out if it follows from
+            the others.
         return_params : bool, optional
             Whether or not to return only the array of maximizing parameters.
             Default is False.
@@ -2001,8 +2005,20 @@ class ETSModel(base.StateSpaceMLEModel):
         return score
 
     def update(self, params, *args, **kwargs):
-        # Dummy method to make methods copied from statespace.MLEModel work
-        ...
+        """
+        Do nothing
+
+        The methods that are shared with the state space models call it.
+
+        Parameters
+        ----------
+        params : array_like
+            Model parameters.
+        *args
+            Ignored.
+        **kwargs
+            Ignored.
+        """
 
 
 class ETSResults(base.StateSpaceMLEResults):
@@ -2370,8 +2386,8 @@ class ETSResults(base.StateSpaceMLEResults):
             simulation at the first period of the sample (i.e., using the
             initial values as simulation anchor), and `end` refers to
             beginning the simulation at the first period after the sample.
-            Integer values can run from 0 to `nobs`, or can be negative to
-            apply negative indexing. Finally, if a date/time index was provided
+            Integer values can run from 0 to `nobs` - 1, or can be negative
+            to apply negative indexing. Finally, if a date/time index was provided
             to the model, then this argument can be a date string to parse or a
             datetime type. Default is 'start'.
             Note: `anchor` corresponds to the observation right before the
@@ -2406,7 +2422,7 @@ class ETSResults(base.StateSpaceMLEResults):
             integer-seeding behavior is deprecated and will change to
             creating a ``Generator`` in a future release. If `rng` is
             already a ``Generator`` or ``RandomState`` instance, that
-            instance is used. Only used if `random_errors` is ``None``.
+            instance is used. Not used if `random_errors` is an ndarray.
 
             .. deprecated:: 0.15
 

@@ -140,11 +140,13 @@ class ThetaModel:
     The seasonality test examines whether the autocorrelation at the
     seasonal period is different from zero. The variance of the
     autocorrelation uses Bartlett's formula, and the test has a size of
-    10%. The seasonality is then removed using a seasonal decomposition
-    with a multiplicative trend.
-    If the seasonality estimate is non-positive then an additive trend
-    is used instead. The default deseasonalizing method can be changed
-    using the options.
+    10%. The seasonality is then removed using a seasonal decomposition,
+    which is multiplicative if the data and the seasonal factors are
+    positive, and additive otherwise. The default deseasonalizing method
+    can be changed using the options.
+
+    With `use_mle` False, the initial level of the SES is the first
+    observation. ``forecast::thetaf`` in R estimates it.
 
     References
     ----------
@@ -649,7 +651,8 @@ class ThetaModelResults:
         each forecast period. This treats the seasonal factors as known and
         assumes that the noise of the adjusted series is the same size in
         every season, as in :math:`y = s x` with additive IMA noise in
-        :math:`x`.
+        :math:`x`. ``forecast::thetaf`` in R does not scale the half-width,
+        and estimates :math:`\sigma^2` from the residuals of the SES.
 
         .. versionchanged:: 0.16.0
 
