@@ -1,0 +1,3 @@
+- ``variance_inflation_factor`` standardizes columns with a standard deviation
+  below 1e-10. The factors of a design without a constant were too large.
+  :pr:`13044`
