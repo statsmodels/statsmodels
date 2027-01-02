@@ -44,6 +44,7 @@ from statsmodels.stats._lilliefors import (
     lilliefors,
 )
 from statsmodels.stats._results_store import ResultsStore
+from statsmodels.stats.multicollinearity import collinear_index
 from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
@@ -1912,7 +1913,9 @@ def het_white(resid, exog, interaction_terms=True):
         i0, i1 = np.triu_indices(nvars0)
         exog = x[:, i0] * x[:, i1]
         nobs, nvars = exog.shape
-    resols = OLS(y**2, exog).fit()
+    # without the redundant columns, such as the square of a dummy variable,
+    # OLS does not warn about a rank deficient design
+    resols = OLS(y**2, exog[:, collinear_index(exog)[1]]).fit()
     fval = resols.fvalue
     fpval = resols.f_pvalue
     lm = nobs * resols.rsquared
@@ -2830,6 +2833,13 @@ def linear_lm(resid, exog, func=None):
        The constant is found in any column. The first column was taken to be
        the constant, so the result changes if the constant of ``exog`` is in
        another column or if ``exog`` has no constant.
+
+    .. versionchanged:: 0.16.0
+
+       Transformed columns that are linear combinations of the other columns,
+       such as the square of a dummy variable, are not counted in the degrees
+       of freedom. A ``func`` that does not return one column for each column
+       that it was given raised a ``ValueError``.
     """
     if func is None:
 
@@ -2843,7 +2853,12 @@ def linear_lm(resid, exog, func=None):
     exog_aux = np.column_stack((exog, func(exog[:, non_const])))
 
     nobs, k_vars = exog.shape
-    k_restr = non_const.sum()
+    # a transformed column that the others span, such as the square of a dummy
+    # variable, is not a restriction
+    keep = collinear_index(exog_aux)[1]
+    if np.any(keep >= k_vars):
+        exog_aux = np.column_stack((exog, exog_aux[:, keep[keep >= k_vars]]))
+    k_restr = exog_aux.shape[1] - k_vars
     ls = OLS(resid, exog_aux).fit()
     ftest = ls.f_test(np.eye(k_restr, k_vars + k_restr, k_vars))
     lm = nobs * ls.rsquared

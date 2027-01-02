@@ -1514,6 +1514,72 @@ def test_linear_lm_constant_position(const_pos):
     assert ftest.df_num == 2
 
 
+def test_linear_lm_dummy():
+    # the square of a dummy variable is the dummy, it adds no restriction
+    rng = np.random.default_rng(20270102)
+    nobs = 100
+    x = rng.standard_normal(nobs)
+    dummy = np.arange(nobs) % 2
+    exog = np.column_stack([np.ones(nobs), x, dummy])
+    endog = exog.sum(1) + 0.3 * x**2 + rng.standard_normal(nobs)
+    res = OLS(endog, exog).fit()
+    lm, lm_pval, ftest = smsdia.linear_lm(res.resid, exog)
+
+    aug = OLS(res.resid, np.column_stack([exog, x**2])).fit()
+    stat = nobs * aug.rsquared
+    assert_allclose(lm, stat, rtol=1e-10)
+    assert_allclose(lm_pval, stats.chi2.sf(stat, 1), rtol=1e-10)
+    assert ftest.df_num == 1
+    assert_allclose(ftest.fvalue, aug.tvalues[3] ** 2, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "func, k_restr",
+    [
+        (lambda x: np.column_stack([x**2, x**3]), 4),
+        (lambda x: x[:, 0] * x[:, 1], 1),
+    ],
+    ids=["squares and cubes", "one product"],
+)
+def test_linear_lm_func_columns(func, k_restr):
+    # func may return any number of columns
+    rng = np.random.default_rng(20270102)
+    nobs = 100
+    x = rng.standard_normal((nobs, 2))
+    exog = add_constant(x)
+    endog = exog.sum(1) + 0.3 * x[:, 0] * x[:, 1] + rng.standard_normal(nobs)
+    res = OLS(endog, exog).fit()
+    lm, lm_pval, ftest = smsdia.linear_lm(res.resid, exog, func=func)
+
+    aug = OLS(res.resid, np.column_stack([exog, func(x)])).fit()
+    stat = nobs * aug.rsquared
+    assert_allclose(lm, stat, rtol=1e-10)
+    assert_allclose(lm_pval, stats.chi2.sf(stat, k_restr), rtol=1e-10)
+    assert ftest.df_num == k_restr
+    assert_allclose(ftest.fvalue, aug.compare_f_test(res)[0], rtol=1e-8)
+
+
+def test_het_white_dummy_does_not_warn():
+    # the auxiliary regression of het_white has the redundant square of the
+    # dummy, the user cannot do anything about a warning
+    rng = np.random.default_rng(20270102)
+    nobs = 100
+    x = rng.standard_normal(nobs)
+    dummy = np.arange(nobs) % 2
+    exog = np.column_stack([np.ones(nobs), x, dummy])
+    resid = rng.standard_normal(nobs) * np.exp(x / 3)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = smsdia.het_white(resid, exog)
+
+    # the linearly independent squares and cross products
+    aux = np.column_stack([exog, x**2, x * dummy])
+    res = OLS(resid**2, aux).fit()
+    lm = nobs * res.rsquared
+    expected = (lm, stats.chi2.sf(lm, 4), res.fvalue, res.f_pvalue)
+    assert_allclose(result, expected, rtol=1e-10)
+
+
 @pytest.mark.smoke
 def test_outlier_influence_funcs():
     rs = np.random.RandomState(38342002)
