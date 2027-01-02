@@ -1,0 +1,8 @@
+- ``equivalence_oneway``, ``equivalence_oneway_generic`` and
+  ``equivalence_scale_oneway`` with the default ``margin_type="f2"`` report a
+  larger ``effectsize`` and ``crit_es`` with three or more groups. Both were
+  too small by the numerator degrees of freedom of the test and are now
+  Cohen's f squared, on the same scale as ``equiv_margin``. With
+  ``margin_type="wellek"`` and ``use_var="bf"`` both are smaller, because they
+  used ``n_groups - 1`` instead of these degrees of freedom. ``pvalue`` and
+  ``reject`` do not change. :pr:`12735`

@@ -1678,6 +1678,18 @@ def equivalence_oneway_generic(
     This means that the equivalence margins are not fully comparable across
     methods for treating unequal variances.
 
+    The effect size is ``f_stat * df1`` divided by the total number of
+    observations with `margin_type` "f2", and by the mean number of
+    observations with "wellek". ``df1`` is ``n_groups - 1``, except in the
+    Brown-Forsythe Anova, where it is smaller.
+
+    .. versionchanged:: 0.16.0
+
+       `effectsize` and `crit_es` for `margin_type` "f2" include the factor
+       ``df1``. Before, they were too small by this factor. For "wellek", the
+       factor was ``n_groups - 1``, which was too large in the Brown-Forsythe
+       Anova. `pvalue` and `reject` are unchanged.
+
     .. versionchanged:: 0.16.0
 
        Complex ``f_stat``, ``n_groups``, ``nobs``, ``equiv_margin``, ``df`` and
@@ -1732,11 +1744,11 @@ def equivalence_oneway_generic(
 
     if margin_type == "wellek":
         nc_null = nobs_mean * equiv_margin**2
-        es = f_stat * (n_groups - 1) / nobs_mean
+        es = f_stat * df[0] / nobs_mean
         type_effectsize = "Wellek's psi_squared"
     elif margin_type in ["f2", "fsqu", "fsquared"]:
         nc_null = nobs_t * equiv_margin
-        es = f_stat / nobs_t
+        es = f_stat * df[0] / nobs_t
         type_effectsize = "Cohen's f_squared"
     else:
         raise ValueError('`margin_type` should be "f2" or "wellek"')
@@ -1744,9 +1756,9 @@ def equivalence_oneway_generic(
 
     if margin_type == "wellek":
         # TODO: do we need a sqrt
-        crit_es = crit_f * (n_groups - 1) / nobs_mean
+        crit_es = crit_f * df[0] / nobs_mean
     else:  # margin_type in ["f2", "fsqu", "fsquared"]
-        crit_es = crit_f / nobs_t
+        crit_es = crit_f * df[0] / nobs_t
 
     reject = es < crit_es
 
@@ -1863,6 +1875,15 @@ def equivalence_oneway(
     --------
     anova_oneway
     equivalence_scale_oneway
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       `effectsize` and `crit_es` for `margin_type` "f2" include the numerator
+       degrees of freedom of the test as factor. Before, they were too small
+       by this factor. For "wellek", the factor was ``n_groups - 1``, which was
+       too large with `use_var` "bf". `pvalue` and `reject` are unchanged.
     """
 
     if groups is not None:
@@ -2467,6 +2488,12 @@ def equivalence_scale_oneway(
 
     Notes
     -----
+    .. versionchanged:: 0.16.0
+
+       `effectsize` and `crit_es` include the numerator degrees of freedom of
+       the test as factor. Before, they were too small by this factor. `pvalue`
+       and `reject` are unchanged.
+
     .. versionchanged:: 0.16.0
 
        Complex ``data`` with a nonzero imaginary part is deprecated and gives a
