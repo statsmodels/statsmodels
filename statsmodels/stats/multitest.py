@@ -172,7 +172,20 @@ def multipletests(
     corrected as if the NaN was a p-value of 1. For all other methods the
     corrected p-values of all p-values are NaN and ``reject`` is not
     meaningful. Remove NaN p-values before the call to correct for the number
-    of valid tests only.
+    of valid tests only. A mask keeps the positions::
+
+        import numpy as np
+        from statsmodels.stats.multitest import multipletests
+
+        pvals = np.array([0.001, np.nan, 0.02, 0.04, 0.3])
+        ok = np.isfinite(pvals)
+        corrected = np.full(pvals.shape, np.nan)
+        corrected[ok] = multipletests(pvals[ok], method="fdr_bh")[1]
+
+    It is normal that several corrected p-values are equal. Step-up and
+    step-down methods keep the corrected p-values in the order of the raw
+    ones. For example, each ``fdr_bh`` value is the smallest of
+    ``pvalue * n / rank`` over this and all larger p-values, capped at 1.
 
     Except for 'fdr_twostage', the p-value correction is independent of the
     alpha specified as argument. In these cases the corrected p-values

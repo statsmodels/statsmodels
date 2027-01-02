@@ -753,6 +753,11 @@ class MixedLM(base.LikelihoodModel):
     the covariance structure are set (using the `free` argument to
     `fit`) that cannot be expressed in terms of the Cholesky factor L.
 
+    There is no argument for prior weights of the observations. See
+    :ref:`mixedlm-weights` to fit a weighted model by transforming the data,
+    and :ref:`mixedlm-results` for how `params` of the results relate to the
+    variances in its summary.
+
     .. versionchanged:: 0.16.0
 
        Complex ``exog_re`` or ``exog_vc`` with a nonzero imaginary part is deprecated
