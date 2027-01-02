@@ -1,0 +1,2 @@
+- The conditional models raise a ``ValueError`` if the length of ``offset``
+  differs from that of ``endog``. A longer ``offset`` was accepted. :pr:`13170`

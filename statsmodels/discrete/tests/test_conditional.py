@@ -343,6 +343,17 @@ def test_logit_matched_pair(endog, shift):
     assert_allclose(model.score(params), expected_score, atol=1e-14)
 
 
+@pytest.mark.parametrize("nobs_offset", [4, 8])
+@pytest.mark.parametrize("model_class", [ConditionalLogit, ConditionalPoisson])
+def test_offset_wrong_length(model_class, nobs_offset):
+    # a longer offset was accepted, its first values were used
+    endog = np.array([0, 1, 1, 0, 1, 0])
+    groups = np.repeat([0, 1], 3)
+    exog = np.array([0.3, -0.2, 1.0, 0.5, 0.1, -0.7])[:, None]
+    with pytest.raises(ValueError, match="'endog' and 'offset'"):
+        model_class(endog, exog, groups=groups, offset=np.zeros(nobs_offset))
+
+
 @pytest.mark.parametrize("offset", [[-1e16, 0, 1, 2], [-1e16, 1e16, 1e16, 1e16]])
 @pytest.mark.parametrize("sign", [-1, 1])
 def test_logit_offset_outlier(offset, sign):
