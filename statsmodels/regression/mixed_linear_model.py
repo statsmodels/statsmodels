@@ -2951,10 +2951,13 @@ class MixedLM(base.LikelihoodModel):
             default is ``["bfgs", "lbfgs", "cg"]``.  "newton" and "ncg"
             are not available.
         **fit_kwargs
-            Additional keyword arguments passed to the optimizer:
-            "gtol", "maxiter", "eps", "maxcor", "ftol", "tol", "disp" and
-            "maxls".  Other keyword arguments are ignored with a
-            FutureWarning.
+            Additional keyword arguments of the optimizer.  All methods take
+            "maxiter" and "disp", "bfgs" and "cg" also "gtol", and "nm" and
+            "powell" also "ftol".  A keyword that the first method does not
+            take raises a TypeError, the following methods of a list are only
+            given the ones that they take.  "eps", "maxcor", "tol" and "maxls"
+            are only taken by "minimize".  Other keyword arguments are ignored
+            with a FutureWarning.
 
         Returns
         -------
