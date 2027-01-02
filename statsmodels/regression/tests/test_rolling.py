@@ -250,6 +250,26 @@ def test_pandas_fvalue_constant_only(cov_type):
     assert np.all(np.isnan(fvalue))
 
 
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC0", "HCCM"])
+def test_fvalue_implicit_constant(cov_type):
+    # A full set of dummies is an implicit constant. The robust fvalue raised
+    # TypeError for it
+    rng = np.random.default_rng(11)
+    n, window = 60, 20
+    group = np.arange(n) % 3
+    x = np.column_stack(
+        [group == 0, group == 1, group == 2, rng.standard_normal(n)]
+    ).astype(float)
+    y = x @ np.array([1.0, 2.0, 0.5, 1.0]) + rng.standard_normal(n)
+    res = RollingOLS(y, x, window=window).fit(cov_type=cov_type)
+    # "HCCM" is the name of HC0 in the rolling models
+    ols_cov_type = "HC0" if cov_type == "HCCM" else cov_type
+    for i in (window - 1, 40, n - 1):
+        sub = slice(i - window + 1, i + 1)
+        ols = WLS(y[sub], x[sub]).fit(cov_type=ols_cov_type)
+        assert_allclose(res.fvalue[i], ols.fvalue, rtol=1e-8)
+
+
 def test_raise(data):
     y, x, w = data
 

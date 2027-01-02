@@ -24,6 +24,7 @@ from statsmodels.formula.formulatools import get_matrices_eval_env
 from statsmodels.regression.linear_model import (
     RegressionModel,
     RegressionResults,
+    _implicit_constant_restrictions,
 )
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation import (
@@ -906,6 +907,13 @@ class RollingRegressionResults:
         self._use_pandas = self.model.data.row_labels is not None
         self._data_attr = []
         self._cache = {}
+        # the restrictions of fvalue with an implicit constant, e.g., all
+        # dummies, which need exog and so are found before remove_data
+        self._restrictions = None
+        if k_constant and model.const_idx is None:
+            self._restrictions = _implicit_constant_restrictions(
+                model._x[~model._is_nan], self._nvar - k_constant
+            )
 
     def _wrap(self, val):
         """Wrap output as pandas Series or DataFrames as needed"""
@@ -1161,7 +1169,9 @@ class RollingRegressionResults:
         Calculated as the mean squared error of the model divided by the mean
         squared error of the residuals if the nonrobust covariance is used.
         Otherwise computed using a Wald-like quadratic form that tests whether
-        all coefficients (excluding the constant) are zero. An ndarray, or a
+        all coefficients (excluding the constant) are zero, or, with an
+        implicit constant such as a full set of dummy variables, whether the
+        fitted values are constant, as in ``OLS``. An ndarray, or a
         Series if the model was created using pandas inputs.
 
         .. versionchanged:: 0.16.0
@@ -1179,11 +1189,14 @@ class RollingRegressionResults:
             k = self._params.shape[1]
             r = np.eye(k)
             locs = list(range(k))
-            if self.k_constant:
-                locs.pop(self.model.const_idx)
-            if not locs:
+            if self._restrictions is not None:
+                r = self._restrictions
+            else:
+                if self.k_constant:
+                    locs.pop(self.model.const_idx)
+                r = r[locs]
+            if not r.shape[0]:
                 return self._wrap(stat)
-            r = r[locs]
             vcv = self._cov_params
             rvcvr = r @ vcv @ r.T
             p = self._params
