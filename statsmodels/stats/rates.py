@@ -3948,6 +3948,9 @@ def power_negbin_ratio_2indep(
        ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18 is
        released.
 
+       With ``method_var="score"`` the constrained rate is accurate for a small
+       ``dispersion``. The error was 31% in an example with ``dispersion=1e-16``.
+
     Parameters
     ----------
     rate1 : float
@@ -4181,6 +4184,9 @@ def power_equivalence_neginb_2indep(
        ``alpha`` and ``dispersion`` with a nonzero imaginary part are deprecated and
        give a ``FutureWarning``. They will raise a ``TypeError`` after statsmodels 0.18
        is released.
+
+       With ``method_var="score"`` the constrained rate is accurate for a small
+       ``dispersion``. The error was 31% in an example with ``dispersion=1e-16``.
 
     Parameters
     ----------
