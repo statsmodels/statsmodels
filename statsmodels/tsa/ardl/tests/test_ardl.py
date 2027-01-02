@@ -903,6 +903,101 @@ def test_uecm_apply_append_keep_uecm(causal):
     assert_allclose(refit.params, fresh.fit().params)
 
 
+def _fixed_data(use_pandas):
+    rng = np.random.default_rng(0)
+    index = pd.period_range("2000-01", periods=60, freq="M")
+    data = pd.DataFrame(
+        rng.standard_normal((60, 4)), index=index, columns=["y", "x", "z", "w"]
+    )
+    y, x, fixed = data.y, data[["x"]], data[["z", "w"]]
+    if not use_pandas:
+        y, x, fixed = y.to_numpy(), x.to_numpy(), fixed.to_numpy()
+    return y, x, fixed
+
+
+@pytest.mark.parametrize("refit", [False, True])
+@pytest.mark.parametrize("use_pandas", [True, False])
+@pytest.mark.parametrize("model", [ARDL, UECM])
+def test_apply_fixed(model, use_pandas, refit):
+    # With refit=True and without fixed, apply and append fit a model without
+    # the fixed regressors
+    y, x, fixed = _fixed_data(use_pandas)
+    res = model(y[:50], 1, x[:50], 1, fixed=fixed[:50]).fit()
+    full = model(y, 1, x, 1, fixed=fixed)
+    expected = full.fit().params if refit else res.params
+    applied = res.apply(y, x, fixed=fixed, refit=refit)
+    assert type(applied.model) is model
+    assert_allclose(applied.params, expected, rtol=1e-10)
+    assert_allclose(applied.fittedvalues, full.predict(expected)[1:], rtol=1e-10)
+    one_column = fixed[["z"]] if use_pandas else fixed[:, :1]
+    for method in (res.apply, res.append):
+        with pytest.raises(ValueError, match="fixed must be provided"):
+            method(y[50:], x[50:], refit=refit)
+    with pytest.raises(ValueError, match="number of fixed variables"):
+        res.apply(y, x, fixed=one_column, refit=refit)
+
+
+def test_apply_fixed_without_fixed_in_model():
+    y, x, fixed = _fixed_data(True)
+    res = ARDL(y[:50], 1, x[:50], 1).fit()
+    with pytest.raises(ValueError, match="fixed must be None"):
+        res.apply(y, x, fixed=fixed)
+
+
+@pytest.mark.parametrize("refit", [False, True])
+@pytest.mark.parametrize("use_pandas", [True, False])
+@pytest.mark.parametrize("model", [ARDL, UECM])
+def test_append_fixed(model, use_pandas, refit):
+    # Appended results are those of a model of all of the data
+    y, x, fixed = _fixed_data(use_pandas)
+    res = model(y[:50], 1, x[:50], 1, fixed=fixed[:50]).fit()
+    full = model(y, 1, x, 1, fixed=fixed)
+    expected = full.fit().params if refit else res.params
+    appended = res.append(y[50:], x[50:], fixed=fixed[50:], refit=refit)
+    assert type(appended.model) is model
+    assert_allclose(appended.params, expected, rtol=1e-10)
+    assert_allclose(appended.fittedvalues, full.predict(expected)[1:], rtol=1e-10)
+
+
+def test_append_fixed_columns_and_errors():
+    y, x, fixed = _fixed_data(True)
+    res = ARDL(y[:50], 1, x[:50], 1, fixed=fixed[:50]).fit()
+    assert_allclose(
+        res.append(y[50:], x[50:], fixed=fixed[50:][["w", "z"]]).fittedvalues,
+        res.append(y[50:], x[50:], fixed=fixed[50:]).fittedvalues,
+        rtol=1e-12,
+    )
+    res = ARDL(y[:50], 1, x[:50], 1).fit()
+    with pytest.raises(ValueError, match="fixed must be None"):
+        res.append(y[50:], x[50:], fixed=fixed[50:])
+
+
+@pytest.mark.parametrize("model", [ARDL, UECM])
+def test_fixed_columns_selected_by_name(model):
+    # A DataFrame fixed with the columns in another order was used by position
+    y, x, fixed = _fixed_data(True)
+    res = model(y[:50], 1, x[:50], 1, fixed=fixed[:50]).fit()
+    new = fixed[:50] + 1
+    reordered = new[["w", "z"]]
+    assert_allclose(
+        res.model.predict(res.params, fixed=reordered),
+        res.model.predict(res.params, fixed=new),
+        rtol=1e-12,
+    )
+    assert_allclose(
+        res.apply(y[:50], x[:50], fixed=reordered).fittedvalues,
+        res.apply(y[:50], x[:50], fixed=new).fittedvalues,
+        rtol=1e-12,
+    )
+    if model is ARDL:
+        oos = fixed[50:]
+        assert_allclose(
+            res.forecast(5, exog=x[50:55], fixed=oos[["w", "z"]][:5]),
+            res.forecast(5, exog=x[50:55], fixed=oos[:5]),
+            rtol=1e-12,
+        )
+
+
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
 @pytest.mark.smoke

@@ -117,6 +117,24 @@ _ARDLOrder = (
     int | _UECMOrder | Sequence[int] | dict[Hashable, int | Sequence[int] | None] | None
 )
 
+
+def _order_fixed_columns(fixed, orig_fixed):
+    """
+    Put the columns of a DataFrame of fixed variables in the order of the model
+
+    The columns are only reordered if both are DataFrames with the same names.
+    """
+    if (
+        isinstance(fixed, pd.DataFrame)
+        and isinstance(orig_fixed, pd.DataFrame)
+        and orig_fixed.columns.is_unique
+        and fixed.shape[1] == orig_fixed.shape[1]
+        and set(fixed.columns) == set(orig_fixed.columns)
+    ):
+        return fixed[orig_fixed.columns]
+    return fixed
+
+
 def _check_order(order: int | Sequence[int] | None, causal: bool) -> bool:
     if order is None:
         return True
@@ -935,6 +953,13 @@ class ARDL(AutoReg):
             model was created, and at least as many rows as the number of
             out-of-sample forecasts.
 
+            .. versionchanged:: 0.16.0
+
+               The columns of a DataFrame ``fixed`` or ``fixed_oos`` with the
+               names of the fixed of the model are selected by name. They were
+               used by position, so that a DataFrame with the columns in
+               another order gave wrong predictions.
+
         Returns
         -------
         predictions : ndarray or Series
@@ -993,8 +1018,10 @@ class ARDL(AutoReg):
         if exog_oos is not None:
             exog_oos = check_exog(exog_oos, "exog_oos", self.data.orig_exog, False)
         if fixed is not None:
+            fixed = _order_fixed_columns(fixed, self.data.orig_fixed)
             fixed = check_exog(fixed, "fixed", self._fixed, True)
         if fixed_oos is not None:
+            fixed_oos = _order_fixed_columns(fixed_oos, self.data.orig_fixed)
             fixed_oos = check_exog(fixed_oos, "fixed_oos", self._fixed, False)
         # The maximum number of 1-step predictions that can be made,
         # which depends on the model and lags
@@ -1353,6 +1380,69 @@ class ARDLResults(AutoRegResults):
             start=start, end=end, dynamic=False, exog_oos=exog, fixed_oos=fixed
         )
 
+    def append(
+        self, endog, exog=None, refit=False, fit_kwargs=None, *, fixed=None
+    ):
+        """
+        Append observations to the ones used to fit the model
+
+        Creates a new result object using the current fitted parameters
+        where additional observations are appended to the data used
+        to fit the model. The new results can then be used for
+        analysis or forecasting.
+
+        Parameters
+        ----------
+        endog : array_like
+            New observations from the modeled time-series process.
+        exog : array_like, optional
+            New observations of exogenous regressors, if applicable.
+        refit : bool, optional
+            Whether to re-fit the parameters, using the new dataset.
+            Default is False (so parameters from the current results object
+            are used to create the new results object).
+        fit_kwargs : dict, optional
+            Keyword arguments to pass to `fit` (if `refit=True`).
+        fixed : array_like, optional
+            New observations of the fixed regressors, in the same format as
+            the fixed of the model. Required if the model has fixed
+            regressors.
+
+            .. versionadded:: 0.16.0
+
+        Returns
+        -------
+        ARDLResults
+            Updated results object containing results for the new dataset.
+
+        See Also
+        --------
+        ARDLResults.apply
+        statsmodels.tsa.ar_model.AutoRegResults.append
+
+        Notes
+        -----
+        The endog, exog and fixed arguments to this method must be formatted
+        in the same way (e.g., Pandas Series versus Numpy array) as were the
+        arrays passed to the original model. They should consist of new
+        observations that occurred directly after the last observation of the
+        model. For any other kind of dataset, see the apply method.
+        """
+        model = self.model
+        endog, exog = self._append_data(endog, exog)
+        # apply raises if fixed does not match the model
+        if fixed is not None and model._fixed.shape[1]:
+            orig_fixed = model.data.orig_fixed
+            if isinstance(orig_fixed, pd.DataFrame):
+                fixed = _order_fixed_columns(fixed, orig_fixed)
+                fixed = self._concat_new(orig_fixed, fixed, "fixed")
+            else:
+                new = array_like(fixed, "fixed", ndim=2, maxdim=2)
+                fixed = np.concatenate([model._fixed, new])
+        return self.apply(
+            endog, exog, fixed=fixed, refit=refit, fit_kwargs=fit_kwargs
+        )
+
     def apply(
         self,
         endog,
@@ -1377,7 +1467,15 @@ class ARDLResults(AutoRegResults):
             un-lagged columns as the original ``exog``. The lag structure fitting the original data
             is re-applied automatically.
         fixed : array_like, optional
-            New observations of fixed regressors, if applicable.
+            New observations of the fixed regressors. Required if the model
+            has fixed regressors. The columns of a DataFrame with the names of
+            the fixed of the model are selected by name.
+
+            .. versionchanged:: 0.16.0
+
+               A ``fixed`` that is missing or does not match that of the model
+               raises a ValueError. With ``refit=True``, a model without the
+               fixed regressors was fit if ``fixed`` was missing.
         refit : bool, optional
             Whether to re-fit the parameters, using the new dataset. Default is False
             (so, the parameters from the current results object are used to create the new results
@@ -1440,6 +1538,25 @@ class ARDLResults(AutoRegResults):
                 raise ValueError(
                     "The number of exog variables passed must match the "
                     f"original Number of exog values ({existing.exog.shape[1]})"
+                )
+
+        n_fixed = existing._fixed.shape[1]
+        if fixed is None and n_fixed:
+            raise ValueError(
+                "fixed must be provided when the original model contained "
+                "fixed variables"
+            )
+        if fixed is not None:
+            if not n_fixed:
+                raise ValueError(
+                    "fixed must be None when the original model did not contain "
+                    "fixed variables"
+                )
+            fixed = _order_fixed_columns(fixed, existing.data.orig_fixed)
+            if array_like(fixed, "fixed", ndim=2, maxdim=2).shape[1] != n_fixed:
+                raise ValueError(
+                    "The number of fixed variables passed must match the "
+                    f"original number of fixed variables ({n_fixed})"
                 )
 
         try:
@@ -2843,6 +2960,7 @@ class UECM(ARDL):
             exog_lvls, blocks["exog"] = self._exog_regressors(exog, exog_values)
             blocks["levels"] = np.column_stack([self._levels[:, 0]] + exog_lvls)
         if fixed is not None:
+            fixed = _order_fixed_columns(fixed, self.data.orig_fixed)
             fixed = array_like(fixed, "fixed", ndim=2)
             if fixed.shape != self._fixed.shape:
                 raise ValueError(
