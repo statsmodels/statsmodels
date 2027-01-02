@@ -1,4 +1,5 @@
 from itertools import combinations, permutations
+import warnings
 
 import numpy as np
 from numpy.testing import assert_allclose
@@ -694,6 +695,31 @@ def test_poisson_hessian_closed_form(use_offset):
         hess -= endog[ix].sum() * (second - np.outer(mean, mean))
 
     assert_allclose(model.hessian(params), hess, rtol=1e-4, atol=1e-4)
+
+
+@pytest.mark.parametrize(
+    "formula", ["y ~ 0 + x", "y ~ x + 0", "y ~ x - 1", "y ~ -1 + x"]
+)
+def test_formula_without_intercept_no_warning(formula):
+    # only "0 +" at any place in the formula was accepted without a warning
+    # that the model should not include an intercept
+    rng = np.random.default_rng(83201)
+    data = pd.DataFrame(
+        {"x": rng.standard_normal(100), "g": np.repeat(np.arange(20), 5)}
+    )
+    data["y"] = np.tile([0, 1, 0, 1, 1], 20)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        model = ConditionalLogit.from_formula(formula, groups="g", data=data)
+    assert model.exog_names == ["x"]
+
+
+def test_formula_with_intercept_raises():
+    data = pd.DataFrame(
+        {"x": np.arange(10.0), "g": np.repeat([0, 1], 5), "y": [0, 1] * 5}
+    )
+    with pytest.raises(ValueError, match="should not have an intercept"):
+        ConditionalLogit.from_formula("y ~ x", groups="g", data=data)
 
 
 @pytest.mark.parametrize("use_offset", [False, True], ids=["no-offset", "offset"])

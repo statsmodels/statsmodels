@@ -1,0 +1,2 @@
+- ``from_formula`` of the conditional models no longer warns about an intercept
+  if the formula removes it with ``- 1``, ``-1 +`` or ``+ 0``. :pr:`13175`
