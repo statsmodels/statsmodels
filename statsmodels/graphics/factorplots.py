@@ -13,7 +13,7 @@ from statsmodels.graphics import utils
 from statsmodels.graphics.plottools import rainbow
 from statsmodels.tools._validation import array_like, is_default_index, string_like
 from statsmodels.tools._validation.labels import _match_to_first
-from statsmodels.tools._validation.validation import _check_complex
+from statsmodels.tools._validation.validation import _check_complex, _to_float
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
@@ -65,6 +65,7 @@ def interaction_plot(
     linestyles=None,
     legendloc="best",
     legendtitle=None,
+    error_func=None,
     **kwargs,
 ):
     """
@@ -107,6 +108,15 @@ def interaction_plot(
         Location passed to the legend command.
     legendtitle : str, optional
         Title of the legend.
+    error_func : callable, optional
+        Function that returns the half-length of the error bar of a cell, the
+        observations with one level of `trace` and one level of `x`, for
+        example ``scipy.stats.sem`` for the standard error. It is called with a
+        `pandas.Series` of the response values of the cell that are not
+        missing, and the bar reaches that far below and above the plotted
+        value. If None, no error bars are drawn.
+
+        .. versionadded:: 0.16.0
     **kwargs
         These will be passed to the plot command used either plot or scatter.
         If you want to control the overall plotting options, use kwargs.
@@ -160,6 +170,15 @@ def interaction_plot(
     ...             colors=['red','blue'], markers=['D','^'], ms=10)
     >>> import matplotlib.pyplot as plt
     >>> plt.show()
+
+    Add error bars of one standard error of the mean of each cell, or of the
+    half-length of its 95% confidence interval
+
+    >>> from scipy import stats
+    >>> fig = interaction_plot(weight, duration, days, error_func=stats.sem)
+    >>> def half_width(values):
+    ...     return stats.t.ppf(0.975, len(values) - 1) * stats.sem(values)
+    >>> fig = interaction_plot(weight, duration, days, error_func=half_width)
 
     .. plot::
 
@@ -221,7 +240,13 @@ def interaction_plot(
             "response": _values(response),
         }
     )
-    plot_data = data.groupby(["trace", "x"]).aggregate(func).reset_index()
+    cells = data.groupby(["trace", "x"])
+    plot_data = cells.aggregate(func)
+    if error_func is not None:
+        plot_data["error"] = cells["response"].apply(
+            lambda values: error_func(_to_float(values).dropna())
+        )
+    plot_data = plot_data.reset_index()
 
     # return data
     # check plot args
@@ -274,6 +299,16 @@ def interaction_plot(
                 label=label,
                 marker=markers[i],
                 **kwargs,
+            )
+
+    if error_func is not None:
+        for i, (_, group) in enumerate(plot_data.groupby("trace")):
+            ax.errorbar(
+                group["x"],
+                group["response"],
+                yerr=group["error"],
+                fmt="none",
+                ecolor=colors[i],
             )
 
     ax.legend(loc=legendloc, title=legendtitle)

@@ -5,12 +5,14 @@ from numpy.testing import assert_allclose, assert_equal
 import pandas as pd
 from pandas import Series
 import pytest
+from scipy import stats
 
 from statsmodels import option_context
 from statsmodels.graphics.factorplots import _recode, interaction_plot
 from statsmodels.tools.sm_exceptions import LabelMatchingWarning
 
 try:
+    from matplotlib.collections import LineCollection
     from matplotlib.colors import to_rgba
     from matplotlib.markers import MarkerStyle
     import matplotlib.pyplot as plt
@@ -461,3 +463,142 @@ def test_interaction_plot_rows_missing_default_index(close_figures):
             pd.Series(trace, index=LABEL_INDEX),
             response,
         )
+
+
+# Cells of the error bar tests, in the order of (trace, x). The half-lengths
+# are computed by hand: the standard error of the mean of [1, 2, 3] is
+# 1 / sqrt(3), of [2, 6] it is 2, of [5, 5, 8] it is 1 and of [1, 3, 5, 7] it
+# is sqrt(20 / 3) / 2.
+ERROR_CELLS = {
+    ("a", 1): [1.0, 2.0, 3.0],
+    ("a", 2): [2.0, 6.0],
+    ("b", 1): [5.0, 5.0, 8.0],
+    ("b", 2): [1.0, 3.0, 5.0, 7.0],
+}
+MEANS = [[2.0, 4.0], [6.0, 4.0]]
+MEDIANS = [[2.0, 4.0], [5.0, 4.0]]
+SEMS = [[1 / np.sqrt(3), 2.0], [1.0, np.sqrt(20 / 3) / 2]]
+HALF_RANGES = [[1.0, 2.0], [1.5, 3.0]]
+
+
+def _error_data():
+    x = np.array([level for (_, level), v in ERROR_CELLS.items() for _ in v])
+    trace = np.array([group for (group, _), v in ERROR_CELLS.items() for _ in v])
+    response = np.concatenate(list(ERROR_CELLS.values()))
+    perm = np.random.default_rng(788).permutation(response.size)
+    return x[perm], trace[perm], response[perm]
+
+
+def _error_bars(ax):
+    return [c for c in ax.collections if isinstance(c, LineCollection)]
+
+
+def _assert_error_bars(ax, positions, centers, half_lengths):
+    bars = _error_bars(ax)
+    assert len(bars) == len(centers)
+    for bar, center, half in zip(bars, centers, half_lengths, strict=True):
+        segments = np.array(bar.get_segments())
+        assert_allclose(segments[:, :, 0], np.c_[positions, positions])
+        assert_allclose(segments[:, 0, 1], np.subtract(center, half), rtol=1e-12)
+        assert_allclose(segments[:, 1, 1], np.add(center, half), rtol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("plottype", ["b", "l", "s"])
+@pytest.mark.parametrize(
+    "func, error_func, centers, half_lengths",
+    [
+        ("mean", stats.sem, MEANS, SEMS),
+        ("median", lambda v: (v.max() - v.min()) / 2, MEDIANS, HALF_RANGES),
+    ],
+    ids=["mean-sem", "median-range"],
+)
+def test_interaction_plot_error_bars(
+    plottype, func, error_func, centers, half_lengths, close_figures
+):
+    x, trace, response = _error_data()
+    fig = interaction_plot(
+        x,
+        trace,
+        response,
+        func=func,
+        plottype=plottype,
+        colors=["red", "blue"],
+        error_func=error_func,
+    )
+    ax = fig.axes[0]
+    _assert_error_bars(ax, [1, 2], centers, half_lengths)
+    for bar, color in zip(_error_bars(ax), ["red", "blue"], strict=True):
+        assert_allclose(bar.get_color()[0], to_rgba(color))
+    # The error bars add no entries to the legend
+    assert [t.get_text() for t in ax.get_legend().get_texts()] == ["a", "b"]
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("plottype", ["b", "l", "s"])
+def test_interaction_plot_no_error_bars_by_default(plottype, close_figures):
+    fig = interaction_plot(*_error_data(), plottype=plottype)
+    assert _error_bars(fig.axes[0]) == []
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_interaction_plot_error_bars_string_levels(close_figures):
+    x, trace, response = _error_data()
+    # "high" is drawn at 0 and "low" at 1
+    x = Series(np.where(x == 1, "low", "high"), name="dose")
+    fig = interaction_plot(x, trace, response, error_func=stats.sem)
+    centers = [row[::-1] for row in MEANS]
+    half_lengths = [row[::-1] for row in SEMS]
+    _assert_error_bars(fig.axes[0], [0, 1], centers, half_lengths)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "dtype", ["bool", "int8", "uint8", np.intp, "float32", "float64"]
+)
+def test_interaction_plot_error_bars_dtypes(dtype, close_figures):
+    x = np.tile([1, 2], 12)
+    trace = np.repeat(["a", "b"], 12)
+    values = np.random.default_rng(0).integers(0, 2, 24)
+    kinds = []
+
+    def error_func(cell):
+        kinds.append(cell.dtype.kind)
+        return stats.sem(cell)
+
+    segments = {}
+    for name, data in [("float64", values.astype(float)), ("other", values)]:
+        if name == "other":
+            data = data.astype(dtype)
+        fig = interaction_plot(x, trace, data, error_func=error_func)
+        segments[name] = [c.get_segments() for c in _error_bars(fig.axes[0])]
+    # float32 is compared at single precision
+    assert_allclose(segments["other"], segments["float64"], rtol=1e-6)
+    assert set(kinds) == {"f"}
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_interaction_plot_error_bars_missing(close_figures):
+    # Missing values are left out of a cell, as func="mean" leaves them out
+    x, trace, response = _error_data()
+    x = np.r_[x, 1, 2]
+    trace = np.append(trace, ["a", "b"])
+    response = np.r_[response, np.nan, np.nan]
+    fig = interaction_plot(x, trace, response, error_func=stats.sem)
+    _assert_error_bars(fig.axes[0], [1, 2], MEANS, SEMS)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+def test_interaction_plot_error_bars_nullable(nullable_dtype, close_figures):
+    x, trace, response = _error_data()
+    x = Series(np.r_[x, 1])
+    trace = Series(np.append(trace, "a"))
+    response = Series(np.r_[response, np.nan]).astype(nullable_dtype)
+    fig = interaction_plot(x, trace, response, error_func=stats.sem)
+    _assert_error_bars(fig.axes[0], [1, 2], MEANS, SEMS)
