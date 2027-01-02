@@ -1,0 +1,2 @@
+- The ``ThetaModel`` summary no longer reports deseasonalizing when nothing was
+  removed. :pr:`13148`
