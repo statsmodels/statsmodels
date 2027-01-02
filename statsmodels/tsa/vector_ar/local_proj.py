@@ -17,6 +17,7 @@ from scipy import stats
 
 from statsmodels.graphics.utils import _import_mpl
 from statsmodels.regression.linear_model import OLS
+from statsmodels.tools._lstsq import ScaledLstsq, column_scaled_rank
 from statsmodels.tools._validation import (
     array_like,
     int_like,
@@ -83,7 +84,9 @@ def _hac_bandwidth(h, nw_lags=None):
 
 def _nw_cov(X, resid, nlags):
     """
-    Newey-West HAC sandwich covariance (X'X)^{-1} S (X'X)^{-1} / T.
+    Newey-West HAC sandwich covariance (X'X)^{-1} S (X'X)^{-1}.
+
+    (X'X)^{-1} is the pseudo-inverse if the columns of `X` are collinear.
 
     Parameters
     ----------
@@ -99,15 +102,16 @@ def _nw_cov(X, resid, nlags):
     ndarray
         HAC sandwich covariance matrix, of shape (k, k).
     """
-    T, k = X.shape
-    scores = X * resid[:, None]           # (T, k)  score contributions
-    S = scores.T @ scores / T             # gamma_0
+    # The contributions of the observations to the estimates, (X'X)^{-1} x_t u_t.
+    # They come from the pseudo-inverse of OLS, which scales the columns of X,
+    # and X'X is never formed.
+    scores = ScaledLstsq(X).pinv().T * resid[:, None]  # (T, k)
+    cov = scores.T @ scores  # gamma_0
     for lag in range(1, nlags + 1):
         w = 1.0 - lag / (nlags + 1.0)    # Bartlett kernel
-        gamma = scores[lag:].T @ scores[:-lag] / T
-        S += w * (gamma + gamma.T)
-    XtX_inv = np.linalg.inv(X.T @ X / T)
-    return XtX_inv @ S @ XtX_inv / T
+        gamma = scores[lag:].T @ scores[:-lag]
+        cov += w * (gamma + gamma.T)
+    return cov
 
 
 class LocalProjectionsResults:
@@ -558,6 +562,22 @@ class LocalProjections:
         Returns
         -------
         LocalProjectionsResults
+
+        Raises
+        ------
+        ValueError
+            If there are not more observations than linearly independent
+            regressors, or if the shock variables are collinear with the
+            other regressors.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           Collinear controls, such as a repeated column of `exog`, give the
+           standard errors of the regression without the redundant columns.
+           They were wrong or a LinAlgError was raised. The two cases above
+           raise. Without residuals the standard errors were 0.
         """
         H = self.horizons
         lags = self.lags
@@ -575,6 +595,20 @@ class LocalProjections:
             )
 
         X, shock_cols = self._build_regressors(t_start, t_end)
+        rank = column_scaled_rank(X)
+        if rank < X.shape[1]:
+            rank_controls = column_scaled_rank(X[:, len(shock_cols) :])
+            if rank < rank_controls + len(shock_cols):
+                raise ValueError(
+                    "The shock variables are collinear with the other "
+                    "regressors, so their effects are not identified."
+                )
+        if X.shape[0] <= rank:
+            raise ValueError(
+                f"Not enough observations: the regressions have {X.shape[0]} "
+                f"observations and {rank} regressors, which leaves no residuals "
+                "for the standard errors. Reduce lags or horizons."
+            )
 
         irfs = np.zeros((H + 1, n, n_shock))
         stderr = np.zeros((H + 1, n, n_shock))

@@ -17,6 +17,7 @@ from scipy import stats
 
 import statsmodels.api as sm
 from statsmodels.regression.linear_model import OLS
+from statsmodels.tools.sm_exceptions import SingularMatrixWarning
 from statsmodels.tsa.vector_ar.local_proj import (
     LocalProjections,
     LocalProjectionsResults,
@@ -820,6 +821,55 @@ def test_trend_exog_and_bandwidth_by_hand(trend, with_exog):
     # h = 0 own response is an exact fit with a zero standard error
     assert_allclose(res.stderr[1:, :, 0], stderr[1:], rtol=1e-6)
     assert_allclose(res.stderr[0, 0, 0], stderr[0, 0], rtol=1e-6)
+
+
+@pytest.mark.parametrize("redundant", ["repeated", "sum", "constant"])
+def test_collinear_controls_stderr(redundant):
+    # A redundant control changes neither the effects of the shock nor their
+    # standard errors
+    y, _ = _make_var1(T=120, n=2, seed=977)
+    x = np.random.default_rng(978).standard_normal((120, 2))
+    extra = {"repeated": x[:, 0], "sum": x.sum(1), "constant": np.ones(120)}
+    kwargs = {"shock_idx": 1, "lags": 1, "horizons": 3}
+    model = LocalProjections(y, exog=np.column_stack((x, extra[redundant])), **kwargs)
+    with pytest.warns(SingularMatrixWarning):
+        res = model.fit()
+    expected = LocalProjections(y, exog=x, **kwargs).fit()
+    # the response of the shock at h = 0 is an exact fit with a zero error,
+    # up to rounding, which atol covers
+    assert_allclose(res.irfs, expected.irfs, rtol=1e-8, atol=1e-12)
+    assert_allclose(res.stderr, expected.stderr, rtol=1e-8, atol=1e-12)
+
+
+def test_stderr_does_not_depend_on_units():
+    # Levels of the order of 1e14 next to the constant and the trend
+    rng = np.random.default_rng(7)
+    y = 10 + 0.02 * rng.standard_normal((200, 2)).cumsum(0)
+    base = LocalProjections(y, horizons=3, lags=2, trend="ct").fit()
+    res = LocalProjections(1e13 * y, horizons=3, lags=2, trend="ct").fit()
+    assert_allclose(res.irfs, base.irfs, rtol=1e-8, atol=1e-12)
+    assert_allclose(res.stderr, base.stderr, rtol=1e-8, atol=1e-12)
+
+
+def test_no_residual_degrees_of_freedom_raises():
+    # The regressors are the shock, one lag of both variables and a constant
+    y, _ = _make_var1(T=20, n=2, seed=979)
+    res = LocalProjections(y, lags=1, horizons=14).fit()
+    assert res.nobs == 5
+    assert np.all(res.stderr[1:] > 0)
+    with pytest.raises(ValueError, match="4 observations and 4 regressors"):
+        LocalProjections(y, lags=1, horizons=15).fit()
+
+
+@pytest.mark.parametrize("shocks", ["in_exog", "twice"])
+def test_unidentified_shock_raises(shocks):
+    y, _ = _make_var1(T=100, n=2, seed=980)
+    if shocks == "in_exog":
+        model = LocalProjections(y, exog=y[:, 0])
+    else:
+        model = LocalProjections(y, shock_idx=[0, 0])
+    with pytest.raises(ValueError, match="not identified"):
+        model.fit()
 
 
 @pytest.mark.parametrize("alpha", [0.05, 0.32])
