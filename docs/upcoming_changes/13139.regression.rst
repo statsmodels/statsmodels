@@ -1,0 +1,2 @@
+- ``covariance_group`` of ``ProcessMLE`` works with transformed, categorical
+  and interaction terms in the scale and smoothing formulas. :pr:`13139`

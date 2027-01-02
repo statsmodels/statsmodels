@@ -1329,18 +1329,12 @@ class ProcessMLEResults(base.GenericLikelihoodModelResults):
             msg = f"Group '{group!s}' does not exist"
             raise ValueError(msg)
 
-        scale_data = self.model.exog_scale[ix, :]
-        smooth_data = self.model.exog_smooth[ix, :]
-
-        _, scale_names, smooth_names, _ = self.model._split_param_names()
-
-        scale_data = pd.DataFrame(scale_data, columns=scale_names)
-        smooth_data = pd.DataFrame(smooth_data, columns=smooth_names)
-        time = self.model.time[ix]
-
-        return self.model.covariance(
-            time, self.scale_params, self.smooth_params, scale_data, smooth_data
-        )
+        # the design matrices of the fit; model.covariance would evaluate the
+        # formulas again, on columns that are their terms and not the variables
+        mod = self.model
+        sc = np.exp(mod.exog_scale[ix, :] @ np.asarray(self.scale_params))
+        sm = np.exp(mod.exog_smooth[ix, :] @ np.asarray(self.smooth_params))
+        return mod.cov.get_cov(mod.time[ix], sc, sm)
 
     def bootstrap(self, nrep=100, method=None, disp=False, store=True, rng=None):
         """
