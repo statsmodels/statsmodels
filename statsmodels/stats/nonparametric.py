@@ -255,6 +255,13 @@ class RankCompareResult(LimitedIterationMixin[float]):
                * 'larger' :   H1: ``prob - value > 0``
                * 'smaller' :  H1: ``prob - value < 0``
 
+            .. deprecated:: 0.15.0
+
+               The aliases ``"2-sided"`` and ``"2s"`` of ``"two-sided"``,
+               ``"l"`` of ``"larger"`` and ``"s"`` of ``"smaller"`` are
+               deprecated and will be removed after statsmodels 0.17 is
+               released.
+
         Returns
         -------
         lower : float or ndarray
@@ -304,6 +311,13 @@ class RankCompareResult(LimitedIterationMixin[float]):
                * 'two-sided' : H1: ``prob - value`` not equal to 0.
                * 'larger' :   H1: ``prob - value > 0``
                * 'smaller' :  H1: ``prob - value < 0``
+
+            .. deprecated:: 0.15.0
+
+               The aliases ``"2-sided"`` and ``"2s"`` of ``"two-sided"``,
+               ``"l"`` of ``"larger"`` and ``"s"`` of ``"smaller"`` are
+               deprecated and will be removed after statsmodels 0.17 is
+               released.
 
         Returns
         -------

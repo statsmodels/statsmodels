@@ -215,6 +215,12 @@ def test_poisson(
     alternative : {'two-sided', 'smaller', 'larger'}, optional
         Alternative hypothesis, which can be two-sided or either one of the
         one-sided tests.
+
+        .. deprecated:: 0.15.0
+
+           The aliases ``"2-sided"`` and ``"2s"`` of ``"two-sided"``, ``"l"``
+           of ``"larger"`` and ``"s"`` of ``"smaller"`` are deprecated and will
+           be removed after statsmodels 0.17 is released.
     dispersion : float, optional
         Dispersion scale coefficient for Poisson QMLE. Default is that the
         data follows a Poisson distribution. Dispersion different from 1
@@ -1450,6 +1456,12 @@ def test_poisson_2indep(
         - 'two-sided': H1: ratio, or diff, of rates is not equal to value
         - 'larger' :   H1: ratio, or diff, of rates is larger than value
         - 'smaller' :  H1: ratio, or diff, of rates is smaller than value
+
+        .. deprecated:: 0.15.0
+
+           The aliases ``"2-sided"`` and ``"2s"`` of ``"two-sided"``, ``"l"``
+           of ``"larger"`` and ``"s"`` of ``"smaller"`` are deprecated and will
+           be removed after statsmodels 0.17 is released.
     etest_kwds : dict, optional
         Additional optional parameters to be passed to the etest_poisson_2indep
         function, namely y_grid.
@@ -1817,6 +1829,12 @@ def etest_poisson_2indep(
         - 'two-sided': H1: ratio of rates is not equal to value (default)
         - 'larger' :   H1: ratio of rates is larger than value
         - 'smaller' :  H1: ratio of rates is smaller than value
+
+        .. deprecated:: 0.15.0
+
+           The aliases ``"2-sided"`` and ``"2s"`` of ``"two-sided"``, ``"l"``
+           of ``"larger"`` and ``"s"`` of ``"smaller"`` are deprecated and will
+           be removed after statsmodels 0.17 is released.
 
     y_grid : array_like, optional
         Grid values for counts of the Poisson distribution used for computing
@@ -2921,6 +2939,11 @@ def power_poisson_ratio_2indep(
     alternative : {'smaller', 'two-sided', 'larger'}, optional
         Alternative hypothesis whether the power is calculated for a
         one-sided or two-sided test. Default is 'smaller'.
+
+        .. deprecated:: 0.15.0
+
+           The alias ``"2s"`` of ``"two-sided"`` is deprecated and will be
+           removed after statsmodels 0.17 is released.
     method_var : {"score", "alt"}, optional
         The variance of the test statistic for the null hypothesis given the
         rates under the alternative can be either equal to the rates under the
@@ -3700,6 +3723,11 @@ def power_poisson_diff_2indep(
         Alternative hypothesis whether the power is calculated for a
         two-sided (default) or one sided test. The one-sided test can be
         either 'larger', 'smaller'.
+
+        .. deprecated:: 0.15.0
+
+           The alias ``"2s"`` of ``"two-sided"`` is deprecated and will be
+           removed after statsmodels 0.17 is released.
     return_results : bool, optional
         If true, then a results instance with extra information is returned,
         otherwise only the computed power is returned.
@@ -4003,6 +4031,11 @@ def power_negbin_ratio_2indep(
         Alternative hypothesis whether the power is calculated for a
         two-sided (default) or one sided test. The one-sided test can be
         either 'larger', 'smaller'.
+
+        .. deprecated:: 0.15.0
+
+           The alias ``"2s"`` of ``"two-sided"`` is deprecated and will be
+           removed after statsmodels 0.17 is released.
     method_var : {"score", "alt", "ftotal"}, optional
         The variance of the test statistic for the null hypothesis given the
         rates under the alternative, can be either equal to the rates under the

@@ -269,6 +269,13 @@ class TrimmedMean:
             * 'larger' : H1: mean larger than value
             * 'smaller' : H1: mean smaller than value
 
+            .. deprecated:: 0.15.0
+
+               The aliases ``"2-sided"`` and ``"2s"`` of ``"two-sided"``,
+               ``"l"`` of ``"larger"`` and ``"s"`` of ``"smaller"`` are
+               deprecated and will be removed after statsmodels 0.17 is
+               released.
+
         Returns
         -------
         tuple

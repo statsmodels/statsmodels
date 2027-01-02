@@ -860,6 +860,10 @@ def compare_encompassing(results_x, results_z, cov_type="nonrobust", cov_kwds=No
         Dictionary of covariance options passed to ``OLS.fit``. See OLS.fit
         for more details.
 
+        .. deprecated:: 0.15.0
+
+           The ``cov_kwargs`` keyword is deprecated. Use ``cov_kwds``.
+
     Returns
     -------
     DataFrame
@@ -1991,6 +1995,13 @@ def het_goldfeldquandt(
         second sample is [split+drop:]
     alternative : {"increasing", "decreasing", "two-sided"}, default "increasing"
         This specifies the alternative for the p-value calculation.
+
+        .. deprecated:: 0.15.0
+
+           The aliases ``"i"`` and ``"inc"`` of ``"increasing"``, ``"d"`` and
+           ``"dec"`` of ``"decreasing"``, and ``"2"`` and ``"2-sided"`` of
+           ``"two-sided"`` are deprecated and will be removed after statsmodels
+           0.17 is released.
     store : bool, default False
         Flag indicating to return the regression results
     result_object : bool, optional

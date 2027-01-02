@@ -157,11 +157,12 @@ class TableDist:
         .. deprecated:: 0.16.0
 
            critv_bounds is deprecated and will be removed in statsmodels
-           0.18.0. It is not used by TableDist or elsewhere in statsmodels.
+           0.18.0. It is not used by TableDist or elsewhere in statsmodels,
+           and it has no replacement.
         """
         warnings.warn(
             "critv_bounds is deprecated and will be removed in statsmodels "
-            "0.18.0.",
+            "0.18.0. It has no replacement.",
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
         )

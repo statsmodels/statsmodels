@@ -650,6 +650,11 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
     alternative : {"two-sided"}, optional
         Other alternatives have not been implemented.
 
+        .. deprecated:: 0.15.0
+
+           The aliases ``"2s"`` and ``"ts"`` of ``"two-sided"`` are deprecated
+           and will be removed after statsmodels 0.17 is released.
+
     Returns
     -------
     ndarray

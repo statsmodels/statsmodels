@@ -188,6 +188,12 @@ def anova_single(model, **kwargs):
             Use heteroscedasticity-corrected coefficient covariance matrix.
             If robust covariance is desired, it is recommended to use `hc3`.
 
+            .. deprecated:: 0.16.0
+
+               ``robust=False`` with a Type I table or with a model comparison
+               gives a FutureWarning and will raise a TypeError after
+               statsmodels 0.18 is released. Use ``robust=None``, the default.
+
     Notes
     -----
     Use of this function is discouraged. Use anova_lm instead.
@@ -662,16 +668,15 @@ def anova_lm(*args, **kwargs):
            A robust covariance with a Type I table or with a model
            comparison raises NotImplementedError; it was ignored. Strings
            other than those listed raise ValueError and values that are not
-           strings raise TypeError. ``robust=False`` with a Type I table or
-           with a model comparison is deprecated: it gives a FutureWarning,
-           is treated as None and will raise a TypeError after statsmodels
-           0.18 is released.
+           strings raise TypeError.
 
         .. deprecated:: 0.16.0
 
            ``robust="nonrobust"`` with a Type I table or with a model
            comparison gives a FutureWarning and will raise a ValueError in
-           statsmodels 0.18.
+           statsmodels 0.18. ``robust=False`` with such a table or comparison
+           gives a FutureWarning, is treated as None and will raise a
+           TypeError after statsmodels 0.18 is released.
 
     Returns
     -------

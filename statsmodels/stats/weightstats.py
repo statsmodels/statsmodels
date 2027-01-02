@@ -518,6 +518,13 @@ class DescrStatsW:
               'larger' :   H1: mean larger than value
               'smaller' :  H1: mean smaller than value
 
+            .. deprecated:: 0.15.0
+
+               The aliases ``"2-sided"`` and ``"2s"`` of ``"two-sided"``,
+               ``"l"`` of ``"larger"`` and ``"s"`` of ``"smaller"`` are
+               deprecated and will be removed after statsmodels 0.17 is
+               released.
+
         Returns
         -------
         lower, upper : floats or ndarrays
@@ -567,6 +574,13 @@ class DescrStatsW:
               'larger' :   H1: mean larger than value
               'smaller' :  H1: mean smaller than value
 
+            .. deprecated:: 0.15.0
+
+               The aliases ``"2-sided"`` and ``"2s"`` of ``"two-sided"``,
+               ``"l"`` of ``"larger"`` and ``"s"`` of ``"smaller"`` are
+               deprecated and will be removed after statsmodels 0.17 is
+               released.
+
         Returns
         -------
         lower, upper : floats or ndarrays
@@ -611,6 +625,13 @@ class DescrStatsW:
               - 'two-sided': H1: mean not equal to value (default)
               - 'larger' :   H1: mean larger than value
               - 'smaller' :  H1: mean smaller than value
+
+            .. deprecated:: 0.16.0
+
+               The aliases ``"2-sided"`` and ``"2s"`` of ``"two-sided"``,
+               ``"l"`` of ``"larger"`` and ``"s"`` of ``"smaller"`` are
+               deprecated and will be removed after statsmodels 0.17 is
+               released.
 
         Returns
         -------
@@ -716,6 +737,13 @@ class DescrStatsW:
               'two-sided': H1: mean not equal to value (default)
               'larger' :   H1: mean larger than value
               'smaller' :  H1: mean smaller than value
+
+            .. deprecated:: 0.16.0
+
+               The aliases ``"2-sided"`` and ``"2s"`` of ``"two-sided"``,
+               ``"l"`` of ``"larger"`` and ``"s"`` of ``"smaller"`` are
+               deprecated and will be removed after statsmodels 0.17 is
+               released.
 
         Returns
         -------
@@ -1473,6 +1501,13 @@ class CompareMeans:
             'larger' :   H1: difference in means larger than value
             'smaller' :  H1: difference in means smaller than value
 
+            .. deprecated:: 0.15.0
+
+               The aliases ``"2-sided"`` and ``"2s"`` of ``"two-sided"``,
+               ``"l"`` of ``"larger"`` and ``"s"`` of ``"smaller"`` are
+               deprecated and will be removed after statsmodels 0.17 is
+               released.
+
         usevar : {"pooled", "unequal"}, optional
             If ``pooled``, then the standard deviation of the samples is assumed to be
             the same. If ``unequal``, then Welch ttest with Satterthwait degrees
@@ -1532,6 +1567,13 @@ class CompareMeans:
             'two-sided': H1: difference in means not equal to value (default)
             'larger' :   H1: difference in means larger than value
             'smaller' :  H1: difference in means smaller than value
+
+            .. deprecated:: 0.15.0
+
+               The aliases ``"2-sided"`` and ``"2s"`` of ``"two-sided"``,
+               ``"l"`` of ``"larger"`` and ``"s"`` of ``"smaller"`` are
+               deprecated and will be removed after statsmodels 0.17 is
+               released.
 
         usevar : {"pooled", "unequal"}, optional
             If ``pooled``, then the standard deviation of the samples is assumed to be
@@ -1593,6 +1635,13 @@ class CompareMeans:
             'two-sided': H1: difference in means not equal to value (default)
             'larger' :   H1: difference in means larger than value
             'smaller' :  H1: difference in means smaller than value
+
+            .. deprecated:: 0.15.0
+
+               The aliases ``"2-sided"`` and ``"2s"`` of ``"two-sided"``,
+               ``"l"`` of ``"larger"`` and ``"s"`` of ``"smaller"`` are
+               deprecated and will be removed after statsmodels 0.17 is
+               released.
 
         usevar : {"pooled", "unequal"}, optional
             If ``pooled``, then the standard deviation of the samples is assumed to be
@@ -1656,6 +1705,13 @@ class CompareMeans:
             'two-sided': H1: difference in means not equal to value (default)
             'larger' :   H1: difference in means larger than value
             'smaller' :  H1: difference in means smaller than value
+
+            .. deprecated:: 0.15.0
+
+               The aliases ``"2-sided"`` and ``"2s"`` of ``"two-sided"``,
+               ``"l"`` of ``"larger"`` and ``"s"`` of ``"smaller"`` are
+               deprecated and will be removed after statsmodels 0.17 is
+               released.
 
         usevar : {"pooled", "unequal"}, optional
             If ``pooled``, then the standard deviation of the samples is assumed to be
@@ -1825,6 +1881,12 @@ def ttest_ind(
            * 'two-sided' (default): H1: difference in means not equal to value
            * 'larger' :   H1: difference in means larger than value
            * 'smaller' :  H1: difference in means smaller than value
+
+        .. deprecated:: 0.15.0
+
+           The aliases ``"2-sided"`` and ``"2s"`` of ``"two-sided"``, ``"l"``
+           of ``"larger"`` and ``"s"`` of ``"smaller"`` are deprecated and will
+           be removed after statsmodels 0.17 is released.
 
     usevar : {"pooled", "unequal"}, optional
         If ``pooled``, then the standard deviation of the samples is assumed to be
@@ -2103,6 +2165,12 @@ def ztest(
            'larger' :   H1: difference in means larger than value
            'smaller' :  H1: difference in means smaller than value
 
+        .. deprecated:: 0.15.0
+
+           The aliases ``"2-sided"`` and ``"2s"`` of ``"two-sided"``, ``"l"``
+           of ``"larger"`` and ``"s"`` of ``"smaller"`` are deprecated and will
+           be removed after statsmodels 0.17 is released.
+
     usevar : {"pooled", "unequal"}, optional
         If ``pooled``, then the standard deviation of the samples is assumed to be
         the same. If ``unequal``, then the standard deviation of the sample is
@@ -2209,6 +2277,12 @@ def zconfint(
            'two-sided': H1: difference in means not equal to value (default)
            'larger' :   H1: difference in means larger than value
            'smaller' :  H1: difference in means smaller than value
+
+        .. deprecated:: 0.15.0
+
+           The aliases ``"2-sided"`` and ``"2s"`` of ``"two-sided"``, ``"l"``
+           of ``"larger"`` and ``"s"`` of ``"smaller"`` are deprecated and will
+           be removed after statsmodels 0.17 is released.
 
     usevar : {"pooled"}, optional
         Currently, only 'pooled' is implemented.

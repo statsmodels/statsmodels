@@ -104,7 +104,10 @@ def test_nan_helpers(func, reference, axis):
 
 
 def test_deprecated_constants():
-    match = r"QUANTILES is deprecated and will be removed in statsmodels 0\.18"
+    match = (
+        r"QUANTILES is deprecated and will be removed in statsmodels 0\.18\.0\. "
+        r"Use np\.array\(PERCENTILES\) / 100 instead\."
+    )
     with pytest.warns(FutureWarning, match=match):
         quantiles = descriptivestats.QUANTILES
     expected = [0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 0.9, 0.95, 0.99]

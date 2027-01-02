@@ -1058,7 +1058,7 @@ def corr_thresholded(data, minabs=None, max_elt=1e7):
         to 1 / n, where n is the number of columns of `data` (the
         observations), see Notes for more information.
 
-        .. versionchanged:: 0.16.0
+        .. deprecated:: 0.16.0
 
            The default of 1 / n is a mistake for 1 / sqrt(n), the default
            that the documentation described. It will change to
