@@ -238,6 +238,25 @@ See the notebook `Exponential Smoothing
 <examples/notebooks/generated/exponential_smoothing.ipynb>`_
 for an overview.
 
+The TBATS model, an exponential smoothing model in the innovations form with
+trigonometric seasonal components (for several and non-integer seasonal
+periods), a Box-Cox transformation and ARMA errors, is also implemented in the
+state space framework.
+
+.. autosummary::
+   :toctree: generated/
+
+   statespace.tbats.TBATS
+   statespace.tbats.BATS
+   statespace.tbats.TBATSResults
+   statespace.tbats.BATSResults
+   statespace.tbats.tbats_select
+   statespace.tbats.bats_select
+
+See the notebook `TBATS
+<examples/notebooks/generated/tbats.ipynb>`_
+for an overview.
+
 ARMA Process
 """"""""""""
 

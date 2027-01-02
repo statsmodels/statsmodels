@@ -15,9 +15,18 @@ import pytest
 
 from statsmodels import datasets
 from statsmodels.regression.recursive_ls import RecursiveLS
-from statsmodels.tsa.statespace import mlemodel, sarimax, varmax
+from statsmodels.tsa.statespace import (
+    dynamic_factor_mq,
+    mlemodel,
+    sarimax,
+    varmax,
+)
 from statsmodels.tsa.statespace.initialization import Initialization
-from statsmodels.tsa.statespace.kalman_filter import KalmanFilter
+from statsmodels.tsa.statespace.kalman_filter import (
+    MEMORY_CONSERVE,
+    MEMORY_NO_FORECAST_MEAN,
+    KalmanFilter,
+)
 from statsmodels.tsa.statespace.structural import UnobservedComponents
 from statsmodels.tsa.statespace.tests.test_impulse_responses import TVSS
 
@@ -1123,3 +1132,183 @@ def test_se_mean_clamps_scaled_data_and_varmax():
     vmax_res = vmax_mod.fit(disp=False)
     vmax_pred = vmax_res.get_prediction(0, n - 1, information_set="smoothed")
     assert np.all(np.isfinite(vmax_pred.se_mean))
+
+
+def _simulated_and_exact_models():
+    rng = np.random.default_rng(76521)
+    x = rng.standard_normal(110)
+    e = rng.standard_normal((110, 2))
+    y = np.zeros((110, 2))
+    for t in range(1, 110):
+        y[t] = [[0.5, 0.2], [0.0, 0.4]] @ y[t - 1] + e[t] @ [[1, 0.5], [0, 0.8]]
+    endog, exog = y[:100], x[:100]
+    missing = endog[:, 0].copy()
+    missing[[40, 41, 95, 99]] = np.nan
+    return {
+        "sarimax": (sarimax.SARIMAX(endog[:, 0], order=(2, 0, 1)), {}),
+        "concentrated_scale": (
+            sarimax.SARIMAX(endog[:, 0], order=(1, 1, 0), concentrate_scale=True),
+            {},
+        ),
+        "exog": (
+            sarimax.SARIMAX(endog[:, 0], exog=exog, order=(1, 0, 0), trend="ct"),
+            {"exog": x[100:]},
+        ),
+        "missing": (
+            UnobservedComponents(missing, "lltrend", seasonal=4),
+            {},
+        ),
+        "varmax": (
+            varmax.VARMAX(endog, exog=exog, order=(1, 0), measurement_error=True),
+            {"exog": x[100:]},
+        ),
+        "standardized": (
+            dynamic_factor_mq.DynamicFactorMQ(
+                10 + endog * [1, 5], factors=1, factor_orders=1, standardize=True
+            ),
+            {},
+        ),
+    }
+
+
+@pytest.mark.parametrize("dynamic", [False, 5])
+@pytest.mark.parametrize(
+    "name",
+    ["sarimax", "concentrated_scale", "exog", "missing", "varmax", "standardized"],
+)
+def test_simulated_intervals(name, dynamic):
+    # The model is normal, so the simulated distribution is the exact one
+    mod, kwargs = _simulated_and_exact_models()[name]
+    params = np.array(mod.start_params)
+    if name == "missing":
+        params[:] = 0.5
+    res = mod.smooth(params, cov_type="none")
+    kwargs = {"start": 90, "end": 109, "dynamic": dynamic, **kwargs}
+    exact = res.get_prediction(**kwargs)
+    simulated = res.get_prediction(
+        method="simulated", simulate_repetitions=40000, rng=8451, **kwargs
+    )
+    k_endog = mod.k_endog
+    assert_equal(
+        simulated.simulations.shape,
+        (20, 40000) if k_endog == 1 else (20, k_endog, 40000),
+    )
+    assert_allclose(simulated.predicted_mean, exact.predicted_mean, rtol=1e-12)
+    # Relative to the standard error of the prediction
+    se = exact.se_mean
+    assert_allclose(
+        (simulated.simulations.mean(-1) - exact.predicted_mean) / se, 0, atol=0.025
+    )
+    assert_allclose(simulated.se_mean / se, 1, atol=0.025)
+    diff = simulated.conf_int(alpha=0.1) - exact.conf_int(alpha=0.1)
+    assert_allclose(diff / np.column_stack([se, se]), 0, atol=0.05)
+    if k_endog > 1:
+        scale = se[:, :, None] * se[:, None, :]
+        diff = simulated.var_pred_mean - exact.var_pred_mean
+        assert_allclose(diff / scale, 0, atol=0.04)
+
+
+def test_simulated_paths():
+    # The steps of a path are correlated as those of the model
+    phi = 0.8
+    mod = sarimax.SARIMAX(np.arange(20) % 3.0, order=(1, 0, 0))
+    res = mod.smooth([phi, 2.0], cov_type="none")
+    pred = res.get_forecast(2, method="simulated", simulate_repetitions=40000, rng=0)
+    expected = 2.0 * np.array([[1, phi], [phi, 1 + phi**2]])
+    assert_allclose(np.cov(pred.simulations), expected, rtol=0.05)
+
+
+def test_simulated_intervals_bootstrap():
+    endog = np.random.default_rng(5).exponential(size=60)
+    endog[10] = np.nan
+    phi, sigma2 = 0.6, 1.7
+    mod = sarimax.SARIMAX(endog, order=(1, 0, 0), loglikelihood_burn=3)
+    res = mod.smooth([phi, sigma2], cov_type="none")
+    kwargs = {"method": "simulated", "simulate_repetitions": 50, "bootstrap": True}
+    pred = res.get_prediction(58, 62, rng=123, **kwargs)
+    # The errors, without those of the burn-in and the missing observation
+    z = res.filter_results.standardized_forecasts_error[0]
+    z = z[np.isfinite(z) & (np.arange(60) >= 3)]
+    assert z.shape[0] == 56
+    draws = np.random.default_rng(123)
+    draws = np.array([z[draws.integers(56, size=50)] for _ in range(5)])
+    expected = np.sqrt(sigma2) * draws
+    expected[0] += phi * endog[57]
+    expected[1] += phi * endog[58]
+    expected[2] += phi * endog[59]
+    for h in (3, 4):
+        expected[h] += phi * expected[h - 1]
+    assert_allclose(pred.simulations, expected)
+    assert_allclose(
+        pred.conf_int(alpha=0.2), np.quantile(expected, [0.1, 0.9], axis=1).T
+    )
+    assert_allclose(pred.var_pred_mean, expected.var(axis=1, ddof=1))
+
+
+@pytest.mark.parametrize("k_endog", [1, 2])
+def test_simulated_intervals_pandas(k_endog):
+    index = pd.period_range("2000-01", periods=30, freq="M")
+    data = np.random.default_rng(0).standard_normal((30, 2))
+    endog = pd.DataFrame(data, index=index, columns=["a", "b"])
+    if k_endog == 1:
+        mod = sarimax.SARIMAX(endog["a"])
+    else:
+        mod = varmax.VARMAX(endog, order=(1, 0))
+    res = mod.smooth(mod.start_params, cov_type="none")
+    kwargs = {"method": "simulated", "simulate_repetitions": 10, "rng": 0}
+    pred = res.get_forecast(4, **kwargs)
+    simulations = pred.simulations
+    assert simulations.index.equals(pd.period_range("2002-07", periods=4, freq="M"))
+    if k_endog == 1:
+        assert_equal(simulations.columns, np.arange(10))
+        assert list(pred.conf_int().columns) == ["lower a", "upper a"]
+        bounds = simulations.quantile([0.025, 0.975], axis=1).T
+        frame = pred.summary_frame()
+        assert_allclose(frame[["mean_ci_lower", "mean_ci_upper"]], bounds)
+    else:
+        assert list(simulations.columns[[0, 9, 10]]) == [("a", 0), ("a", 9), ("b", 0)]
+        bounds = simulations["b"].quantile([0.025, 0.975], axis=1).T
+        assert_allclose(pred.conf_int()[["lower b", "upper b"]], bounds)
+        frame = pred.summary_frame(endog=1)
+        assert_allclose(frame["mean_se"], simulations["b"].std(axis=1))
+    assert res.get_forecast(4).simulations is None
+
+
+def test_simulated_intervals_diffuse():
+    # The variance of the first prediction is infinite
+    mod = UnobservedComponents(np.arange(10.0), "rwalk", use_exact_diffuse=True)
+    res = mod.smooth([1.0], cov_type="none")
+    pred = res.get_prediction(end=11, method="simulated", rng=0)
+    assert_equal(np.isnan(pred.conf_int()).all(axis=1), np.arange(12) == 0)
+
+
+def test_simulated_intervals_invalid():
+    mod = sarimax.SARIMAX(pd.Series(np.arange(10.0)))
+    res = mod.smooth([0.5, 1.0], cov_type="none")
+    with pytest.raises(ValueError, match="method"):
+        res.get_forecast(2, method="bootstrap")
+    with pytest.raises(ValueError, match="at least 2"):
+        res.get_forecast(2, method="simulated", simulate_repetitions=1)
+    for kwargs in ({"signal_only": True}, {"information_set": "smoothed"}):
+        with pytest.raises(NotImplementedError, match="simulated"):
+            res.get_prediction(method="simulated", **kwargs)
+    for kwargs in ({"bootstrap": True}, {"rng": 0}):
+        with pytest.raises(ValueError, match="require method"):
+            res.get_forecast(2, **kwargs)
+    pred = res.get_forecast(2, method="simulated", rng=0)
+    with pytest.raises(ValueError, match="alpha"):
+        pred.conf_int(alpha=1.5)
+    assert isinstance(pred.simulations, pd.DataFrame)
+    endog = np.random.default_rng(0).standard_normal((20, 2))
+    mod = varmax.VARMAX(endog, order=(1, 0))
+    mod.ssm.set_conserve_memory(MEMORY_CONSERVE & ~MEMORY_NO_FORECAST_MEAN)
+    res = mod.filter(mod.start_params, cov_type="none")
+    assert res.get_forecast(2, method="simulated").conf_int().shape == (2, 4)
+    with pytest.raises(ValueError, match="conserve memory"):
+        res.get_forecast(2, method="simulated", bootstrap=True)
+    with pytest.raises(ValueError, match="in-sample"):
+        res.get_prediction(method="simulated")
+    mod = sarimax.SARIMAX(np.full(10, np.nan))
+    res = mod.smooth([0.5, 1.0], cov_type="none")
+    with pytest.raises(ValueError, match="without missing"):
+        res.get_forecast(2, method="simulated", bootstrap=True)

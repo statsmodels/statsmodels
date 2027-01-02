@@ -263,6 +263,9 @@
   - img: ../_static/images/theta-model.png
     target: notebooks/generated/theta-model.html
     text: 'Forecasting using the Theta Model'
+  - img: ../_static/images/tbats.png
+    target: notebooks/generated/tbats.html
+    text: 'Forecasting with complex seasonality: TBATS'
 - header: Multivariate Methods
   id: multivariate
   links:

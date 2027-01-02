@@ -129,3 +129,12 @@ py.extension_module('_tools',
   install : true,
   subdir: 'statsmodels/tsa/statespace',
 )
+
+py.extension_module('_tbats',
+  '_tbats.pyx',
+  c_args: cython_c_args,
+  cython_args: cython_trace_args,
+  include_directories: [inc_np],
+  install : true,
+  subdir: 'statsmodels/tsa/statespace',
+)
