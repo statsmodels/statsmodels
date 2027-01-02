@@ -2638,6 +2638,12 @@ def linear_rainbow(
 
     .. versionchanged:: 0.16.0
 
+        With ``use_distance=True`` the distances, and so the subset, could
+        depend on the units of the columns of ``exog``, if these differed by
+        many orders of magnitude.
+
+    .. versionchanged:: 0.16.0
+
         The subset model of a ``WLS`` result, or of a ``GLS`` result with a
         ``sigma``, was estimated by OLS, which ignored the weights or
         ``sigma``, although the sum of squared residuals of the full sample is
@@ -2738,9 +2744,13 @@ def linear_rainbow(
         from scipy.spatial.distance import cdist
 
         center_obs = exog.mean(0, keepdims=True)
-        err = exog - center_obs
+        # The distance does not depend on the units, but the pseudo-inverse of
+        # the covariance drops columns whose values are comparatively small
+        scale = np.ptp(exog, axis=0)
+        err = (exog - center_obs) / np.where(scale > 0, scale, 1)
         vi = np.linalg.pinv(err.T @ err / nobs)
-        dist = cdist(exog, center_obs, metric="mahalanobis", VI=vi)
+        origin = np.zeros_like(center_obs)
+        dist = cdist(err, origin, metric="mahalanobis", VI=vi)
         # Order by distance, breaking exact ties deterministically using the
         # exog values (never endog, which would make the subset depend on the
         # response) so that the ordering, and hence the statistic, does not

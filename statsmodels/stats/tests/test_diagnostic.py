@@ -2921,6 +2921,21 @@ def test_rainbow_use_distance_matches_manual_ordering():
     assert_allclose(dist, manual)
 
 
+@pytest.mark.parametrize("closest", [True, False])
+def test_rainbow_distance_units(closest):
+    # the Mahalanobis distance does not depend on the units of the regressors
+    rng = np.random.default_rng(20270102)
+    nobs = 60
+    x = add_constant(rng.standard_normal((nobs, 2)))
+    y = x.sum(1) + x[:, 2] ** 2 + rng.standard_normal(nobs)
+    expected = smsdia.linear_rainbow(
+        OLS(y, x).fit(), use_distance=True, closest=closest
+    )
+    res = OLS(y, x * [1, 1e9, 1]).fit()
+    actual = smsdia.linear_rainbow(res, use_distance=True, closest=closest)
+    assert_allclose(actual, expected, rtol=1e-8)
+
+
 def test_rainbow_closest_default_deprecated(macro_growth):
     # closest=False until statsmodels 0.18
     ginv, ggdp, lint = macro_growth
