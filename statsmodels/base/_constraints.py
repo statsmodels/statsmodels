@@ -356,6 +356,9 @@ def fit_constrained_wrap(model, constraints, start_params=None, **fit_kwds):
        Redundant constraints, which are implied by the others, do not
        change the results. Before, the parameters could be wrong, for
        example zero, or a ValueError was raised.
+
+       `use_t` applies to the results of Logit and Probit. Before, it was
+       ignored.
     """
 
     self = model  # alias for use as method

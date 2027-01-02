@@ -1015,8 +1015,10 @@ class BinaryModel(DiscreteModel):
             self, constraints, start_params=start_params, **fit_kwds
         )
         # the dummy results of the wrap have the defaults of the covariance
-        res._results.cov_type = res.results_constrained.cov_type
-        res._results.cov_kwds = res.results_constrained.cov_kwds
+        # and of use_t
+        for name in ("cov_type", "cov_kwds", "use_t", "df_resid_inference"):
+            if hasattr(res.results_constrained, name):
+                setattr(res._results, name, getattr(res.results_constrained, name))
         return res
 
     fit_constrained.__doc__ = fit_constrained_wrap.__doc__
@@ -2192,6 +2194,8 @@ class Poisson(CountModel):
            Redundant constraints, which are implied by the others, do not
            change the results. Before, the parameters could be wrong, for
            example zero, or a ValueError was raised.
+
+           `use_t` applies to the results. Before, it was ignored.
         """
 
         # constraints = (R, q)
@@ -2225,8 +2229,9 @@ class Poisson(CountModel):
         res.mle_retvals["converged"] = res_constr.mle_retvals["converged"]
         res._results.params = params
         res._results.cov_params_default = cov
-        res._results.cov_type = res_constr.cov_type
-        res._results.cov_kwds = res_constr.cov_kwds
+        for name in ("cov_type", "cov_kwds", "use_t", "df_resid_inference"):
+            if hasattr(res_constr, name):
+                setattr(res._results, name, getattr(res_constr, name))
         cov_type = fit_kwds.get("cov_type", "nonrobust")
         if cov_type != "nonrobust":
             res._results.normalized_cov_params = cov  # assume scale=1

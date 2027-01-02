@@ -15,7 +15,7 @@ import numpy as np
 from numpy.testing import assert_allclose, assert_equal
 import pytest
 
-from statsmodels.discrete.discrete_model import Poisson
+from statsmodels.discrete.discrete_model import Logit, Poisson
 from statsmodels.genmod.families import family
 from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.regression.linear_model import OLS, WLS
@@ -359,6 +359,56 @@ def test_fit_constrained_df_collinear(model):
     assert_allclose(res.params[:3], expected.params, rtol=1e-6)
     assert_equal(res.df_resid, expected.df_resid)
     assert_equal(res.df_model, expected.df_model)
+
+
+@pytest.mark.parametrize(
+    "fit_kwds",
+    [
+        {"use_t": True},
+        {"cov_type": "HC1"},
+        {"cov_type": "cluster", "cov_kwds": {"groups": np.arange(60) % 6}},
+        {
+            "cov_type": "cluster",
+            "cov_kwds": {"groups": np.arange(60) % 6},
+            "use_t": True,
+        },
+    ],
+    ids=["use_t", "hc1", "cluster", "cluster-use_t"],
+)
+@pytest.mark.parametrize("model", ["GLM", "Poisson", "Logit"])
+def test_fit_constrained_inference_options(model, fit_kwds):
+    # the results had the defaults of use_t and, for GLM, of cov_type, so
+    # that the p-values were those of the normal distribution
+    rng = np.random.default_rng(20270102)
+    x = rng.standard_normal((60, 2))
+    exog = add_constant(x)
+    # x1 = x2, the constrained model is the model on x1 + x2
+    exog_sum = add_constant(x.sum(1))
+    kwds = {}
+    if model == "Logit":
+        endog = rng.binomial(1, 0.5, size=60).astype(float)
+        model_class, fit_kwds = Logit, dict(fit_kwds, disp=0)
+    else:
+        endog = rng.poisson(np.exp(0.2 + 0.3 * x[:, 0])).astype(float)
+        if model == "GLM":
+            model_class = GLM
+            kwds["family"] = family.Poisson()
+        else:
+            model_class, fit_kwds = Poisson, dict(fit_kwds, disp=0)
+
+    res = model_class(endog, exog, **kwds).fit_constrained("x1 = x2", **fit_kwds)
+    expected = model_class(endog, exog_sum, **kwds).fit(**fit_kwds)
+
+    assert res.use_t is expected.use_t
+    assert res.cov_type == expected.cov_type
+    assert getattr(res, "df_resid_inference", None) == getattr(
+        expected, "df_resid_inference", None
+    )
+    assert_allclose(res.bse[:2], expected.bse, rtol=1e-6)
+    assert_allclose(res.pvalues[:2], expected.pvalues, rtol=1e-6)
+    assert_allclose(res.conf_int()[:2], expected.conf_int(), rtol=1e-6)
+    shown = re.search(r"Covariance Type:\s+(\S+)", str(res.summary()))
+    assert shown[1] == expected.cov_type
 
 
 @pytest.mark.parametrize(
