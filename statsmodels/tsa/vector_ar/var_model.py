@@ -1158,8 +1158,10 @@ class VAR(TimeSeriesModel):
         Parameters
         ----------
         maxlags : int, optional
-            if None, defaults to 12 * (nobs/100.)**(1./4). Must be at least
-            1 with trend "n" and no exog, otherwise a ValueError is raised.
+            The largest lag order that is compared. If None,
+            ``round(12 * (nobs / 100) ** (1 / 4))``, or the largest order that
+            can be estimated if that is smaller. Must be at least 1 with
+            trend "n" and no exog, otherwise a ValueError is raised.
 
             .. versionchanged:: 0.16.0
 
@@ -1182,6 +1184,12 @@ class VAR(TimeSeriesModel):
             If the design matrix is rank-deficient for at least one of the
             lag orders considered, at most one warning is raised for the
             whole call, rather than one per affected lag order.
+
+        Notes
+        -----
+        All lag orders from 0 to `maxlags`, from 1 with trend "n" and no exog,
+        are estimated on the same observations, those after the first
+        `maxlags`. R's ``vars::VARselect`` does not compare order 0.
         """
         # A NumPy integer such as int8 keeps its dtype in the lag arithmetic
         # and overflows there
@@ -1347,8 +1355,10 @@ class VARProcess:
         steps : int, optional
             number of observations to simulate, this includes the initial
             observations to start the autoregressive process.
-            If offset is not None, then exog of the model are used if they were
-            provided in the model
+            If None, the number of rows of `offset`. Without `offset` it is
+            1000, or, for results with exog or a trend beyond a constant,
+            nobs, since the terms of the sample are used. With `offset` or
+            these terms, `steps` must be None or equal to their length.
         offset : array_like or None, optional
             If not None, then offset is added as an observation specific
             intercept to the autoregression. If it is None and either trend
@@ -1839,8 +1849,10 @@ class VARResults(VARProcess):
         Number of variables (equations)
     nobs : int
     n_totobs : int
-    params : ndarray ((Kp + 1) x K)
-        A_i matrices and intercept in stacked form [int A_1 ... A_p]
+    params : ndarray ((k_exog + Kp) x K)
+        The coefficients, one column for each equation. The rows are those of
+        the deterministic terms of `trend`, of `exog`, and then of the lags,
+        with all variables at lag 1 first.
     sigma_u : ndarray (K x K)
         Estimate of white noise process variance Var[u_t]
     """
@@ -2929,6 +2941,10 @@ class VARResults(VARProcess):
         Test the whiteness of the residuals using the Portmanteau test as
         described in [1]_, chapter 4.4.3.
 
+        The autocovariances are those of the demeaned residuals, which only
+        matters without a constant. R's ``vars::serial.test`` does not demean
+        them, so its statistic differs for trend "n".
+
         References
         ----------
         .. [1] Lütkepohl, H. 2005. *New Introduction to Multiple Time Series*
@@ -3033,11 +3049,15 @@ class VARResults(VARProcess):
     def detomega(self):
         r"""
         Return determinant of white noise covariance with degrees of freedom
-        correction:
+        correction
+
+        The covariance is `sigma_u`,
 
         .. math::
 
-            \hat \Omega = \frac{T}{T - Kp - 1} \hat \Omega_{\mathrm{MLE}}
+            \hat \Sigma_u = \frac{T}{T - Kp - d} \hat \Sigma_{u,\mathrm{MLE}},
+
+        where d is the number of deterministic terms and exog variables.
         """
         return np.linalg.det(self.sigma_u)
 
@@ -3228,7 +3248,14 @@ class FEVD:
         print(buf.getvalue())
 
     def cov(self):
-        """Compute asymptotic standard errors"""
+        """
+        Not implemented
+
+        Raises
+        ------
+        NotImplementedError
+            The asymptotic standard errors are not available.
+        """
         raise NotImplementedError
 
     def plot(self, periods=None, figsize=(10, 10), **plot_kwds):
