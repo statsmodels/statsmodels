@@ -1951,3 +1951,41 @@ def test_trend_is_case_insensitive(trend, order):
     assert_allclose(mod.loglikeobs(params), mod_exog.loglikeobs(params), rtol=1e-12)
     expected = model(endog, k_regimes=2, trend=trend.lower(), **kwargs).param_names
     assert mod.param_names == expected
+
+
+@pytest.mark.parametrize("tvtp", [False, True])
+def test_known_initialization_one_transition(tvtp):
+    # The initial probabilities are those of the period before the first
+    # observation. MarkovRegression applied the transition matrix twice
+    rng = np.random.default_rng(20261231)
+    nobs = 25
+    endog = rng.standard_normal(nobs)
+    if tvtp:
+        exog_tvtp = np.column_stack([np.ones(nobs), rng.standard_normal(nobs)])
+        params = np.r_[2.0, -1.5, 0.8, -0.6, -1.0, 1.0, 1.5]
+    else:
+        exog_tvtp = None
+        params = np.r_[0.9, 0.3, -1.0, 1.0, 1.5]
+    mod = markov_regression.MarkovRegression(endog, k_regimes=2, exog_tvtp=exog_tvtp)
+    initial = np.r_[0.9, 0.1]
+    mod.initialize_known(initial)
+    res = mod.smooth(params, cov_type="none")
+
+    transition = res.regime_transition
+    if not tvtp:
+        transition = np.repeat(transition, nobs, axis=2)
+    mean, variance = params[-3:-1], params[-1]
+    densities = np.exp(-0.5 * (endog - mean[:, None]) ** 2 / variance)
+    densities /= np.sqrt(2 * np.pi * variance)
+    predicted, filtered, llf_obs, smoothed = _hamilton_kim(
+        transition, initial, densities
+    )
+    assert_allclose(res.predicted_marginal_probabilities.T, predicted, rtol=1e-12)
+    assert_allclose(res.filtered_marginal_probabilities.T, filtered, rtol=1e-12)
+    assert_allclose(res.smoothed_marginal_probabilities.T, smoothed, rtol=1e-12)
+    assert_allclose(res.llf_obs, llf_obs, rtol=1e-12)
+    # the joint probability of the first regime and the one before it
+    joint = transition[..., 0] * initial * densities[:, :1]
+    assert_allclose(
+        res.filtered_joint_probabilities[..., 0], joint / joint.sum(), rtol=1e-12
+    )

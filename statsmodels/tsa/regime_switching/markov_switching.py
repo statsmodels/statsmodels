@@ -78,21 +78,21 @@ def cy_hamilton_filter_log(
     ----------
     initial_probabilities : ndarray
         Array of initial probabilities, shaped (k_regimes,) giving the
-        distribution of the regime process at time t = -order where order
-        is a nonnegative integer and the first observation is at t = 1.
-        Here order is the number of lagged regimes in
-        `conditional_loglikelihoods`, so for order 0 these are the
+        distribution of the regime process at time t = -model_order, where
+        the first observation is at t = 1. For `model_order` 0 these are the
         probabilities of the regime in the period before the first
-        observation.
+        observation, also if `conditional_loglikelihoods` has lagged
+        regimes.
     regime_transition : ndarray
         Matrix of regime transition probabilities, shaped either
         (k_regimes, k_regimes, 1) or if there are time-varying transition
         probabilities (k_regimes, k_regimes, nobs + order).  Entry [i, j,
         t] contains the probability of moving from j at time t-1 to i at
         time t, so each matrix regime_transition[:, :, t] should be left
-        stochastic.  The first order entries and initial_probabilities are
-        used to produce the initial joint distribution of dimension order +
-        1 at time t=0.
+        stochastic.  The first `model_order` entries and
+        initial_probabilities are used to produce the initial joint
+        distribution of dimension order + 1 at time t=0, where order is the
+        number of lagged regimes in `conditional_loglikelihoods`.
     conditional_loglikelihoods : ndarray
         Array of loglikelihoods conditional on the last `order+1` regimes,
         shaped (k_regimes,)*(order + 1) + (nobs,).
@@ -174,10 +174,17 @@ def cy_hamilton_filter_log(
     tmp = np.copy(initial_probabilities)
     shape = (k_regimes, k_regimes)
     transition_t = 0
-    for i in range(order):
+    # Lagged regimes beyond those of the model are older than the initial
+    # probabilities. Their distribution is uniform, and the first iteration
+    # of the filter sums them out
+    unused = max(order - model_order, 0)
+    for _ in range(unused):
+        tmp = tmp[..., None] + np.full(k_regimes, -np.log(k_regimes))
+    for i in range(order - unused):
         if regime_transition.shape[-1] > 1:
             transition_t = i
-        tmp = np.reshape(regime_transition[..., transition_t], shape + (1,) * i) + tmp
+        transition = regime_transition[..., transition_t]
+        tmp = np.reshape(transition, shape + (1,) * (unused + i)) + tmp
     filtered_joint_probabilities[..., 0] = tmp
 
     # Get appropriate subset of transition matrix
@@ -661,11 +668,22 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
 
         Notes
         -----
+        The probabilities are those of the regime in the period before the
+        first observation. In a model of order `order`, such as
+        `MarkovAutoregression`, this is the period before the first of the
+        `order` observations used as lags.
+
         .. versionchanged:: 0.16.0
 
            A call that raises a ValueError keeps the previous initialization.
            It set the initialization to known without probabilities, so that
            the model could no longer compute the initial probabilities.
+
+        .. versionchanged:: 0.16.0
+
+           `MarkovRegression` applied the transition matrix twice before the
+           first observation, so the likelihood and the probabilities of the
+           first observations change.
         """
         # copy, so that the model does not share the caller's array
         probabilities = array_like(

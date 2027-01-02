@@ -1,0 +1,3 @@
+- ``MarkovRegression`` with ``initialize_known`` applied the transition matrix
+  twice before the first observation, so the likelihood and the probabilities
+  of the first observations change. :pr:`12750`
