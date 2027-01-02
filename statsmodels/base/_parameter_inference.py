@@ -785,8 +785,10 @@ def gbic(results, gbicp=False):
 
     """
     self = getattr(results, "_results", results)
-    k_params = self.df_model + 1
-    nobs = k_params + self.df_resid
+    # the parameters counted by aic and bic, which include extra parameters
+    # such as alpha of NegativeBinomial and those of each equation of MNLogit
+    k_params = self._k_params_ic
+    nobs = self.nobs
     imr = _get_im_ratio(results)
     imr_logdet = np.linalg.slogdet(imr)[1]
     gbic_val = -2 * self.llf + k_params * np.log(nobs) - imr_logdet  # LL equ. (20)

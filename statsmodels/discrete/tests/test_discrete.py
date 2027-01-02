@@ -6209,6 +6209,33 @@ def test_info_criteria_tic_gbic(kind):
     assert_allclose(gbic_res, [gbic, gbicp], rtol=1e-8)
 
 
+@pytest.mark.parametrize(
+    "fit_func",
+    [
+        lambda: _fit_simulated("nb"),
+        _fit_negative_binomial_p_for_summary,
+        _fit_generalized_poisson_for_summary,
+        _fit_mnlogit_for_summary,
+    ],
+    ids=["nb2", "nbp", "gpoisson", "mnlogit"],
+)
+def test_info_criteria_gbic_all_parameters(fit_func):
+    # Lv and Liu (2014), the penalty of the generalized BIC uses the number of
+    # all estimated parameters and the number of observations, as the BIC
+    res = fit_func()
+    score_obs = res.model.score_obs(res.params)
+    info = -res.model.hessian(res.params)
+    imr = np.linalg.solve(info, score_obs.T @ score_obs)
+    k_params = np.size(res.params)
+    assert imr.shape == (k_params, k_params)
+
+    penalty = k_params * np.log(res.model.exog.shape[0])
+    gbic = -2 * res.llf + penalty - np.linalg.slogdet(imr)[1]
+    assert_allclose(
+        res.info_criteria("gbic"), [gbic, gbic + np.trace(imr)], rtol=1e-8
+    )
+
+
 def _parse_params_table(text, names):
     # the numbers in the rows of the parameter table of summary()
     rows = {}
