@@ -1393,6 +1393,11 @@ def test_poisson_2indep(
        'exact-cond' for zero counts. A zero ``count2`` gives an infinite
        ``ratio`` without a ``RuntimeWarning``.
 
+       With ``compare="diff"`` and a zero count, rounding could give a negative
+       constrained rate or discriminant. The p-value was nan for some ``value``,
+       with the e-tests, and with 'score' if ``value`` was minus the pooled
+       rate.
+
     Parameters
     ----------
     count1 : int or array_like
@@ -1639,8 +1644,10 @@ def test_poisson_2indep(
             count_pooled = y1 + y2
             rate_pooled = count_pooled / (n1 + n2)
             dt = rate_pooled - value
-            r2_cmle = 0.5 * (dt + np.sqrt(dt**2 + 4 * value * y2 / (n1 + n2)))
-            r1_cmle = r2_cmle + value
+            # the discriminant and r1 are not negative, rounding can be
+            disc = np.maximum(dt**2 + 4 * value * y2 / (n1 + n2), 0)
+            r2_cmle = 0.5 * (dt + np.sqrt(disc))
+            r1_cmle = np.maximum(r2_cmle + value, 0)
 
             stat = (rate1 - rate2 - value) / np.sqrt(r1_cmle / n1 + r2_cmle / n2)
             rates_cmle = (r1_cmle, r2_cmle)
@@ -1731,8 +1738,10 @@ def _score_diff(y1, n1, y2, n2, value=0, return_cmle=False):
     rate1, rate2 = y1 / n1, y2 / n2
     rate_pooled = count_pooled / (n1 + n2)
     dt = rate_pooled - value
-    r2_cmle = 0.5 * (dt + np.sqrt(dt**2 + 4 * value * y2 / (n1 + n2)))
-    r1_cmle = r2_cmle + value
+    # the discriminant and r1 are not negative, rounding can be
+    disc = np.maximum(dt**2 + 4 * value * y2 / (n1 + n2), 0)
+    r2_cmle = 0.5 * (dt + np.sqrt(disc))
+    r1_cmle = np.maximum(r2_cmle + value, 0)
     eps = 1e-20  # avoid zero division in stat_func
     v = r1_cmle / n1 + r2_cmle / n2
     stat = (rate1 - rate2 - value) / np.sqrt(v + eps)
@@ -1789,6 +1798,9 @@ def etest_poisson_2indep(
        Complex ``count1``, ``exposure1``, ``count2``, ``exposure2`` and ``value`` with a
        nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
        raise a ``TypeError`` after statsmodels 0.18 is released.
+
+       With ``compare="diff"`` a zero count with some ``value`` gave a nan
+       p-value, rounding gave a negative constrained rate.
 
     Parameters
     ----------

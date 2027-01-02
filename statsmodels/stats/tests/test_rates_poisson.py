@@ -2525,6 +2525,64 @@ def test_confint_poisson_2indep_inverted_grid(compare, method, counts, alpha):
             assert_allclose(pvalue(np.log(x) if compare == "ratio" else x), alpha)
 
 
+@pytest.mark.parametrize(
+    "method, two_sided",
+    [
+        ("etest-score", stats.poisson.cdf(1, 3) + stats.poisson.sf(4, 3)),
+        ("etest-wald", stats.poisson.cdf(1, 3) + stats.poisson.sf(8, 3)),
+    ],
+)
+def test_etest_diff_zero_count_negative_margin(method, two_sided):
+    # With count1 = 0 and value = -0.03 the constrained rates are 0 and 0.03,
+    # so that count1 is 0 and count2 is Poisson(3) under the null. The first
+    # rate was negative by rounding, which gave a nan p-value. count2 = 1 is
+    # observed.
+    expected = {
+        "two-sided": two_sided,
+        "larger": stats.poisson.cdf(1, 3),
+        "smaller": stats.poisson.sf(0, 3),
+    }
+    for alternative, pvalue in expected.items():
+        res = smr.test_poisson_2indep(
+            0,
+            100,
+            1,
+            100,
+            value=-0.03,
+            method=method,
+            compare="diff",
+            alternative=alternative,
+        )
+        assert_allclose(res.pvalue, pvalue, rtol=1e-10)
+
+    res = smr.tost_poisson_2indep(
+        0, 100, 1, 100, -0.03, 0.03, method=method, compare="diff"
+    )
+    assert_allclose(res.results_larger.pvalue, expected["larger"], rtol=1e-10)
+    assert 0 < res.pvalue < 1
+
+
+@pytest.mark.parametrize(
+    "method, pvalue",
+    [
+        ("score", 2 * stats.norm.sf(np.sqrt(10.5))),
+        # count1 is 0 and count2 is Poisson(10.5) under the null
+        ("etest-score", stats.poisson.pmf(0, 10.5) + stats.poisson.sf(20, 10.5)),
+        ("etest-wald", stats.poisson.cdf(5, 10.5) + stats.poisson.sf(20, 10.5)),
+    ],
+)
+def test_poisson_2indep_diff_margin_equal_pooled_rate(method, pvalue):
+    # value = -count2 / (exposure1 + exposure2), the constrained rates are 0
+    # and -value. The discriminant was negative by rounding, which gave nan
+    res = smr.test_poisson_2indep(
+        0, 100, 21, 100, value=-0.105, method=method, compare="diff"
+    )
+    assert_allclose(res.pvalue, pvalue, rtol=1e-12)
+    if method == "score":
+        assert_allclose(res.statistic, -np.sqrt(10.5), rtol=1e-12)
+        assert_allclose(res.rates_cmle, (0, 0.105), rtol=1e-12, atol=1e-15)
+
+
 @pytest.mark.parametrize("exposures", [(100, 1), (1, 100), (3.5, 1.4)])
 @pytest.mark.parametrize("alpha", [0.1, 0.05, 0.01])
 def test_confint_poisson_2indep_diff_score_zero_counts(exposures, alpha):
