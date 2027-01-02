@@ -847,6 +847,22 @@ def test_hessian_observed_argument():
     assert_allclose(mod.hessian(params, observed=True), hess_obs, rtol=1e-13)
 
 
+def test_sqrt_precision_link():
+    # observations with large residuals gave a negative approximation of the
+    # precision, and the start values of the square root link were nan
+    rng = np.random.default_rng(90215)
+    exog = np.column_stack([np.ones(200), rng.standard_normal(200)])
+    mean = special.expit(exog @ [0.2, 0.8])
+    endog = rng.beta(1.5 * mean, 1.5 * (1 - mean))
+    endog = np.clip(endog, 1e-6, 1 - 1e-6)
+    res = BetaModel(endog, exog, link_precision=links.Sqrt()).fit(disp=False)
+    # with a constant precision the links parametrize the same model
+    ref = BetaModel(endog, exog).fit(disp=False)
+    assert_allclose(res.llf, ref.llf, rtol=1e-8)
+    assert_allclose(res.params[:2], ref.params[:2], rtol=1e-4)
+    assert_allclose(res.params[2] ** 2, np.exp(ref.params[2]), rtol=1e-4)
+
+
 @pytest.mark.parametrize("cov_type", [None, "nonrobust", "HC0"])
 def test_fit_after_eim_fit(cov_type):
     # A fit with cov_type="eim" must not change the covariance of later fits

@@ -149,6 +149,11 @@ class BetaModel(GenericLikelihoodModel):
        interval (0, 1) raises a ValueError with a message instead of a bare
        AssertionError.
 
+    .. versionchanged:: 0.16.0
+
+       The default start values work with the square root link of the
+       precision. ``fit`` raised about nan values.
+
     .. deprecated:: 0.16.0
 
        Until statsmodels 0.18 is released, the ValueError for ``endog``
@@ -917,12 +922,21 @@ class BetaModel(GenericLikelihoodModel):
         # account of the link transformation of the precision endog.
         from statsmodels.regression.linear_model import OLS, WLS
 
+        def link_precision(prec):
+            with np.errstate(invalid="ignore"):
+                linked = self.link_precision(prec)
+            if not np.all(np.isfinite(linked)):
+                # The approximate precision of an observation with a large
+                # residual is negative, outside the domain of the square root
+                linked = self.link_precision(np.maximum(prec, 0))
+            return linked
+
         res_m = OLS(self.link(self.endog), self.exog).fit()
         fitted = self.link.inverse(res_m.fittedvalues)
         resid = self.endog - fitted
 
         prec_i = fitted * (1 - fitted) / np.maximum(np.abs(resid), 1e-2) ** 2 - 1
-        res_p = OLS(self.link_precision(prec_i), self.exog_precision).fit()
+        res_p = OLS(link_precision(prec_i), self.exog_precision).fit()
         prec_fitted = self.link_precision.inverse(res_p.fittedvalues)
         # sp = np.concatenate((res_m.params, res_p.params))
 
@@ -938,7 +952,7 @@ class BetaModel(GenericLikelihoodModel):
             prec_i2 = fitted * (1 - fitted) / np.maximum(np.abs(resid2), 1e-2) ** 2 - 1
             w_p = 1.0 / self.link_precision.deriv(prec_fitted) ** 2
             res_p2 = WLS(
-                self.link_precision(prec_i2), self.exog_precision, weights=w_p
+                link_precision(prec_i2), self.exog_precision, weights=w_p
             ).fit()
             prec_fitted = self.link_precision.inverse(res_p2.fittedvalues)
             sp2 = np.concatenate((res_m2.params, res_p2.params))
