@@ -22,6 +22,32 @@ SMOKE_PARAMS = list(product(["array", "dataframe", "series"], [True, False]))
 SMOKE_IDS = [f"type: {typ}, exponential: {exp}" for typ, exp in SMOKE_PARAMS]
 
 
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("freq", ["M", "Q"])
+def test_plot_predict_period_index(freq, close_figures):
+    # Plotting data with a PeriodIndex raised a TypeError
+    rs = np.random.RandomState([3290328901, 323293105, 121029109])
+    index = pd.period_range("2000-01", periods=60, freq=freq)
+    y = pd.Series(100 + rs.standard_normal(60), index=index, name="y")
+    res = ThetaModel(y).fit()
+
+    fig = res.plot_predict(steps=6, in_sample=True)
+    fig.canvas.draw()
+    history, forecast = fig.axes[0].get_lines()
+
+    assert_allclose(history.get_ydata(), y)
+    assert list(pd.DatetimeIndex(history.get_xdata())) == list(
+        index.to_timestamp()
+    )
+    desired = res.forecast(6)
+    assert_allclose(forecast.get_ydata(), desired)
+    assert list(pd.DatetimeIndex(forecast.get_xdata())) == list(
+        desired.index.to_timestamp()
+    )
+    assert len(fig.axes[0].collections) == 1
+
+
 @pytest.fixture(params=SMOKE_PARAMS, ids=SMOKE_IDS)
 def data(request):
     rs = np.random.RandomState([3290328901, 323293105, 121029109])
