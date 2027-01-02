@@ -1005,6 +1005,21 @@ def test_olsinfluence_get_resid_studentized_external(ols_results):
     assert_allclose(infl.get_resid_studentized_external(sigma), resid_ext, rtol=1e-10)
 
 
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "y_var", ["resid_studentized_external", "resid_studentized_internal"]
+)
+def test_olsinfluence_plot_index_studentized(ols_results, y_var, close_figures):
+    res = ols_results
+    _, resid_int, resid_ext = _ols_closed_form(res.model.endog, res.model.exog)
+    expected = resid_ext if y_var.endswith("external") else resid_int
+
+    fig = OLSInfluence(res).plot_index(y_var)
+    offsets = fig.axes[0].collections[0].get_offsets()
+    assert_allclose(offsets[:, 1], expected, rtol=1e-10)
+
+
 @pytest.mark.matplotlib
 def test_olsinfluence_plot_index(ols_results, close_figures):
     res = ols_results
