@@ -1,0 +1,4 @@
+- ``AutoReg`` ``predict``, ``get_prediction`` and ``apply`` use the columns of
+  a DataFrame ``exog`` by position, with a ``LabelMatchingWarning`` where
+  matching by name would change the results. See :ref:`labelled_inputs`.
+  :pr:`13090`
