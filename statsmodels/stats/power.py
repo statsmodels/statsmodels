@@ -3249,7 +3249,7 @@ class FTestAnovaPower(Power):
         Solve for any one parameter of the power of a F-test
 
         for the one sample F-test the keywords are:
-            effect_size, nobs, alpha, power
+            effect_size, nobs, alpha, power, k_groups
 
         Exactly one needs to be ``None``, all others need numeric values.
 
@@ -3268,8 +3268,10 @@ class FTestAnovaPower(Power):
             power of the test, e.g., 0.8, is one minus the probability of a
             type II error. Power is the probability that the test correctly
             rejects the Null Hypothesis if the Alternative Hypothesis is true.
-        k_groups : int or float, optional
+        k_groups : None or int or float, optional
             number of groups in the ANOVA or k-sample comparison. Default is 2.
+            If None, the number of groups at which the test has the given power
+            is returned. The power is smaller for more groups.
 
         Returns
         -------
@@ -3436,11 +3438,9 @@ class GofChisquarePower(Power):
         Solve for any one parameter of the power of a one sample chisquare-test
 
         for the one sample chisquare-test the keywords are:
-            effect_size, nobs, alpha, power
+            effect_size, nobs, alpha, power, n_bins
 
         Exactly one needs to be ``None``, all others need numeric values.
-
-        n_bins needs to be defined, a default=2 is used.
 
 
         Parameters
@@ -3457,8 +3457,10 @@ class GofChisquarePower(Power):
             power of the test, e.g., 0.8, is one minus the probability of a
             type II error. Power is the probability that the test correctly
             rejects the Null Hypothesis if the Alternative Hypothesis is true.
-        n_bins : int, optional
-            number of bins or cells in the distribution
+        n_bins : None or int, optional
+            number of bins or cells in the distribution. Default is 2. If None,
+            the number of bins at which the test has the given power is
+            returned. The power is smaller for more bins.
 
         Returns
         -------
