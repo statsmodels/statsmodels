@@ -98,6 +98,12 @@ def dentonm(indicator, benchmark, freq="aq", **kwargs):
         A high-frequency indicator series, 1-d or a single column.  It is
         assumed that there are no pre-sample indicators.  I.e., the first
         indicators line up with the first benchmark.
+
+        .. deprecated:: 0.16.0
+
+           An indicator with a leading dimension of size 1, such as a
+           ``(1, nobs)`` row, gives a ``FutureWarning`` and will raise a
+           ``ValueError`` after statsmodels 0.18 is released.
     benchmark : array_like
         The low-frequency benchmark, 1-d or a single column. Only one series
         is benchmarked at a time.
@@ -189,6 +195,19 @@ def dentonm(indicator, benchmark, freq="aq", **kwargs):
 
     # check arrays and make 2d
     indicator = array_like(indicator, "indicator", mindim=2)
+    if (
+        indicator.shape[0] == 1
+        and indicator.size > 1
+        and sum(s != 1 for s in indicator.shape) == 1
+    ):
+        warnings.warn(
+            "indicator with a leading dimension of size 1, such as a (1, nobs) "
+            "row, is deprecated and will raise a ValueError after "
+            "statsmodels 0.18 is released. Pass a 1-d array or a column.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        indicator = indicator.reshape((-1, 1))
     benchmark = array_like(benchmark, "benchmark", mindim=0)
     if benchmark.ndim == 1:
         benchmark = benchmark[:, None]
