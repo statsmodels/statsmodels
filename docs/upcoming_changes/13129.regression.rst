@@ -1,0 +1,2 @@
+- ``remove_data`` of the results of ``RollingOLS`` and ``RollingWLS`` removes
+  the copies of the data held by the model. :pr:`13129`

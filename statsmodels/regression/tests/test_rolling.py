@@ -364,6 +364,23 @@ def test_save_load(data):
     assert type(res_unpickled) is type(res)
 
 
+def test_remove_data_removes_data():
+    # remove_data kept copies of endog, exog and weights in the model, so the
+    # pickled results contained all the data
+    y, x, w = gen_data(250, 3, True, pandas=True, weights=True)
+    res = RollingWLS(y, x, window=100, weights=w).fit()
+    params = res.params
+    full = BytesIO()
+    res.save(full)
+    res.remove_data()
+    for name in ("endog", "exog", "_y", "_x", "_weights", "_wy", "_wx"):
+        assert getattr(res.model, name) is None
+    removed = BytesIO()
+    res.save(removed)
+    assert removed.tell() < full.tell() - 250 * 8 * 2 * 4
+    assert_allclose(res.params, params)
+
+
 @pytest.mark.parametrize("cls", [RollingOLS, RollingWLS])
 @pytest.mark.parametrize("name", ["rsquared", "rsquared_adj"])
 def test_rsquared_after_remove_data(cls, name):

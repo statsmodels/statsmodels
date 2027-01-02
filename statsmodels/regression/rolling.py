@@ -288,6 +288,9 @@ class RollingWLS:
                 "observations when expanding is False"
             )
 
+        # remove_data of the results removes these too
+        self._data_attr.extend(["_y", "_x", "_weights", "_wy", "_wx"])
+
         self._is_nan = np.zeros_like(self._y, dtype=bool)
         self._has_nan = self._find_nans()
         self.const_idx = self.data.const_idx
