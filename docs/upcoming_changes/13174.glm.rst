@@ -1,0 +1,4 @@
+- The ``callback`` of ``fit`` of the truncated count models and of
+  ``HurdleCountModel`` is called. It was ignored. The hurdle model calls it
+  with the parameters of the zero model and then with those of the count model.
+  :pr:`13174`
