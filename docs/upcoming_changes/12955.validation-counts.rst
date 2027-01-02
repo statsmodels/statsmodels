@@ -1,0 +1,4 @@
+- ``test_proportions_2indep``, ``score_test_proportions_2indep`` and
+  ``tost_proportions_2indep`` raise a ``ValueError`` for negative counts and
+  for counts above ``nobs``, and ``confint_proportions_2indep`` for counts
+  above ``nobs``. :pr:`12955`

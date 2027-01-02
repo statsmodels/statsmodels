@@ -2728,6 +2728,10 @@ def confint_proportions_2indep(
 
     .. versionchanged:: 0.16.0
 
+       A count larger than nobs raises a ``ValueError``. It used to give limits.
+
+    .. versionchanged:: 0.16.0
+
        NumPy integer and boolean counts and sample sizes are converted to double. The
        score intervals of int8 and uint8 counts were wrong or raised, and depending on
        ``compare`` also those of int16 and uint64 counts, such as the sum of a uint8
@@ -2879,6 +2883,7 @@ def confint_proportions_2indep(
         or _all_of(empty)
     ):
         raise ValueError("nobs1 and nobs2 must be positive")
+    _check_counts_2indep(count1, nobs1, count2, nobs2)
     # some methods broadcast an array alpha, which is checked below
     alpha_array = (
         isinstance(alpha, (np.ndarray, pd.Series))
@@ -3344,6 +3349,11 @@ def score_test_proportions_2indep(
 
     .. versionchanged:: 0.16.0
 
+       A negative count or nobs and a count larger than nobs raise a
+       ``ValueError``. They used to give a statistic and p-value.
+
+    .. versionchanged:: 0.16.0
+
        NumPy integer and boolean counts and sample sizes are converted to double. The
        products of int8 and boolean counts overflowed and gave a wrong statistic.
 
@@ -3424,6 +3434,7 @@ def score_test_proportions_2indep(
     count1, nobs1, count2, nobs2 = (
         _to_float(x) for x in (count1, nobs1, count2, nobs2)
     )
+    _check_counts_2indep(count1, nobs1, count2, nobs2)
     nobs = nobs1 + nobs2
     count = count1 + count2
     p1 = count1 / nobs1
@@ -3636,6 +3647,11 @@ def test_proportions_2indep(
 
     .. versionchanged:: 0.16.0
 
+       A negative count or nobs and a count larger than nobs raise a
+       ``ValueError``. They used to give a statistic and p-value.
+
+    .. versionchanged:: 0.16.0
+
        NumPy integer and boolean counts and sample sizes are converted to double. The
        score methods gave wrong results for int8 and boolean counts, and the
        ``"logit-smoothed"`` method also for uint8 and int16 counts. NumPy half
@@ -3775,6 +3791,7 @@ def test_proportions_2indep(
             (nobs2, "nobs2"),
         )
     )
+    _check_counts_2indep(count1, nobs1, count2, nobs2)
 
     p1 = count1 / nobs1
     p2 = count2 / nobs2
@@ -4019,6 +4036,10 @@ def tost_proportions_2indep(
 
     where odds-ratio or = prop1 / (1 - prop1) / (prop2 / (1 - prop2))
 
+    .. versionchanged:: 0.16.0
+
+       Counts that are negative or larger than nobs raise a ``ValueError``.
+
     Parameters
     ----------
     count1, nobs1 : int
@@ -4218,6 +4239,18 @@ class PowerProportionsResult(NamedTuple):
     nobs2: float
     nobs_ratio: float
     alpha: float
+
+
+def _check_counts_2indep(count1, nobs1, count2, nobs2):
+    """
+    Check that the counts of two samples are between 0 and nobs
+    """
+    for count, nobs, sample in ((count1, nobs1, 1), (count2, nobs2, 2)):
+        if np.any(np.asarray(count) < 0) or np.any(np.asarray(nobs) < 0):
+            raise ValueError(f"count{sample} and nobs{sample} must be non-negative")
+        # weighted counts can be larger than nobs by rounding error
+        if np.any(np.asarray(count) > np.asarray(nobs) * (1 + _ROUNDING_TOL)):
+            raise ValueError(f"count{sample} must not exceed nobs{sample}")
 
 
 def _check_props_2indep(diff, prop2):

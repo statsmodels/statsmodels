@@ -1857,6 +1857,41 @@ def test_score_test_2indep_diff_boundary():
         assert np.isfinite(res.pvalue).all()
 
 
+@pytest.mark.parametrize("compare", ["diff", "ratio", "odds-ratio"])
+@pytest.mark.parametrize(
+    "counts",
+    [
+        (21, 20, 5, 25),
+        (5, 20, 26, 25),
+        (-1, 34, 1, 34),
+        (1, 34, -1, 34),
+        (1, -5, 2, 20),
+        (np.array([7, 35]), 34, 1, 34),
+    ],
+)
+def test_2indep_invalid_counts_raise(counts, compare):
+    # These counts gave a statistic and p-value, or limits
+    low, upp = (-0.1, 0.1) if compare == "diff" else (0.5, 2)
+    calls = [
+        (smprop.test_proportions_2indep, counts),
+        (smprop.score_test_proportions_2indep, counts),
+        (smprop.tost_proportions_2indep, (*counts, low, upp)),
+        (confint_proportions_2indep, counts),
+    ]
+    for func, args in calls:
+        with pytest.raises(ValueError, match=r"count|nobs"):
+            func(*args, compare=compare)
+
+
+def test_2indep_counts_above_nobs_by_rounding():
+    # weighted counts can be above nobs by rounding error
+    count1 = np.nextafter(20, 21)
+    for func in (smprop.test_proportions_2indep, confint_proportions_2indep):
+        res = func(count1, 20, 5, 25, compare="diff")
+        expected = func(20, 20, 5, 25, compare="diff")
+        assert_allclose(tuple(res), tuple(expected), rtol=1e-12)
+
+
 @pytest.mark.parametrize(
     "func, match",
     [
