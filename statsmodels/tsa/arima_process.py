@@ -1076,8 +1076,10 @@ def _poly_from_roots(roots):
     """
     poly = np.polynomial.polynomial.Polynomial.fromroots(roots)
     coefs = poly.coef[1:] / poly.coef[0]
-    roots = np.asarray(roots)
-    if np.array_equal(np.sort_complex(roots), np.sort_complex(np.conj(roots))):
+    # The roots can be conjugate only up to rounding. No coefficient is larger
+    # than the product, which sets the size of the rounding errors
+    bound = np.prod(1 + 1 / np.abs(roots))
+    if np.all(np.abs(coefs.imag) <= 1000 * np.finfo(float).eps * bound):
         coefs = coefs.real
     return coefs
 
@@ -1194,6 +1196,16 @@ class ArmaProcess:
         -------
         ArmaProcess
             Class instance initialized with arcoefs and macoefs.
+
+        Notes
+        -----
+        Complex roots must come in conjugate pairs.
+
+        .. versionchanged:: 0.16.0
+
+           The pairs only need to be conjugate up to rounding, as the roots
+           ``np.exp(2j * np.pi * k / n)`` are. The coefficients were complex,
+           with a warning that the imaginary part is discarded.
 
         Examples
         --------

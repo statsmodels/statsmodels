@@ -1,0 +1,3 @@
+- ``ArmaProcess.from_roots`` warned that the polynomial is complex if conjugate
+  roots were conjugate only up to rounding, such as ``np.exp(2j * np.pi * k /
+  n)``. :pr:`13100`

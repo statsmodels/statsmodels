@@ -1489,6 +1489,20 @@ def test_from_roots_conjugate_pairs_real():
     assert_allclose(process.ma, ma, rtol=1e-12)
 
 
+@pytest.mark.parametrize("period", [2, 4, 12, 24])
+def test_from_roots_conjugate_up_to_rounding(period):
+    # The roots of 1 - (z / 1.1)**period. exp(2j pi k / period) and
+    # exp(2j pi (period - k) / period) are conjugate only up to rounding
+    roots = 1.1 * np.exp(2j * np.pi * np.arange(period) / period)
+    expected = np.r_[1, np.zeros(period - 1), -(1.1**-period)]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        process = ArmaProcess.from_roots(maroots=roots, arroots=roots)
+    # atol for the coefficients that are zero in theory
+    assert_allclose(process.ar, expected, rtol=1e-8, atol=1e-10)
+    assert_allclose(process.ma, expected, rtol=1e-8, atol=1e-10)
+
+
 def test_from_roots_complex_polynomial_deprecated():
     # A complex root without its conjugate gives complex coefficients, which
     # are deprecated like other complex data
