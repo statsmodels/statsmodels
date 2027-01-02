@@ -1057,8 +1057,10 @@ def _diagnoses_with_missing():
 
 
 def _counts_with_missing():
-    table, categories = aggregate_raters(_diagnoses_with_missing())
-    return table[:, ~np.isnan(categories)]
+    # aggregate_raters has no code for a missing rating
+    ratings = _diagnoses_with_missing()
+    table, categories = aggregate_raters(np.where(np.isnan(ratings), -1, ratings))
+    return table[:, categories != -1]
 
 
 # Reference values from R package irrCAC 1.4:

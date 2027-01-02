@@ -484,9 +484,9 @@ def fleiss_kappa(table, method="fleiss", return_results=False):
     the chance agreement only, so that its result differs from the one of the
     table without them.
 
-    :func:`aggregate_raters` counts a missing rating that is coded as ``nan``
-    as a category of its own. Drop the column of that category to treat the
-    rating as missing, see Examples.
+    :func:`aggregate_raters` has no code for a missing rating. Give missing
+    ratings a value that is not a rating, for example -1, and drop the column
+    of that category from its table, see Examples.
 
     Interrater agreement measures like Fleiss's kappa measure agreement
     relative to chance agreement. Different authors have proposed ways of
@@ -527,13 +527,11 @@ def fleiss_kappa(table, method="fleiss", return_results=False):
     --------
     Four raters, some of which did not rate every subject:
 
-    >>> import numpy as np
     >>> from statsmodels.stats.inter_rater import aggregate_raters, fleiss_kappa
-    >>> nan = np.nan
-    >>> ratings = [[1, 1, 1, 1], [1, 2, 2, nan], [2, 2, 2, 2],
-    ...            [1, 1, nan, nan], [2, 1, 1, 1]]
+    >>> ratings = [[1, 1, 1, 1], [1, 2, 2, -1], [2, 2, 2, 2],
+    ...            [1, 1, -1, -1], [2, 1, 1, 1]]
     >>> table, categories = aggregate_raters(ratings)
-    >>> counts = table[:, ~np.isnan(categories)]
+    >>> counts = table[:, categories != -1]
     >>> round(fleiss_kappa(counts), 4)
     0.5065
     """
