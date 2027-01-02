@@ -2448,6 +2448,42 @@ def test_vecm_dates_freq():
     assert_allclose(res.alpha, expected.alpha, rtol=1e-12)
 
 
+@pytest.mark.parametrize("pandas", [False, True])
+def test_vecm_exog_coint_1d(pandas):
+    # A 1-d exog_coint is one term, as a 1-d exog. summary and
+    # test_granger_causality raised an IndexError
+    rng = np.random.default_rng(73205)
+    endog = np.cumsum(rng.standard_normal((80, 2)), axis=0)
+    z = np.cumsum(rng.standard_normal(80))
+    z_1d = pd.Series(z) if pandas else z
+    res = VECM(endog, exog_coint=z_1d, deterministic="co").fit()
+    expected = VECM(endog, exog_coint=z[:, None], deterministic="co").fit()
+    assert res.exog_coint.shape == (80, 1)
+    assert res.summary().as_text() == expected.summary().as_text()
+    assert_allclose(
+        res.test_granger_causality(0).test_statistic,
+        expected.test_granger_causality(0).test_statistic,
+        rtol=1e-12,
+    )
+    assert_allclose(
+        res.predict(2, exog_coint_fc=z_1d[:1]),
+        expected.predict(2, exog_coint_fc=z[:1, None]),
+        rtol=1e-12,
+    )
+
+
+@pytest.mark.parametrize("name", ["exog", "exog_coint"])
+def test_select_order_1d_terms(name):
+    # A 1-d array is one term. It raised a ValueError if there also was a
+    # constant, a trend or seasons
+    rng = np.random.default_rng(73205)
+    endog = np.cumsum(rng.standard_normal((80, 2)), axis=0)
+    z = rng.standard_normal(80)
+    res = select_order(endog, 2, deterministic="co", **{name: z})
+    expected = select_order(endog, 2, deterministic="co", **{name: z[:, None]})
+    assert_allclose(res.ics["aic"], expected.ics["aic"], rtol=1e-12)
+
+
 @pytest.mark.parametrize("form", ["list", "1d", "dataframe"])
 def test_vecm_exog_forms(form):
     # exog is array_like: a list, a 1-d array and a DataFrame for one column
