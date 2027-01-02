@@ -1,0 +1,7 @@
+- ``nan`` in the data of ``aggregate_raters`` is deprecated and will raise a
+  ``ValueError`` after statsmodels 0.18 is released. ``nan`` is counted as a
+  rating category, so that statistics such as ``fleiss_kappa`` treat a missing
+  rating as a rating. Replace ``nan`` by a value that is not a rating and drop
+  the column of that category from the table. An object array with ``nan``
+  raises a ``ValueError`` now if a rating would be split into several
+  categories, as with NumPy 2.0. :pr:`12975`
