@@ -3432,9 +3432,16 @@ class GLMResults(base.LikelihoodModelResults):
 
                The average of a statistic with one value for each
                observation has shape (1,). It was a scalar.
-        agg_weights : ndarray, optional
+        agg_weights : array_like, optional
             Keyword is only used if ``which`` is not None.
             Aggregation weights, only used if average is True.
+            The index of a Series is matched to the index of the rows of
+            the prediction.
+
+            .. versionchanged:: 0.16.0
+
+               A list or a Series can be used, only an ndarray was
+               accepted.
         row_labels : list of str, optional
             If row_labels are provided, then they will replace the generated
             labels.

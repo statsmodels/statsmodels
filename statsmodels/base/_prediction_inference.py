@@ -15,7 +15,12 @@ from statsmodels.base.model import (
     _exog_is_one_column,
     _exog_row_labels,
 )
-from statsmodels.tools._validation import array_like, float_like, string_like
+from statsmodels.tools._validation import (
+    array_like,
+    float_like,
+    match_by_labels,
+    string_like,
+)
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
@@ -988,9 +993,14 @@ def get_prediction_delta(
 
            The average of a statistic with one value for each
            observation has shape (1,). It was a scalar.
-    agg_weights : ndarray, optional
+    agg_weights : array_like, optional
         Aggregation weights, only used if average is True.
-        The weights are not normalized.
+        The weights are not normalized. The index of a Series is matched to
+        the index of the rows of the prediction.
+
+        .. versionchanged:: 0.16.0
+
+           A list or a Series can be used, only an ndarray was accepted.
     transform : bool, optional
         If the model was fit via a formula, do you want to pass
         exog through the formula. Default is True. E.g., if you fit
@@ -1022,8 +1032,19 @@ def get_prediction_delta(
         self, exog=exog, transform=transform, row_labels=row_labels
     )
     pred_kwds = _match_pred_kwds(self, pred_kwds, exog_given)
-    if agg_weights is None:
-        agg_weights = np.array(1.0)
+    if average and isinstance(agg_weights, pd.Series):
+        from statsmodels.base.model import _predict_row_labels
+
+        # a Series raised before, so there is no position based result to keep
+        agg_weights = match_by_labels(
+            agg_weights,
+            names=["agg_weights"],
+            func=f"{type(self).__name__}.get_prediction",
+            reference=_predict_row_labels(self.model, exog_given),
+            reference_name="the rows of exog",
+            always=True,
+        ).arrays[0]
+    agg_weights = np.asarray(1.0 if agg_weights is None else agg_weights)
 
     def f_pred(p):
         """Prediction function as function of params"""
@@ -1108,9 +1129,16 @@ def get_prediction(
 
            The average of a statistic with one value for each
            observation has shape (1,). It was a scalar.
-    agg_weights : ndarray, optional
+    agg_weights : array_like, optional
         Aggregation weights, only used if average is True.
         The weights are not normalized.
+        The index of a Series is matched to the index of the rows of
+        the prediction.
+
+        .. versionchanged:: 0.16.0
+
+           A list or a Series can be used, only an ndarray was
+           accepted.
     pred_kwds : dict, optional
         Some models can take additional keyword arguments, such as offset,
         exposure or additional exog in multi-part models like zero inflated

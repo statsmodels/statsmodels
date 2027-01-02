@@ -1,0 +1,3 @@
+- ``get_prediction`` accepts a list or a pandas ``Series`` as ``agg_weights``.
+  A ``Series`` is matched to the rows of the prediction by its labels.
+  :pr:`13007`
