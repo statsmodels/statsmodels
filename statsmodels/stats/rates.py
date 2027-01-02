@@ -1438,6 +1438,14 @@ def test_poisson_2indep(
         - 'etest-score' or 'etest': etest with score test statistic
         - 'etest-wald': etest with wald test statistic
 
+        .. versionchanged:: 0.16.0
+
+           A name that starts with "etest" and is none of these raises a
+           ``ValueError``; it used the score statistic unless it ended with
+           "wald". Names that end with "score" or "wald" are deprecated, give
+           a ``FutureWarning`` and will raise a ``ValueError`` in statsmodels
+           0.18.
+
     compare : {'diff', 'ratio'}, optional
         Default is "ratio".
         If compare is `ratio`, then the hypothesis test is for the
