@@ -366,8 +366,8 @@ def check_functions_of_results():
         assert_allclose(func(res).statistic, func(res_np).statistic, rtol=1e-6)
     probs = CountDiagnostic(res).probs_predicted
     assert type(probs) is np.ndarray
-    test = CountDiagnostic(res).test_chisquare_prob()
-    test_np = CountDiagnostic(res_np).test_chisquare_prob()
+    test = CountDiagnostic(res).test_chisquare_prob(bin_edges=np.arange(4))
+    test_np = CountDiagnostic(res_np).test_chisquare_prob(bin_edges=np.arange(4))
     assert_allclose(test.statistic, test_np.statistic, rtol=1e-6)
     extra = np.asarray(EXOG["x"]) ** 2
     lm = lm_test_glm(fit("glm", same, same), extra)
