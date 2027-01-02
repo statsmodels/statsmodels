@@ -341,9 +341,10 @@ def gof_chisquare_discrete(distfn, arg, rvs, alpha, msg):
     may not run yet (after copy/paste)
 
     The bins are computed by :func:`gof_binning_discrete` with its default
-    number of bins. Observations outside the support of the distribution are
-    dropped. The last bin can have a very small expected count, which makes
-    the chisquare approximation of the p-value unreliable.
+    number of bins. Observations outside the support of the distribution
+    raise a ValueError, since the observed counts of the bins then do not add
+    up to the expected counts. The last bin can have a very small expected
+    count, which makes the chisquare approximation of the p-value unreliable.
 
     .. versionchanged:: 0.16.0
 

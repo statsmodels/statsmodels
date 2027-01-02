@@ -184,7 +184,9 @@ class Table:
         A contingency table.
     shift_zeros : bool, optional
         If True, cells with a count of zero are set to 0.5. The other
-        cells are not changed.
+        cells are not changed. This also changes the tests of association,
+        pass False for those of the observed counts, as ``chisq.test`` in R
+        computes them.
 
     Attributes
     ----------
@@ -335,8 +337,12 @@ class Table:
         -----
         The scores define the trend to which the test is most sensitive.
 
-        Using the default row and column scores gives the
-        Cochran-Armitage trend test.
+        Using the default row and column scores gives the Cochran-Armitage
+        trend test for a table with two rows or two columns. The null standard
+        deviation is that of random pairings of the row and column scores, so
+        that the squared z-score is (n - 1) r**2 for n observations and the
+        correlation r of the scores. ``DescTools::CochranArmitageTest`` in R
+        uses n r**2, its z-score is larger by a factor of sqrt(n / (n - 1)).
         """
 
         if row_scores is None:
@@ -603,6 +609,13 @@ class SquareTable(Table):
     the order of first appearance: the row labels, then the column labels
     that are not row labels.
 
+    The default ``shift_zeros=True`` also affects :meth:`symmetry` and
+    :meth:`homogeneity`. Use ``shift_zeros=False`` to test the observed
+    counts, as ``mcnemar.test`` and ``DescTools::StuartMaxwellTest`` in R do.
+    A pair of cells (i, j) and (j, i) that are both zero adds nothing to the
+    statistic of :meth:`symmetry` but counts for its degrees of freedom, where
+    ``mcnemar.test`` returns NaN.
+
     .. versionchanged:: 0.16.0
 
        Labels that cannot be sorted, such as strings and integers, raised
@@ -784,7 +797,7 @@ class SquareTable(Table):
         Parameters
         ----------
         alpha : float, optional
-            `1 - alpha` is the nominal coverage probability of the interval.
+            Not used, the summary has no confidence intervals.
         float_format : str, optional
             Used to format numeric values in the table.
         """
