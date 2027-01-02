@@ -113,6 +113,11 @@ class BetaModel(GenericLikelihoodModel):
         is the number of regressors. An intercept is not included by default
         and should be added by the user (models specified using a formula
         include an intercept by default). See `statsmodels.tools.add_constant`.
+
+        .. versionchanged:: 0.16.0
+
+           Without a constant in `exog`, ``df_model`` is one larger. ``aic``
+           and ``bic`` did not count one of the parameters.
     exog_precision : array_like, optional
         2d array of variables for the precision. A 1d array is a single
         variable.
@@ -241,7 +246,7 @@ class BetaModel(GenericLikelihoodModel):
         self.k_extra = 1
         # number of mean parameters, kept for prediction after remove_data
         self._k_mean = self.exog.shape[1]
-        self.df_model = self.nparams - 2
+        self.df_model = self.nparams - 1 - self.k_constant
         self.df_resid = self.nobs - self.nparams
         assert len(self.exog_precision) == len(self.endog)
         self.hess_type = "oim"

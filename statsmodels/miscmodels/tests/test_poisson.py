@@ -106,6 +106,22 @@ class TestPoissonMLE(CompareMixin):
         )
 
 
+@pytest.mark.parametrize("k_vars", [1, 3])
+def test_poisson_gmle_df_model_without_constant(k_vars):
+    # a constant was assumed, so that aic and bic missed one parameter
+    rng = np.random.default_rng(5921)
+    exog = rng.standard_normal((100, k_vars))
+    endog = rng.poisson(np.exp(exog.sum(1) / 2)).astype(float)
+    res = PoissonGMLE(endog, exog).fit(method="bfgs", disp=False, gtol=1e-9)
+    ref = Poisson(endog, exog).fit(method="newton", disp=False)
+    assert res.df_model == k_vars
+    assert res.df_resid == ref.df_resid
+    assert_allclose(res.aic, ref.aic, rtol=1e-10)
+    assert_allclose(res.bic, ref.bic, rtol=1e-10)
+    # Akaike (1974): -2 llf + 2 k
+    assert_allclose(res.aic, 2 * k_vars - 2 * res.llf, rtol=1e-12)
+
+
 def test_predict_distribution_poisson_mle():
     # Moved out of class to avoid setting properties on objects for threaded testing
     from numpy.testing import assert_allclose

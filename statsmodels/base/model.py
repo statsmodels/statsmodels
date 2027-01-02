@@ -1421,6 +1421,12 @@ class GenericLikelihoodModel(LikelihoodModel):
        for regressors with large values. The default steps did not depend on
        the units of the data.
 
+    .. versionchanged:: 0.16.0
+
+       Without a constant in `exog`, ``df_model`` is the rank of `exog`. It
+       was one less, and so ``aic`` and ``bic`` did not count one of the
+       parameters.
+
 
     Examples
     --------
@@ -1502,9 +1508,8 @@ class GenericLikelihoodModel(LikelihoodModel):
         # statsmodels.model.LikelihoodModel.__init__
         # and should contain any preprocessing that needs to be done for a model
         if self.exog is not None:
-            # assume constant
             er = np_matrix_rank(self.exog)
-            self.df_model = float(er - 1)
+            self.df_model = float(er - self.k_constant)
             self.df_resid = float(self.exog.shape[0] - er)
         else:
             self.df_model = np.nan

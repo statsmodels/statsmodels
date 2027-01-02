@@ -1459,6 +1459,21 @@ def test_from_formula_engines(engine):
     assert isinstance(mod.link_precision, links.Identity)
 
 
+@pytest.mark.parametrize("constant", [False, True])
+def test_information_criteria_count_all_params(constant):
+    # without a constant in exog, aic and bic missed one parameter
+    exog = np.asarray(income[["income", "persons"]], dtype=float)
+    if constant:
+        exog = np.column_stack([np.ones(len(income)), exog])
+    endog = np.asarray(income["food"] / income["income"])
+    res = BetaModel(endog, exog).fit(disp=False)
+    nparams = exog.shape[1] + 1
+    assert res.df_model == nparams - 1 - constant
+    assert res.df_resid == len(endog) - nparams
+    assert_allclose(res.aic, 2 * nparams - 2 * res.llf, rtol=1e-12)
+    assert_allclose(res.bic, np.log(len(endog)) * nparams - 2 * res.llf, rtol=1e-12)
+
+
 def test_llrmixin_set_null_options():
     # BetaResults is the only class in the codebase that mixes in
     # _LLRMixin without overriding set_null_options (discrete_model.py's

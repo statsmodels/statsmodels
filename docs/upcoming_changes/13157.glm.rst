@@ -1,0 +1,3 @@
+- ``aic`` and ``bic`` of ``BetaModel`` and of ``GenericLikelihoodModel``
+  subclasses count all parameters if ``exog`` has no constant. ``df_model`` of
+  these models is the rank of ``exog``, one more than before. :pr:`13157`
