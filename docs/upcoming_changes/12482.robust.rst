@@ -1,0 +1,3 @@
+- ``Mediation`` with an ``RLM`` uses the norm ``M`` of the model. It used the
+  default norm, because ``RLM`` did not have ``M`` in its init keywords.
+  :pr:`12482`

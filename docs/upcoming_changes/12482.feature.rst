@@ -1,0 +1,12 @@
+- Added the method ``fit_collinear`` to the linear regression models, GLM, GEE,
+  RLM and the discrete models, except for zero-inflated and hurdle models. It
+  drops the columns of the design matrix that are collinear with preceding
+  columns, creates a new model from the other columns and returns its results.
+  A column is dropped if the norm of its residuals in the regression on the
+  preceding columns is at most ``collinear_tol``, by default 1e-7, times the
+  norm of the column. ``results.model.dropped_names`` has the names of the
+  dropped columns. The new model has no formula, so that ``predict`` needs the
+  columns of its design matrix. The default ``fit`` of the linear regression
+  models still returns the minimum norm solution, and its
+  ``SingularMatrixWarning`` now names the collinear columns. :issue:`8580`,
+  :pr:`6935`, :pr:`12482`

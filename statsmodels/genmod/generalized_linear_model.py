@@ -441,6 +441,8 @@ class GLM(base.LikelihoodModel):
         # the glm function of R.
         return endog.iloc[:, 1]
 
+    _fit_collinear_supported = True
+
     def __init__(
         self,
         endog,
@@ -662,6 +664,10 @@ class GLM(base.LikelihoodModel):
         kwds = super()._get_init_kwds()
         if "exposure" in kwds and kwds["exposure"] is not None:
             kwds["exposure"] = np.exp(kwds["exposure"])
+        # weights that were not given are ones, which are not given either
+        for name in ("freq_weights", "var_weights"):
+            if name in kwds and not getattr(self, f"_has_{name}"):
+                kwds[name] = None
         return kwds
 
     def loglike_mu(self, mu, scale=1.0):

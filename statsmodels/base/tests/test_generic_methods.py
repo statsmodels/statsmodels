@@ -37,11 +37,9 @@ from statsmodels.formula._manager import FormulaManager
 from statsmodels.formula.api import glm, ols
 import statsmodels.tools._testing as smt
 from statsmodels.tools.sm_exceptions import (
-    HessianInversionWarning,
     SingularMatrixWarning,
     ValueWarning,
 )
-from statsmodels.tools.testing import warns_or_none
 
 
 class CheckGenericMixinBase:
@@ -112,113 +110,54 @@ class CheckGenericMixinBase:
         return res
 
     @pytest.mark.thread_unsafe(reason="Model is mutable including using del")
-    def test_zero_collinear(self):
-        if isinstance(self.results.model, (sm.GEE)):
-            pytest.skip("GEE does not subclass LikelihoodModel")
-
-        use_start_params = not isinstance(
-            self.results.model, (sm.RLM, sm.OLS, sm.WLS, sm.GLM)
-        )
-        self.use_start_params = use_start_params  # attach for _get_constrained
-
-        # create collinear model
+    def test_fit_collinear(self):
+        # the second copy of the columns of exog is dropped
         mod2 = self.results.model
-        mod_cls = mod2.__class__
-        init_kwds = mod2._get_init_kwds()
-        ex = np.column_stack((mod2.exog, mod2.exog))
-        mod = mod_cls(mod2.endog, ex, **init_kwds)
-
-        keep_index = list(range(self.results.model.exog.shape[1]))
-        keep_index_p = list(range(self.results.model.exog.shape[1]))
-        k_vars = ex.shape[1]
-        k_extra = 0
-        if hasattr(mod, "k_extra") and mod.k_extra > 0:
-            keep_index_p += list(range(k_vars, k_vars + mod.k_extra))
-            k_extra = mod.k_extra
-        # the second copy of the columns
-        drop_index = list(range(k_vars // 2, k_vars))
-
-        # TODO: Can we choose a test case without this issue?
-        # If not, should we be getting this warning for all
-        # model subclasses?
-        warns = pytest_warns
-        if isinstance(mod, sm.GLM):
-            warn_cls = HessianInversionWarning
-            # The warning comes from the fit of the full model with collinear
-            # exog at the end of _fit_zeros, which is only used to create the
-            # results instance. It is raised if np.linalg.inv raises a
-            # LinAlgError for the singular Hessian. This depends on the
-            # LAPACK library, for example it is not raised on Windows ARM64,
-            # and on the build of NumPy for Pyodide: the wheels of NumPy 2.6
-            # raise it, the older builds of Pyodide return NaN.
-            warns = warns_or_none
-        elif isinstance(mod, (sm.WLS, sm.GLS, sm.RLM)):
-            warn_cls = SingularMatrixWarning
-        else:
-            warn_cls = None
+        k_exog = mod2.exog.shape[1]
+        exog = np.column_stack((mod2.exog, mod2.exog))
+        mod = type(mod2)(mod2.endog, exog, **mod2._get_init_kwds())
 
         cov_types = ["nonrobust", "HC0"]
+        if isinstance(mod2, sm.RLM):
+            # fit does not have cov_type
+            cov_types = [None]
+        elif isinstance(mod2, sm.GEE):
+            cov_types = [self.results.cov_type]
+
+        kwds = {}
+        if not isinstance(mod2, (sm.RLM, sm.OLS, sm.WLS, sm.GLM)):
+            start_params = self.results.mle_settings["start_params"].copy()
+            if self.transform_index is not None:
+                # work around internal transform_params, currently in NB
+                start_params[self.transform_index] = np.exp(
+                    start_params[self.transform_index]
+                )
+            kwds = dict(
+                start_params=start_params,
+                method=self.results.mle_settings["optimizer"],
+                disp=0,
+            )
 
         for cov_type in cov_types:
-            # Note: for RLM we only check default when cov_type is 'nonrobust'
-            # cov_type is otherwise ignored
-            if cov_type != "nonrobust" and (isinstance(self.results.model, sm.RLM)):
-                return
+            if cov_type is not None:
+                kwds["cov_type"] = cov_type
+            with pytest_warns(None):
+                res1 = mod.fit_collinear(**kwds)
+            assert type(res1.model) is type(mod2)
+            assert_array_equal(res1.model.exog, mod2.exog)
+            assert_equal(res1.model.dropped_names, mod.exog_names[k_exog : 2 * k_exog])
 
-            if use_start_params:
-                start_params = np.zeros(k_vars + k_extra)
-                method = self.results.mle_settings["optimizer"]
-                # string in `method` is not mutable, so no need for copy
-                sp = self.results.mle_settings["start_params"].copy()
-                if self.transform_index is not None:
-                    # work around internal transform_params, currently in NB
-                    sp[self.transform_index] = np.exp(sp[self.transform_index])
-
-                start_params[keep_index_p] = sp
-                with warns(warn_cls):
-                    res1 = mod._fit_collinear(
-                        cov_type=cov_type,
-                        start_params=start_params,
-                        method=method,
-                        disp=0,
-                    )
-                if cov_type != "nonrobust":
-                    # reestimate original model to get robust cov
-                    with warns(warn_cls):
-                        res2 = self.results.model.fit(
-                            cov_type=cov_type, start_params=sp, method=method, disp=0
-                        )
-            else:
-                # TODO: _fit_collinear is clearly broken with OLS/WLS/GLS/RLM
-                #  Should be fixed in one of these classes.
-                #  For now just skip the test for these classes
-                with warns(warn_cls):
-                    # more special casing RLM
-                    if isinstance(self.results.model, (sm.RLM)):
-                        res1 = mod._fit_collinear()
-                    else:
-                        res1 = mod._fit_collinear(cov_type=cov_type)
-                if cov_type != "nonrobust":
-                    # reestimate original model to get robust cov
-                    res2 = self.results.model.fit(cov_type=cov_type)
-
-            if cov_type == "nonrobust":
-                res2 = self.results
+            res2 = self.results
+            if cov_type == "HC0":
+                # reestimate original model to get robust cov
+                res2 = mod2.fit(**kwds)
 
             # check fit optimizer arguments, if mle_settings is available
             if hasattr(res2, "mle_settings"):
                 assert_equal(
-                    res1.results_constrained.mle_settings["optimizer"],
-                    res2.mle_settings["optimizer"],
+                    res1.mle_settings["optimizer"], res2.mle_settings["optimizer"]
                 )
                 if "start_params" in res2.mle_settings:
-                    spc = res1.results_constrained.mle_settings["start_params"]
-                    assert_allclose(
-                        spc, res2.mle_settings["start_params"], rtol=1e-10, atol=1e-20
-                    )
-                    assert_equal(
-                        res1.mle_settings["optimizer"], res2.mle_settings["optimizer"]
-                    )
                     assert_allclose(
                         res1.mle_settings["start_params"],
                         res2.mle_settings["start_params"],
@@ -227,32 +166,25 @@ class CheckGenericMixinBase:
                     )
 
             # Poisson has reduced precision in params, difficult optimization?
-            assert_allclose(res1.params[keep_index_p], res2.params, rtol=1e-6)
-            assert_allclose(res1.params[drop_index], 0, rtol=1e-10)
-            assert_allclose(res1.bse[keep_index_p], res2.bse, rtol=1e-8)
-            assert_allclose(res1.bse[drop_index], 0, rtol=1e-10)
-            tvals1 = res1.tvalues[keep_index_p]
-            assert_allclose(tvals1, res2.tvalues, rtol=5e-8)
-
+            assert_allclose(res1.params, res2.params, rtol=1e-6)
+            assert_allclose(res1.bse, res2.bse, rtol=1e-8)
+            assert_allclose(res1.tvalues, res2.tvalues, rtol=5e-8)
             # See gh5993
-            pvals1 = res1.pvalues[keep_index_p]
-            assert_allclose(pvals1, res2.pvalues, rtol=1e-6, atol=1e-30)
-
+            assert_allclose(res1.pvalues, res2.pvalues, rtol=1e-6, atol=1e-30)
             if hasattr(res1, "resid"):
                 # discrete models, Logit do not have `resid` yet
                 assert_allclose(res1.resid, res2.resid, rtol=1e-5, atol=1e-10)
 
-            ex = res1.model.exog.mean(0)
-            predicted1 = res1.predict(ex, **self.predict_kwds)
-            predicted2 = res2.predict(ex[keep_index], **self.predict_kwds)
-            assert_allclose(predicted1, predicted2, rtol=1e-8, atol=1e-11)
-
-            ex = res1.model.exog[:5]
-            kwds = getattr(self, "predict_kwds_5", {})
-
-            predicted1 = res1.predict(ex, **kwds)
-            predicted2 = res2.predict(ex[:, keep_index], **kwds)
-            assert_allclose(predicted1, predicted2, rtol=1e-8, atol=1e-11)
+            for ex, pred_kwds in [
+                (mod2.exog.mean(0), self.predict_kwds),
+                (mod2.exog[:5], getattr(self, "predict_kwds_5", {})),
+            ]:
+                assert_allclose(
+                    res1.predict(ex, **pred_kwds),
+                    res2.predict(ex, **pred_kwds),
+                    rtol=1e-8,
+                    atol=1e-11,
+                )
 
 
 # subclasses for individual models, unchanged from test_shrink_pickle
@@ -985,8 +917,8 @@ class TestWaldAnovaRankDeficient:
         })
         mod = ols("y ~ C(fertilizer) * C(tech0)", data)
         with pytest.warns(SingularMatrixWarning, match="rank-deficient"):
-            # Intentionally singular, _fit_collinear doesn't even work
-            self.res = mod._fit_collinear()
+            # Intentionally singular, the columns are not dropped
+            self.res = mod.fit()
 
     def test_df_rank_adjusted(self):
         # The interaction term has 4 columns but only 1 is non-redundant

@@ -397,6 +397,8 @@ class RegressionModel(base.LikelihoodModel):
     weights: Float64Array | None = None
     sigma: Float64Array | None = None
 
+    _fit_collinear_supported = True
+
     def __init__(self, endog, exog, **kwargs):
         # set via kwargs by WLS/GLS in _handle_data, None otherwise
         self.weights: Float64Array | None = None
@@ -862,9 +864,18 @@ class RegressionModel(base.LikelihoodModel):
             beta = fact.solve(self.wendog, rcond)
 
         if self.rank < self.wexog.shape[1]:
-            warnings.warn(
+            msg = (
                 "The design matrix is rank-deficient. "
-                "The model parameters are not uniquely determined.",
+                "The model parameters are not uniquely determined."
+            )
+            names = [self.exog_names[i] for i in self._collinear_columns(1e-7)[0]]
+            if names:
+                msg += (
+                    f" The columns {', '.join(names)} are collinear with "
+                    "preceding columns, fit_collinear drops them."
+                )
+            warnings.warn(
+                msg,
                 SingularMatrixWarning,
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
@@ -1211,6 +1222,9 @@ class GLS(RegressionModel):
             **kwargs,
         )
 
+        # cholsigmainv is derived from sigma and not an init keyword
+        if "cholsigmainv" in self._init_keys:
+            self._init_keys.remove("cholsigmainv")
         # store attribute names for data arrays
         self._data_attr.extend(["sigma", "cholsigmainv"])
         if (
@@ -2354,6 +2368,7 @@ class GLSAR(GLS):
             super().__init__(
                 endog, exog, missing=missing, hasconst=hasconst, **kwargs
             )
+        self._init_keys.append("rho")
 
     def iterative_fit(self, maxiter=3, rtol=1e-4, **kwargs):
         """

@@ -726,6 +726,11 @@ class TruncatedLFNegativeBinomialP(TruncatedLFGeneric):
         self.result_class_reg = L1TruncatedLFGenericResults
         self.result_class_reg_wrapper = L1TruncatedLFGenericResultsWrapper
 
+    def _get_init_kwds(self):
+        kwds = super()._get_init_kwds()
+        kwds["p"] = self.model_main.parameterization
+        return kwds
+
     def _poisson_model(self):
         return TruncatedLFPoisson(
             self.endog,
@@ -848,6 +853,11 @@ class TruncatedLFGeneralizedPoisson(TruncatedLFGeneric):
         self.result_class_wrapper = TruncatedLFGenericResultsWrapper
         self.result_class_reg = L1TruncatedLFGenericResults
         self.result_class_reg_wrapper = L1TruncatedLFGenericResultsWrapper
+
+    def _get_init_kwds(self):
+        kwds = super()._get_init_kwds()
+        kwds["p"] = self.model_main.parameterization + 1
+        return kwds
 
     def _get_start_params(self):
         # The generic start values are the estimates of the untruncated model
@@ -1222,6 +1232,9 @@ class HurdleCountModel(CountModel):
     # the mean is not the inverse link of one linear predictor, so that
     # get_prediction uses the delta method
     _mean_by_delta = True
+
+    # the init keywords do not include the distributions
+    _fit_collinear_supported = False
 
     def __init__(self, endog, exog, offset=None,
                  dist="poisson", zerodist="poisson",

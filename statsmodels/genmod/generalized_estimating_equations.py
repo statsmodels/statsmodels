@@ -3803,6 +3803,9 @@ class OrdinalGEE(_MulticategoryGEE, GEE):
         }
     )
 
+    # exog is expanded for the levels of endog
+    _fit_collinear_supported = False
+
     def __init__(
         self,
         endog,
@@ -4552,6 +4555,9 @@ class NominalGEE(_MulticategoryGEE, GEE):
             "notes": _gee_nominal_notes,
         }
     )
+
+    # exog is expanded for the levels of endog
+    _fit_collinear_supported = False
 
     def __init__(
         self,

@@ -326,6 +326,8 @@ class DiscreteModel(base.LikelihoodModel):
     statsmodels.model.LikelihoodModel.
     """
 
+    _fit_collinear_supported = True
+
     # Set by the models that support offset or exposure. The defaults are for
     # the other models and for models pickled by earlier versions.
     _has_offset = False
@@ -1152,6 +1154,12 @@ class MultinomialModel(BinaryModel):
         self._ynames_map = ynames
         data = handle_data(endog_dummies, exog, missing, hasconst, **kwargs)
         data.ynames = yname  # overwrite this to single endog name
+        if len(endog) != len(data.endog):
+            # without the rows with missing values, as orig_exog. The rows of a
+            # formula are dropped before, also if missing_row_idx is not empty
+            keep = np.ones(len(endog), dtype=bool)
+            keep[data.missing_row_idx] = False
+            endog = endog[keep]
         data.orig_endog = endog
         self.wendog = data.endog
 

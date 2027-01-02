@@ -212,6 +212,9 @@ class GLSHet(WLS):
         var(u_i) = exp(z_i*gamma)
     """
 
+    # the init keywords do not include exog_var and link
+    _fit_collinear_supported = False
+
     def __init__(self, endog, exog, exog_var=None, weights=None, link=None):
         warnings.warn(
             "GLSHet is deprecated and is not exported from any public "
