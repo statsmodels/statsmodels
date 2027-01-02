@@ -1,0 +1,2 @@
+- ``MixedLM`` with ``use_sparse=True`` could not be fit by REML with variance
+  components and two or more random effects. :pr:`13197`
