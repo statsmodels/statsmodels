@@ -1,0 +1,5 @@
+- ``FleissKappaResults``, returned by ``fleiss_kappa`` with
+  ``return_results=True``, gains ``std_error``, the large sample standard
+  error that does not assume kappa = 0, and the method ``conf_int`` for a
+  confidence interval of Fleiss' kappa.
+  :issue:`9207`, :pr:`12888`
