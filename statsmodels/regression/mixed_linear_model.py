@@ -159,17 +159,20 @@ import numpy as np
 import pandas as pd
 from scipy import sparse
 from scipy.optimize import minimize
-from scipy.stats.distributions import norm
+from scipy.stats.distributions import norm, t as student_t
 
 from statsmodels._deprecated_names import VERSION_FLAG, deprecated_getattr
 from statsmodels.base._penalties import Penalty
 from statsmodels.base.elastic_net import _match_alpha
 import statsmodels.base.model as base
+from statsmodels.base.model import _constraint_names
 from statsmodels.formula._manager import FormulaManager, _match_constraint_labels
 from statsmodels.formula.formulatools import advance_eval_env, get_matrices_eval_env
+from statsmodels.regression.linear_model import _validate_use_t
+from statsmodels.stats.contrast import ContrastResults, _apply_future_shape
 from statsmodels.tools import data as data_tools
 from statsmodels.tools._decorators import cache_readonly
-from statsmodels.tools._validation import array_like, string_like
+from statsmodels.tools._validation import array_like, bool_like, string_like
 from statsmodels.tools._validation.validation import _check_complex, _to_float
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
@@ -1772,6 +1775,8 @@ class MixedLM(base.LikelihoodModel):
         results.reml = mdf.reml
         results.use_sqrt = mdf.use_sqrt
         results.freepat = mdf.freepat
+        if mdf.use_t:
+            self._set_use_t(results)
         if ceps is not None:
             # The fixed effects set to zero are not counted in aic and bic
             results._fe_nonzero = np.abs(fe_params) > ceps
@@ -2849,6 +2854,7 @@ class MixedLM(base.LikelihoodModel):
         free=None,
         full_output=False,
         method=None,
+        use_t=None,
         **fit_kwargs,
     ):
         """
@@ -2939,6 +2945,17 @@ class MixedLM(base.LikelihoodModel):
             or a list of such names to be tried in sequence.  The
             default is ``["bfgs", "lbfgs", "cg"]``.  "newton" and "ncg"
             are not available.
+        use_t : bool, optional
+            If False, the default, the p-values, confidence intervals, tests
+            and summary of the results use the normal distribution for the
+            fixed effects. If True, they use the t distribution, see Notes.
+            The standard errors are the same.
+
+            .. versionchanged:: 0.16.0
+
+               `use_t` was ignored with a FutureWarning, the normal
+               distribution was always used.
+
         **fit_kwargs
             Additional keyword arguments passed to the optimizer:
             "gtol", "maxiter", "eps", "maxcor", "ftol", "tol", "disp" and
@@ -2956,7 +2973,26 @@ class MixedLM(base.LikelihoodModel):
             .. versionchanged:: 0.16.0
 
                `mle_retvals` and `mle_settings` were added to the results.
+
+        Notes
+        -----
+        With ``use_t=True`` the degrees of freedom of a fixed effect follow
+        the rule of the R package nlme. For a covariate that is constant
+        within every group, the intercept included, they are the number of
+        groups minus the number of such covariates. For a covariate that
+        varies within groups, they are the number of observations minus the
+        number of groups and the number of such covariates. nlme gives the
+        intercept the second number. Fixed effects held fixed by `free` are
+        not counted. `df_resid_inference` of the results has one value for
+        each parameter, infinite for the variance parameters. A test of
+        several fixed effects uses the smallest value of those involved.
+
+        The t distribution is not exact here. The rule was chosen by a
+        simulation of the tests of one fixed effect with 6 to 50 groups. With
+        few groups, the tests of a covariate that also has a random slope
+        still reject too often.
         """
+        use_t = _validate_use_t(use_t)
         _allowed_kwargs = [
             "gtol",
             "maxiter",
@@ -3005,24 +3041,40 @@ class MixedLM(base.LikelihoodModel):
             )._results
             fe_params, converged = self._penalized_fe_params(fe_pen, mdf)
             with self._fit_state(mdf.reml, mdf.cov_pen, mdf.freepat):
-                return self._penalized_results(
+                results = self._penalized_results(
                     mdf, fe_params, mdf.converged and converged
                 )
+        else:
+            # loglike, score and hessian use the settings of the fit only
+            # during the fit
+            with self._fit_state(reml, cov_pen, free):
+                results = self._fit(
+                    start_params,
+                    reml,
+                    niter_sa,
+                    do_cg,
+                    cov_pen,
+                    free,
+                    full_output,
+                    method,
+                    **fit_kwargs,
+                )
 
-        # loglike, score and hessian use the settings of the fit only during
-        # the fit
-        with self._fit_state(reml, cov_pen, free):
-            return self._fit(
-                start_params,
-                reml,
-                niter_sa,
-                do_cg,
-                cov_pen,
-                free,
-                full_output,
-                method,
-                **fit_kwargs,
-            )
+        if use_t:
+            self._set_use_t(results._results)
+        return results
+
+    def _set_use_t(self, results):
+        """Use the t distribution for the fixed effects of `results`"""
+        # the between-within rule, see the Notes of fit
+        between = np.all([np.ptp(ex, axis=0) == 0 for ex in self.exog_li], axis=0)
+        free = self._fe_free(results.freepat)
+        df_between = self.n_groups - np.sum(between & free)
+        df_within = self.nobs - self.n_groups - np.sum(~between & free)
+        df = np.full(len(results.params), np.inf)
+        df[: self.k_fe] = np.where(between, df_between, df_within)
+        results.use_t = True
+        results.df_resid_inference = df
 
     @contextlib.contextmanager
     def _fit_state(self, reml, cov_pen, free):
@@ -3918,7 +3970,39 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         z0 = np.zeros((r_matrix.shape[0], d))
         r_matrix = np.concatenate((r_matrix, z0), axis=1)
         constraints = r_matrix if q_matrix is None else (r_matrix, q_matrix)
-        return super().t_test(constraints, use_t=use_t, future_shape=future_shape)
+        use_t = bool_like(use_t, "use_t", strict=True, optional=True)
+        future_shape = bool_like(
+            future_shape, "future_shape", strict=True, optional=True
+        )
+        use_t = self.use_t if use_t is None else use_t
+        if not use_t or np.ndim(getattr(self, "df_resid_inference", None)) == 0:
+            return super().t_test(constraints, use_t=use_t, future_shape=future_shape)
+
+        # the degrees of freedom differ between the restrictions
+        res = super().t_test(constraints, use_t=False, future_shape=True)
+        df = self._df_restrictions(constraints, "t_test")
+        res = ContrastResults(
+            effect=res.effect,
+            t=res.statistic,
+            sd=res.sd,
+            df_denom=df[0] if len(df) == 1 else df,
+        )
+        if len(df) == 1:
+            res = _apply_future_shape(res, future_shape, "t_test")
+        return res
+
+    def _df_restrictions(self, r_matrix, func):
+        """
+        The degrees of freedom of each restriction of `r_matrix`
+
+        The smallest of the degrees of freedom of the parameters that are
+        part of the restriction.
+        """
+        lc = FormulaManager().get_linear_constraints(
+            r_matrix, _constraint_names(self), func=f"{type(self).__name__}.{func}"
+        )
+        used = lc.constraint_matrix != 0
+        return np.where(used, self.df_resid_inference, np.inf).min(axis=1)
 
     def f_test(self, r_matrix, cov_p=None, invcov=None):
         """
@@ -4034,15 +4118,30 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
            `r_matrix` can have one column per fixed effect.
         """
         r_matrix = self._pad_restrictions(r_matrix, "wald_test")
-        return super().wald_test(
-            r_matrix,
-            cov_p=cov_p,
-            invcov=invcov,
-            use_f=use_f,
-            df_constraints=df_constraints,
-            scalar=scalar,
-            future_shape=future_shape,
+        use_f = self.use_t if use_f is None else use_f
+        kwds = {
+            "cov_p": cov_p,
+            "invcov": invcov,
+            "df_constraints": df_constraints,
+            "scalar": scalar,
+        }
+        if not use_f or np.ndim(getattr(self, "df_resid_inference", None)) == 0:
+            return super().wald_test(
+                r_matrix, use_f=use_f, future_shape=future_shape, **kwds
+            )
+
+        # the degrees of freedom of the denominator depend on the restrictions
+        scalar = bool_like(scalar, "scalar", strict=True)
+        future_shape = bool_like(
+            future_shape, "future_shape", strict=True, optional=True
         )
+        res = super().wald_test(r_matrix, use_f=False, future_shape=True, **kwds)
+        df = self._df_restrictions(r_matrix, "wald_test").min()
+        df_num = res.df_denom
+        res = ContrastResults(F=res.statistic / df_num, df_denom=df, df_num=df_num)
+        if not scalar:
+            res = _apply_future_shape(res, future_shape, "wald_test")
+        return res
 
     def summary(self, yname=None, xname_fe=None, xname_re=None, title=None, alpha=0.05):
         """
@@ -4139,11 +4238,15 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         with np.errstate(divide="ignore", invalid="ignore"):
             sdf[0 : self.k_fe, 2] = sdf[0 : self.k_fe, 0] / sdf[0 : self.k_fe, 1]
 
-        # p-values
-        sdf[0 : self.k_fe, 3] = 2 * norm.cdf(-np.abs(sdf[0 : self.k_fe, 2]))
+        # p-values, from the t distribution if use_t
+        dist = norm
+        if self.use_t:
+            df = getattr(self, "df_resid_inference", self.df_resid)
+            dist = student_t(np.broadcast_to(df, len(self.params))[: self.k_fe])
+        sdf[0 : self.k_fe, 3] = 2 * dist.cdf(-np.abs(sdf[0 : self.k_fe, 2]))
 
         # Confidence intervals
-        qm = -norm.ppf(alpha / 2)
+        qm = -dist.ppf(alpha / 2)
         sdf[0 : self.k_fe, 4] = sdf[0 : self.k_fe, 0] - qm * sdf[0 : self.k_fe, 1]
         sdf[0 : self.k_fe, 5] = sdf[0 : self.k_fe, 0] + qm * sdf[0 : self.k_fe, 1]
         sdf[np.flatnonzero(held), 2:] = np.nan
@@ -4163,11 +4266,12 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         sdf[self.k_fe :, 1] = self.bse_re
 
         sdf = pd.DataFrame(index=param_names, data=sdf)
+        stat = "t" if self.use_t else "z"
         sdf.columns = [
             "Coef.",
             "Std.Err.",
-            "z",
-            "P>|z|",
+            stat,
+            f"P>|{stat}|",
             "[" + str(alpha / 2),
             str(1 - alpha / 2) + "]",
         ]
