@@ -219,7 +219,7 @@ class ContrastResults:
 
                A 1-d array of several `alpha` values gives a
                ``FutureWarning`` and will raise a ``TypeError`` in statsmodels
-               0.18. `summary` and `summary_frame` do not accept it.
+               0.18. `summary` does not accept it.
 
         Returns
         -------
@@ -347,6 +347,12 @@ class ContrastResults:
             Significance level for the confidence intervals. Default is
             alpha = 0.05 which implies a confidence level of 95%.
 
+            .. deprecated:: 0.16.0
+
+               An array with one `alpha` for each of several constraints gives a
+               ``FutureWarning`` and will raise a ``TypeError`` in statsmodels
+               0.18.
+
         Returns
         -------
         DataFrame
@@ -359,6 +365,9 @@ class ContrastResults:
                 xname = self.c_names
             from statsmodels.iolib.summary import summary_params_frame
 
+            if len(self.effect) == 1:
+                # conf_int returns one row for each alpha, the table has one row
+                alpha = float_like(alpha, "alpha")
             summ = summary_params_frame(
                 (
                     self,
@@ -366,7 +375,7 @@ class ContrastResults:
                     self.sd,
                     self.statistic,
                     self.pvalue,
-                    self.conf_int(float_like(alpha, "alpha")),
+                    self.conf_int(alpha),
                 ),
                 xname=xname,
                 use_t=use_t,

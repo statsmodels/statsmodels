@@ -991,8 +991,25 @@ def test_contrast_conf_int_alpha_array_invalid(t_test_res, alpha):
         t_test_res.conf_int(alpha=np.array(alpha))
 
 
-@pytest.mark.parametrize("method", ["summary", "summary_frame"])
-@pytest.mark.parametrize("r_matrix", [np.eye(3), np.eye(3)[:1]])
+def test_contrast_summary_frame_alpha_array_warns(t_test_res):
+    alpha = np.array([0.05, 0.1, 0.2])
+    frames = [t_test_res.summary_frame(alpha=a) for a in alpha]
+    expected = pd.concat([f.iloc[[i]] for i, f in enumerate(frames)])
+    for container in (np.asarray, pd.Series):
+        with pytest.warns(FutureWarning, match="will raise a TypeError") as record:
+            res = t_test_res.summary_frame(alpha=container(alpha))
+        assert record[0].filename == __file__
+        pd.testing.assert_frame_equal(res, expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "method, r_matrix",
+    [
+        ("summary", np.eye(3)),
+        ("summary", np.eye(3)[:1]),
+        ("summary_frame", np.eye(3)[:1]),
+    ],
+)
 def test_contrast_summary_alpha_array_raises(t_test_res, method, r_matrix):
     # the table has one pair of limits for each constraint
     res = smc.ContrastResults(
