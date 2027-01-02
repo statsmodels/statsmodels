@@ -4276,6 +4276,56 @@ def test_invalid_scale_string_raises():
         mod.fit(scale="not-a-scale")
 
 
+def _fit_options_model():
+    rng = np.random.default_rng(20270102)
+    exog = sm.add_constant(rng.standard_normal((50, 2)))
+    endog = rng.gamma(2.0, np.exp(exog @ [0.5, 0.2, -0.3]) / 2.0)
+    return GLM(endog, exog, family=sm.families.Gamma(sm.families.links.Log()))
+
+
+@pytest.mark.parametrize(
+    "kwargs", [{"tol_criteria": "params"}, {"gtol": 1e-10}, {"optim_hesian": "eim"}]
+)
+def test_irls_unknown_keyword_warns(kwargs):
+    # IRLS ignored a keyword that it does not know
+    mod = _fit_options_model()
+    expected = mod.fit().params
+    name = next(iter(kwargs))
+    with pytest.warns(FutureWarning, match=f"will raise a TypeError.*'{name}'"):
+        res = mod.fit(**kwargs)
+    assert_allclose(res.params, expected, rtol=1e-12)
+
+
+def test_irls_known_keywords_do_not_warn():
+    mod = _fit_options_model()
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        mod.fit(
+            atol=1e-10, rtol=0, tol_criterion="params", wls_method="pinv",
+            attach_wls=True, step_halving=True, optim_hessian="eim",
+        )
+        # the optimizer options that the starting IRLS iterations receive
+        mod.fit(method="bfgs", gtol=1e-8, disp=False)
+        mod.fit(method="newton", optim_hessian=None, disp=False)
+
+
+@pytest.mark.parametrize("method", ["IRLS", "newton"])
+def test_invalid_optim_hessian_raises(method):
+    with pytest.raises(ValueError, match="optim_hessian"):
+        _fit_options_model().fit(method=method, optim_hessian="expected")
+
+
+def test_optim_hessian_ignores_case():
+    # "EIM" was ignored, the bread of the robust covariance was the observed
+    # information, which differs for the log link of Gamma
+    mod = _fit_options_model()
+    kwds = {"method": "newton", "cov_type": "HC0", "disp": False}
+    res_eim = mod.fit(optim_hessian="eim", **kwds)
+    res_upper = mod.fit(optim_hessian="EIM", **kwds)
+    assert_allclose(res_upper.bse, res_eim.bse, rtol=1e-12)
+    assert not np.allclose(mod.fit(**kwds).bse, res_eim.bse, rtol=1e-3)
+
+
 def test_predict_invalid_which_raises():
     data = longley.load()
     mod = GLM(data.endog, data.exog, family=sm.families.Gaussian())

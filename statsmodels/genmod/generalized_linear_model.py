@@ -1858,6 +1858,11 @@ class GLM(base.LikelihoodModel):
             observed Hessian is used in fitting. 'eim' is the expected Hessian.
             This may provide more stable fits, but adds assumption that the
             Hessian is correctly specified.
+
+            .. versionchanged:: 0.16.0
+
+               Another value raises a ``ValueError``. It was ignored, so that
+               the observed Hessian was used.
         step_halving : {True, False, "finite"}, optional
             (available with ``method="newton"``) What is done with a step of
             Newton's method that gives a log-likelihood that is not finite or
@@ -1872,6 +1877,15 @@ class GLM(base.LikelihoodModel):
             `LikelihoodModel.fit`.
 
             .. versionadded:: 0.16.0
+        **kwargs
+            The options above. IRLS ignores other keyword arguments, the other
+            methods raise a ``TypeError`` for them.
+
+            .. deprecated:: 0.16.0
+
+               With IRLS, other keyword arguments raise a ``FutureWarning``.
+               They will raise a ``TypeError`` after statsmodels 0.18 is
+               released.
 
         Returns
         -------
@@ -1932,8 +1946,29 @@ class GLM(base.LikelihoodModel):
         start_params = base._match_params(
             self, start_params, f"{type(self).__name__}.fit"
         )
+        optim_hessian = kwargs.pop("optim_hessian", None)
+        if optim_hessian is not None:
+            optim_hessian = string_like(
+                optim_hessian, "optim_hessian", options=("oim", "eim")
+            )
 
         if method.lower() == "irls":
+            # step_halving is an option of the other methods that IRLS, which
+            # always halves a step, does not use
+            irls_options = {
+                "atol", "rtol", "tol_criterion", "wls_method", "attach_wls",
+                "step_halving",
+            }
+            unknown = sorted(set(kwargs) - irls_options)
+            if unknown:
+                names = ", ".join(repr(name) for name in unknown)
+                warnings.warn(
+                    "Unknown keyword arguments passed to fit are deprecated and "
+                    "will raise a TypeError after statsmodels 0.18 is released: "
+                    f"{names}.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
             if cov_type.lower() == "eim":
                 cov_type = "nonrobust"
             return self._fit_irls(
@@ -1947,9 +1982,7 @@ class GLM(base.LikelihoodModel):
                 **kwargs,
             )
         else:
-            self._optim_hessian = kwargs.get("optim_hessian")
-            if self._optim_hessian is not None:
-                del kwargs["optim_hessian"]
+            self._optim_hessian = optim_hessian
             self._tmp_like_exog = np.empty_like(self.exog, dtype=float)
             fit_ = self._fit_gradient(
                 start_params=start_params,

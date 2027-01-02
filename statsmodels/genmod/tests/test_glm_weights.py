@@ -770,7 +770,7 @@ class TestTweedieRepeatedvsAverage(CheckWeight):
         link = sm.families.links.Log
         endog = gen_endog(lin_pred, family, link)
         mod1 = sm.GLM(endog, exog, family=family(link=link(), var_power=1.5))
-        cls.res1 = mod1.fit(rtol=1e-10, atol=0, tol_criterion="params", scaletype="x2")
+        cls.res1 = mod1.fit(rtol=1e-10, atol=0, tol_criterion="params")
 
         agg = pd.DataFrame(exog)
         agg["endog"] = endog
@@ -805,7 +805,7 @@ class TestBinomial0RepeatedvsAverage(CheckWeight):
         link = sm.families.links.Logit
         endog = gen_endog(lin_pred, family, link, binom_version=0)
         mod1 = sm.GLM(endog, exog, family=family(link=link()))
-        cls.res1 = mod1.fit(rtol=1e-10, atol=0, tol_criterion="params", scaletype="x2")
+        cls.res1 = mod1.fit(rtol=1e-10, atol=0, tol_criterion="params")
 
         agg = pd.DataFrame(exog)
         agg["endog"] = endog
