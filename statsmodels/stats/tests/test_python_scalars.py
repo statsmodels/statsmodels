@@ -94,7 +94,7 @@ FUNCTIONS = {
     "proportion_effectsize": lambda: proportion.proportion_effectsize(0.3, 0.5),
     "binom_test": lambda: proportion.binom_test(5, 20),
     "power_ztost_prop": lambda: proportion.power_ztost_prop(
-        0.1, 0.9, 40, 0.5, nested_limits=True
+        0.1, 0.9, 40, 0.5, continuity=1, nested_limits=True
     ),
     "test_proportions_2indep": lambda: proportion.test_proportions_2indep(5, 20, 9, 25),
     "tost_proportions_2indep": lambda: proportion.tost_proportions_2indep(

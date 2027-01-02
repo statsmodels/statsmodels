@@ -1177,6 +1177,7 @@ SCALAR_CALLS = {
             p_alt=0.3,
             alpha=0.05,
             variance_prop=0.3,
+            continuity=1,
             nested_limits=False,
         ),
         ["low", "upp", "nobs", "p_alt", "alpha", "variance_prop"],

@@ -1015,6 +1015,53 @@ def test_power_ztost_prop_continuity(continuity):
     assert_allclose(res[1], (k_low, k_upp, z_low, z_upp), rtol=1e-12)
 
 
+def test_power_ztost_prop_continuity_default():
+    # the default for limits that are rounded to counts changes from 0 to 1
+    args = (0.4, 0.6, np.array([100, 160, 200]), 0.5)
+    with pytest.warns(FutureWarning, match="default of continuity will change"):
+        res = smprop.power_ztost_prop(*args, nested_limits=False)
+    expected = smprop.power_ztost_prop(*args, continuity=0, nested_limits=False)
+    assert_allclose(res[0], expected[0], rtol=1e-12)
+    assert_allclose(res[1], expected[1], rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "kwds",
+    [
+        {"continuity": 0},
+        {"continuity": 1},
+        {"continuity": (1, 0)},
+        {"discrete": False},
+        {"dist": "binom"},
+    ],
+)
+def test_power_ztost_prop_continuity_no_warning(kwds):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = smprop.power_ztost_prop(0.4, 0.6, 100, 0.5, nested_limits=False, **kwds)
+    if "continuity" not in kwds:
+        # the default has no correction if the limits are not rounded
+        expected = smprop.power_ztost_prop(
+            0.4, 0.6, 100, 0.5, continuity=0, nested_limits=False, **kwds
+        )
+        assert_allclose(res[0], expected[0], rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "low, upp, p_alt, atol", [(0.4, 0.6, 0.5, 5e-4), (0.2, 0.4, 0.3, 5e-3)]
+)
+def test_power_ztost_prop_continuity_exact(low, upp, p_alt, atol):
+    # the continuity correction is close to the exact power, and closer than
+    # the power without a correction and without rounding
+    nobs = np.arange(120, 401, 20)
+    exact = smprop.power_ztost_prop(low, upp, nobs, p_alt, dist="binom")[0]
+    corrected = smprop.power_ztost_prop(low, upp, nobs, p_alt, continuity=1)[0]
+    assert_allclose(corrected, exact, rtol=0, atol=atol)
+    for kwds in ({"continuity": 0}, {"discrete": False}):
+        power = smprop.power_ztost_prop(low, upp, nobs, p_alt, **kwds)[0]
+        assert np.max(np.abs(power - exact)) > 2 * atol
+
+
 def _ztost_prop_closed_form(low, upp, nobs, p_alt, alpha):
     # closed form of the TOST rejection region, its z-values and the power
     crit_z = stats.norm.isf(alpha)
@@ -3927,16 +3974,17 @@ def test_binom_tost_helpers_invalid_inputs_raises():
 )
 def test_binom_tost_helpers_nobs_raises(func, args):
     # nobs <= 0 gave a "power" of -1 or nan without an error
-    extra = (0.5,) if func is smprop.power_ztost_prop else ()
+    is_ztost = func is smprop.power_ztost_prop
+    kwds = {"p_alt": 0.5, "continuity": 1} if is_ztost else {}
     bad = [-5, np.nan, [100, -5]]
     if func is not smprop.binom_tost_reject_interval:
         # the power without data used to be -1 or an error
         bad.append(0)
     for nobs in bad:
         with pytest.raises(ValueError, match="nobs must be positive"):
-            func(*args, nobs, *extra)
+            func(*args, nobs, **kwds)
     # arrays of nobs keep working
-    res = func(*args, np.array([100, 200]), *extra)
+    res = func(*args, np.array([100, 200]), **kwds)
     assert np.shape(res[0] if isinstance(res, tuple) else res)[0] == 2
 
 
@@ -4171,7 +4219,7 @@ FIXED_SITES = {
         {"low": LOW, "upp": UPP, "nobs": NOBS, "p_alt": [0.25, 0.3, 0.35, 0.2]},
     ),
     "power_ztost_prop": (
-        _partial(smprop.power_ztost_prop, nested_limits=False),
+        _partial(smprop.power_ztost_prop, continuity=1, nested_limits=False),
         {
             "low": LOW,
             "upp": UPP,
