@@ -11,9 +11,10 @@ from pandas.testing import assert_frame_equal
 import pytest
 from scipy import linalg, special, stats
 
+from statsmodels import option_context
 from statsmodels.datasets import danish_data
 import statsmodels.datasets.interest_inflation.data as e6
-from statsmodels.tools.sm_exceptions import MissingDataError
+from statsmodels.tools.sm_exceptions import LabelMatchingWarning, MissingDataError
 from statsmodels.tools.testing import assert_equal
 from statsmodels.tsa.vector_ar.hypothesis_test_results import (
     CausalityTestResults,
@@ -2475,6 +2476,68 @@ def test_vecm_exog_forms(form):
     fcst = res.predict(3, exog_fc=exog_fc)
     assert_allclose(fcst, expected.predict(3, exog_fc=exog_fc), rtol=1e-10)
     assert len(res.summary().tables) == 4 + 4 + 1
+
+
+def _labelled_vecm_data():
+    rng = np.random.default_rng(60133)
+    index = pd.date_range("2000-01-01", periods=63, freq="MS")
+    y = pd.DataFrame(
+        np.cumsum(rng.standard_normal((63, 2)), axis=0),
+        index=index,
+        columns=["y1", "y2"],
+    )
+    coint = pd.DataFrame(
+        np.cumsum(rng.standard_normal((63, 2)), axis=0),
+        index=index,
+        columns=["c1", "c2"],
+    )
+    outside = pd.DataFrame(
+        rng.standard_normal((63, 2)), index=index, columns=["x1", "x2"]
+    )
+    # 60 observations, 3 later periods
+    return y[:60], outside[:60], coint[:60], outside[60:], coint[60:]
+
+
+@pytest.mark.parametrize("missing", ["none", "drop"])
+def test_vecm_exog_coint_matched_by_label(missing):
+    # the rows of exog_coint were paired by position, whatever their labels
+    y, x, coint, _, _ = _labelled_vecm_data()
+    expected = VECM(y, exog_coint=coint, deterministic="co", missing=missing)
+    expected = expected.fit()
+    with option_context("future.match_labels", True):
+        res = VECM(y, exog_coint=coint[::-1], deterministic="co", missing=missing)
+        res = res.fit()
+        selected = select_order(y, 2, exog=x[::-1], exog_coint=coint[::-1])
+    assert_allclose(res.llf, expected.llf, rtol=1e-12)
+    assert_allclose(res.exog_coint_coefs, expected.exog_coint_coefs, rtol=1e-10)
+    by_position = select_order(y, 2, exog=x.to_numpy(), exog_coint=coint.to_numpy())
+    assert_allclose(selected.ics["aic"], by_position.ics["aic"], rtol=1e-12)
+    # until 0.18 the default is to pair by position, with a warning
+    with pytest.warns(LabelMatchingWarning, match="exog_coint"):
+        res = VECM(y, exog_coint=coint[::-1], deterministic="co", missing=missing)
+    position = VECM(
+        y, exog_coint=coint.to_numpy()[::-1], deterministic="co", missing=missing
+    )
+    assert_allclose(res.fit().llf, position.fit().llf, rtol=1e-12)
+    with pytest.warns(LabelMatchingWarning, match="select_order"):
+        select_order(y, 2, exog_coint=coint[::-1])
+
+
+def test_vecm_predict_matched_by_label():
+    # the columns and rows of exog_fc and exog_coint_fc were used by position
+    y, x, coint, x_fc, coint_fc = _labelled_vecm_data()
+    res = VECM(y, exog=x, exog_coint=coint, deterministic="co").fit()
+    expected = res.predict(
+        3, exog_fc=x_fc.to_numpy(), exog_coint_fc=coint_fc.to_numpy()[:2]
+    )
+    x_other, coint_other = x_fc.iloc[::-1, ::-1], coint_fc[:2].iloc[::-1, ::-1]
+    with option_context("future.match_labels", True):
+        fcst = res.predict(3, exog_fc=x_other, exog_coint_fc=coint_other)
+    assert_allclose(fcst, expected, rtol=1e-12)
+    with pytest.warns(LabelMatchingWarning, match="exog_fc"):
+        res.predict(3, exog_fc=x_other, exog_coint_fc=coint_fc[:2])
+    with pytest.warns(LabelMatchingWarning, match="exog_coint_fc"):
+        res.predict(3, exog_fc=x_fc, exog_coint_fc=coint_other)
 
 
 @pytest.mark.parametrize("first_season", [1, 2, 3, 5, -1])

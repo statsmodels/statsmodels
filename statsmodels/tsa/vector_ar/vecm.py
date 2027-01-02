@@ -15,6 +15,7 @@ from statsmodels.iolib.table import SimpleTable
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._lstsq import default_rcond
 from statsmodels.tools._validation import array_like, int_like, is_int_like, string_like
+from statsmodels.tools._validation.labels import _match_to_first, match_by_labels
 from statsmodels.tools._validation.validation import _to_float
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
@@ -74,6 +75,15 @@ def select_order(
     ----------
     data : array_like (nobs_tot x neqs)
         The observed data.
+
+        .. deprecated:: 0.16.0
+
+           A Series or DataFrame `exog` or `exog_coint` is paired with the
+           rows of `data` by position, with a ``LabelMatchingWarning`` where
+           matching by label would change the result. After statsmodels 0.18
+           is released, their index is matched to that of `data`, as it is now
+           with the option ``future.match_labels`` (see
+           :ref:`labelled_inputs`).
     maxlags : int
         All orders until maxlag will be compared according to the information
         criteria listed in the Results-section of this docstring.
@@ -114,6 +124,13 @@ def select_order(
     collinear ``exog`` or ``exog_coint``.
     """
     ic = defaultdict(list)
+    exog, exog_coint = _match_to_first(
+        data,
+        exog,
+        exog_coint,
+        names=["data", "exog", "exog_coint"],
+        func="select_order",
+    ).arrays
     deterministic = string_like(deterministic, "deterministic")
     if deterministic not in _DETERMINISTIC_OPTIONS:
         documented = [v for v in _DETERMINISTIC_OPTIONS if v not in ("", "nc")]
@@ -1133,6 +1150,15 @@ class VECM(tsbase.TimeSeriesModel):
     ----------
     endog : array_like (nobs_tot x neqs)
         2-d endogenous response variable.
+
+        .. deprecated:: 0.16.0
+
+           A Series or DataFrame `exog_coint` is paired with the rows of
+           `endog` by position, with a ``LabelMatchingWarning`` where matching
+           by label would change the result. After statsmodels 0.18 is
+           released, its index is matched to that of `endog`, as it is now
+           with the option ``future.match_labels`` (see
+           :ref:`labelled_inputs`).
     exog : array_like (nobs_tot x #det_terms), optional
         Deterministic terms outside the cointegration relation. A 1-d array
         is a single term.
@@ -1257,6 +1283,10 @@ class VECM(tsbase.TimeSeriesModel):
         seasons=0,
         first_season=0,
     ):
+        (exog_coint,) = _match_to_first(
+            endog, exog_coint, names=["endog", "exog_coint"], func="VECM"
+        ).arrays
+        self._exog_coint_names = getattr(exog_coint, "columns", None)
         exog_coint = _to_float(exog_coint)
         if exog_coint is not None and missing in ("drop", "raise"):
             endog, exog, exog_coint = _handle_missing_rows(
@@ -2307,6 +2337,34 @@ class VECMResults:
         """
         return orth_ma_rep(self, maxn, P)
 
+    def _match_forecast_terms(self, steps, exog_fc, exog_coint_fc):
+        """
+        Match the labels of the future deterministic terms of predict
+
+        The rows of a DataFrame are matched to the forecast index and its
+        columns to the columns of the terms in the sample.
+        """
+        model = self.model
+        if model is None:
+            return exog_fc, exog_coint_fc
+        if self.exog is not None:
+            exog_fc = model._match_new_exog(
+                exog_fc, steps, "exog_fc", self.exog.shape[1]
+            )
+        names = getattr(model, "_exog_coint_names", None)
+        if names is not None and np.shape(exog_coint_fc)[1:] == (len(names),):
+            exog_coint_fc = match_by_labels(
+                exog_coint_fc,
+                names=["exog_coint_fc"],
+                reference=names,
+                reference_name="the columns of exog_coint",
+                axis=1,
+            ).arrays[0]
+        exog_coint_fc = model._match_new_exog(
+            exog_coint_fc, steps - 1, "exog_coint_fc"
+        )
+        return exog_fc, exog_coint_fc
+
     def predict(self, steps=5, alpha=None, exog_fc=None, exog_coint_fc=None):
         """
         Calculate future values of the time series.
@@ -2335,6 +2393,15 @@ class VECMResults:
             ``steps - 1`` rows will be considered. A 1-d array is a single
             term.
 
+            .. deprecated:: 0.16.0
+
+               A Series or DataFrame `exog_fc` or `exog_coint_fc` is paired
+               with the forecast periods and the terms by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the result. After statsmodels 0.18 is released, the rows and
+               columns are matched by label, as they are now with the option
+               ``future.match_labels`` (see :ref:`labelled_inputs`).
+
         Returns
         -------
         forecast : ndarray (steps x neqs) or ForecastInterval
@@ -2347,6 +2414,9 @@ class VECMResults:
             with the point forecast and the lower and upper bounds, each an
             ndarray (steps x neqs).
         """
+        exog_fc, exog_coint_fc = self._match_forecast_terms(
+            steps, exog_fc, exog_coint_fc
+        )
         exog_fc = array_like(exog_fc, "exog_fc", dtype=np.floating, optional=True)
         exog_coint_fc = array_like(
             exog_coint_fc, "exog_coint_fc", dtype=np.floating, optional=True
