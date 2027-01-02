@@ -581,12 +581,14 @@ class ThetaModelResults:
         method = (
             "Multiplicative" if model.method.startswith("mul") else "Additive"
         )
+        # Nothing is removed if the test finds no seasonality
+        deseasonalized = self._seasonal.size > 0
         top_right = [
             ("No. Observations:", [str(self._nobs)]),
-            ("Deseasonalized:", [str(model.deseasonalize)]),
+            ("Deseasonalized:", [str(deseasonalized)]),
         ]
 
-        if model.deseasonalize:
+        if deseasonalized:
             top_right.extend(
                 [
                     ("Deseas. Method:", [method]),
