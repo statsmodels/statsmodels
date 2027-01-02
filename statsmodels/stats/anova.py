@@ -978,6 +978,12 @@ class AnovaRM:
        The Anova table includes the factors whose name contains the name of the
        ``subject`` column. They were left out before.
 
+    .. versionchanged:: 0.16.0
+
+       `fit` raises ValueError if a subject has no observation in one of the
+       cells and the cells have equal counts. It returned a table with wrong F
+       statistics and degrees of freedom before.
+
     References
     ----------
     .. [1] Rutherford, Andrew. Anova and ANCOVA: a GLM approach. John Wiley & Sons, 2011.
@@ -1098,6 +1104,15 @@ class AnovaRM:
         results = model.fit()
         if model.rank < x.shape[1]:
             raise ValueError("Independent variables are collinear.")
+        # Equal cell counts do not imply that the cells have the same subjects,
+        # and the sums of squares below assume orthogonal terms. The rows are
+        # unique by subject and cell.
+        n_cells = np.prod([len(self.data[wi].unique()) for wi in self.within])
+        if len(y) != n_cells * len(self.data[self.subject].unique()):
+            raise ValueError(
+                "Data is unbalanced. Every subject needs one observation in "
+                "each combination of the within-subject factors."
+            )
         for i in term_exclude:
             term_slices.pop(i)
         for key in term_slices:

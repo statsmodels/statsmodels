@@ -113,6 +113,27 @@ def test_repeated_measures_missing_cell():
         AnovaRM(sub, "DV", "id", within=["A", "B"])
 
 
+@pytest.mark.parametrize("aggregate_func", [None, "mean"])
+def test_repeated_measures_incomplete_subjects(aggregate_func):
+    # Subject 1 has no observation at level b and subject 2 none at level a,
+    # so both levels have 5 observations of 6 subjects
+    df = pd.DataFrame(
+        {
+            "id": [1, 2, 3, 3, 4, 4, 5, 5, 6, 6],
+            "A": ["a", "b"] * 5,
+            "DV": [4.1, -3.34, 1.48, 1.9, -1.98, -1.37, -2.41, -0.75, -0.16, 0.11],
+        }
+    )
+    model = AnovaRM(df, "DV", "id", within=["A"], aggregate_func=aggregate_func)
+    with pytest.raises(ValueError, match="Every subject needs one observation"):
+        model.fit()
+    # without the two incomplete subjects the F statistic is the squared
+    # statistic of the paired t test, 5.537839 in R t.test(..., paired=TRUE)
+    table = AnovaRM(df.iloc[2:], "DV", "id", within=["A"]).fit().anova_table
+    assert table.loc["A", "F Value"] == pytest.approx(5.537839, rel=1e-6)
+    assert table.loc["A", "Den DF"] == pytest.approx(3)
+
+
 def test_repeated_measures_between_subject_factor_collinear():
     # Each subject is observed at only one level of A, so A is a between
     # subject factor and the subject dummies span its column. The design has
