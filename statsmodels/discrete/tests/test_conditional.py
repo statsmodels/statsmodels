@@ -1,3 +1,4 @@
+import io
 from itertools import combinations, permutations
 
 import numpy as np
@@ -15,6 +16,7 @@ from statsmodels.discrete.conditional_models import (
 from statsmodels.discrete.discrete_model import Logit
 from statsmodels.genmod import families
 from statsmodels.genmod.generalized_linear_model import GLM
+from statsmodels.iolib.smpickle import load_pickle
 from statsmodels.iolib.summary import Summary
 from statsmodels.tools.numdiff import approx_fprime
 from statsmodels.tools.sm_exceptions import ModelWarning
@@ -110,6 +112,25 @@ def test_conditional_fit_fargs(conditional_model, monkeypatch):
     assert_allclose(result.params, reference.params + shift, atol=1e-10)
     assert result.mle_settings["fargs"] == (shift,)
     assert result.normalized_cov_params is None
+
+
+def test_conditional_pickle(conditional_model):
+    # the model kept the values of each group as iterators, which cannot be
+    # pickled
+    start_params = _conditional_start_params(conditional_model)
+    result = conditional_model.fit(start_params=start_params)
+    stream = io.BytesIO()
+    result.save(stream)
+    stream.seek(0)
+    loaded = load_pickle(stream)
+
+    assert_allclose(loaded.params, result.params, rtol=1e-15)
+    assert_allclose(loaded.bse, result.bse, rtol=1e-15)
+    assert_allclose(
+        loaded.model.loglike(start_params),
+        conditional_model.loglike(start_params),
+        rtol=1e-15,
+    )
 
 
 def test_conditional_fit_warn_convergence(conditional_model, recwarn):

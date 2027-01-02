@@ -132,7 +132,8 @@ class _ConditionalModel(base.LikelihoodModel):
         self.nobs = 0
         drops = [0, 0]
         for _, ix in row_ix.items():
-            y = endog[ix].flat
+            # not endog[ix].flat, an iterator cannot be pickled
+            y = np.ravel(endog[ix])
             if self._drop_group(y):
                 drops[0] += 1
                 drops[1] += len(y)
