@@ -232,7 +232,8 @@ def get_prediction(self, exog=None, transform=True, weights=None,
     weights : array_like, optional
         Weights interpreted as in WLS, used for the variance of the predicted
         residual, ``scale / weights``: a scalar or one weight per row of
-        `exog`. If exog is None, the default is the weights of the model:
+        `exog`. If exog is given, the default is 1 for every row. If exog is
+        None, the default is the weights of the model:
         ``weights`` for WLS, ``1 / sigma`` for GLS with a scalar or 1-d
         `sigma` and ``1 / diag(sigma)`` for GLS with a 2-d `sigma`.
 
