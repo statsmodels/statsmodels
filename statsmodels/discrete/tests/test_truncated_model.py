@@ -2185,6 +2185,22 @@ def test_predict_array_exposure(model_class, which, count_data_exposure):
     assert_allclose(mod_exposure.predict(params, which=which, **kwds), expected)
 
 
+@pytest.mark.parametrize("zerodist", ["poisson", "negbin"])
+@pytest.mark.parametrize("dist", ["poisson", "negbin"])
+def test_hurdle_fittedvalues(dist, zerodist):
+    # the coefficients of the zero model were used
+    rng = np.random.default_rng(71356)
+    exog = add_constant(rng.standard_normal((300, 2)))
+    mean = np.exp(exog @ [1.0, 0.4, -0.3])
+    endog = rng.poisson(mean * rng.gamma(2.0, 0.5, size=300))
+    endog[rng.random(300) < 0.3] = 0
+    model = HurdleCountModel(endog, exog, dist=dist, zerodist=zerodist)
+    res = model.fit(method="bfgs", maxiter=5000, disp=False)
+    expected = exog @ res.results_count.params[:3]
+    assert_allclose(res.fittedvalues, expected, rtol=1e-13)
+    assert_allclose(res.fittedvalues, res.predict(which="linear"), rtol=1e-12)
+
+
 def test_hurdle_formula_term_tests_use_count_params():
     # The parameters start with the zero model's, the term slices of the
     # formula start at the first column of the count model's exog.

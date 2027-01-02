@@ -995,6 +995,36 @@ def test_zi_loglike_score_hessian(model_class, p, inflation):
     assert_allclose(hess, hess_num, rtol=1e-4, atol=1e-5 * np.abs(hess_num).max())
 
 
+@pytest.mark.parametrize("use_exog_infl", [False, True])
+@pytest.mark.parametrize(
+    "model_class",
+    [
+        sm.ZeroInflatedPoisson,
+        sm.ZeroInflatedNegativeBinomialP,
+        sm.ZeroInflatedGeneralizedPoisson,
+    ],
+)
+def test_zi_fittedvalues(model_class, use_exog_infl):
+    # the coefficients of the inflation model were used
+    rng = np.random.default_rng(71355)
+    exog = sm.add_constant(rng.standard_normal((200, 2)))
+    exog_infl = exog[:, :2] if use_exog_infl else None
+    endog = rng.poisson(np.exp(exog @ [1.0, 0.4, -0.3]))
+    endog[rng.random(200) < 0.3] = 0
+    exposure = rng.uniform(0.5, 2, size=200)
+    model = model_class(endog, exog, exog_infl=exog_infl, exposure=exposure)
+    res = model.fit(method="bfgs", maxiter=5000, disp=False)
+    k_inflate = 2 if use_exog_infl else 1
+    expected = exog @ res.params[k_inflate : k_inflate + 3]
+    assert_allclose(res.fittedvalues, expected, rtol=1e-13)
+    # the linear predictor of predict includes the exposure
+    assert_allclose(
+        res.fittedvalues,
+        res.predict(which="linear") - np.log(exposure),
+        rtol=1e-12,
+    )
+
+
 @pytest.mark.parametrize("inflation", ["logit", "probit"])
 @pytest.mark.parametrize("model_class, p", _ZI_MODELS)
 def test_zi_predict_definitions(model_class, p, inflation):
