@@ -5,6 +5,7 @@ Author: Chad Fulton
 License: Simplified-BSD
 """
 from pathlib import Path
+import pickle
 
 import numpy as np
 from numpy.testing import assert_allclose, assert_equal
@@ -12,11 +13,14 @@ import pandas as pd
 import pytest
 from scipy.stats import norm
 
-from statsmodels.datasets import macrodata
+from statsmodels.datasets import longley, macrodata
 from statsmodels.genmod.api import GLM
 from statsmodels.iolib.summary import Summary
 from statsmodels.regression.linear_model import OLS
 from statsmodels.regression.recursive_ls import RecursiveLS
+from statsmodels.regression.tests.results.results_regression import (
+    Longley as LongleyResults,
+)
 from statsmodels.stats.diagnostic import recursive_olsresiduals
 from statsmodels.tools import add_constant
 from statsmodels.tools.eval_measures import aic, bic
@@ -1560,6 +1564,181 @@ def test_rsquared_zero_endog(exog):
     assert res.ssr == 0
     with np.errstate(divide="ignore", invalid="ignore"):
         assert np.isnan(res.rsquared)
+
+
+def test_large_units_nist_longley():
+    # Certified values of the NIST StRD Longley problem. The regressors
+    # range from 100 to 500000 next to the constant, and the estimates were
+    # NaN
+    data = longley.load_pandas()
+    exog = add_constant(data.exog, prepend=False)
+    mod = RecursiveLS(data.endog, exog)
+    res = mod.fit()
+    nist = LongleyResults()
+
+    assert_allclose(res.params, nist.params, rtol=1e-9)
+    assert_allclose(res.bse, nist.bse, rtol=1e-9)
+    assert_allclose(res.scale, nist.scale, rtol=1e-9)
+    assert_allclose(res.ssr, nist.ssr, rtol=1e-9)
+    assert_equal(res.nobs_diffuse, exog.shape[1])
+    assert_allclose(mod.loglike([]), res.llf)
+    assert_allclose(mod.loglikeobs([]).sum(), res.llf)
+
+
+def _macro_large_units():
+    data = macrodata.load_pandas().data
+    exog = add_constant(data[["realgdp", "realdpi", "tbilrate"]])
+    return data["realcons"], exog
+
+
+def test_large_units_r():
+    # R 4.6.2: lm(realcons ~ realgdp + realdpi + tbilrate) and
+    # strucchange::recresid (1.6.0). The estimates differed from OLS by up to
+    # 2.8%
+    endog, exog = _macro_large_units()
+    res = RecursiveLS(endog, exog).fit()
+
+    params = [-173.800367729926421, 0.360472380999185, 0.470063074665790,
+              -18.869166201794712]
+    bse = [16.9017685483870821, 0.0305733682963809, 0.0404899377865762,
+           1.6216880419020514]
+    assert_allclose(res.params, params, rtol=1e-9)
+    assert_allclose(res.bse, bse, rtol=1e-9)
+    assert_allclose(res.scale, 3795.47702604208, rtol=1e-9)
+    # The diffuse loglikelihood is the restricted one of lm,
+    # logLik(fit, REML=TRUE), less k/2 log(2 pi)
+    llf = -1126.7636222695 - 4 / 2 * np.log(2 * np.pi)
+    assert_allclose(res.llf, llf, rtol=1e-11)
+    recresid = [4.20944607491108, 15.84199817712640, -2.05147747505054,
+                -47.64190548821418, 31.32154895385952]
+    assert_allclose(res.resid_recursive[[4, 5, 6, 103, 202]], recresid,
+                    rtol=1e-9)
+    # lm on the first 50 observations
+    params_50 = [87.569779094367689, 0.157316360244853, 0.616947512352598,
+                 10.021466079895589]
+    assert_allclose(res.recursive_coefficients.filtered[:, 49], params_50,
+                    rtol=1e-9)
+
+
+@pytest.mark.parametrize("column, factor", [(1, 1e9), (3, 1e-9), (2, 1e6)])
+def test_large_units_invariance(column, factor):
+    endog, exog = _macro_large_units()
+    units = np.ones(exog.shape[1])
+    units[column] = factor
+    res = RecursiveLS(endog, exog).fit()
+    res_units = RecursiveLS(endog, exog * units).fit()
+
+    d = res.nobs_diffuse
+    assert_allclose(res_units.params * units, res.params, rtol=1e-9)
+    assert_allclose(res_units.bse * units, res.bse, rtol=1e-9)
+    assert_allclose(res_units.cusum, res.cusum, rtol=1e-8)
+    assert_allclose(res_units.cusum_squares, res.cusum_squares, rtol=1e-9)
+    assert_allclose(res_units.llf_recursive, res.llf_recursive, rtol=1e-10)
+    assert_allclose(res_units.llf, res.llf - np.log(factor), rtol=1e-10)
+    for name in ["filtered", "smoothed"]:
+        value = getattr(res_units.recursive_coefficients, name)
+        expected = getattr(res.recursive_coefficients, name)
+        assert_allclose(value[:, d:] * units[:, None], expected[:, d:],
+                        rtol=1e-8)
+        value = getattr(res_units.recursive_coefficients, name + "_cov")
+        expected = getattr(res.recursive_coefficients, name + "_cov")
+        assert_allclose(value[..., d:] * np.outer(units, units)[..., None],
+                        expected[..., d:], rtol=1e-8)
+
+
+def test_large_units_expanding_ols():
+    # The filtered estimates are those of OLS on the expanding sample, also
+    # for a year and quarter that identify the coefficients only after the
+    # fifth observation
+    data = macrodata.load_pandas().data
+    exog = add_constant(data[["year", "quarter", "realgdp"]])
+    endog = data["realcons"]
+    res = RecursiveLS(endog, exog).fit()
+    for nobs in [6, 10, 50, len(endog)]:
+        res_ols = OLS(endog[:nobs], exog[:nobs]).fit()
+        coef = res.recursive_coefficients.filtered[:, nobs - 1]
+        cov = res.recursive_coefficients.filtered_cov[..., nobs - 1]
+        assert_allclose(coef, res_ols.params, rtol=1e-7)
+        assert_allclose(cov / res.scale, res_ols.normalized_cov_params,
+                        rtol=1e-7)
+    assert_allclose(res.params, res_ols.params, rtol=1e-9)
+    assert_allclose(res.fittedvalues[5:], np.sum(
+        res.predicted_state[:, 5:-1].T * exog.values[5:], axis=1
+    ))
+
+
+def test_large_units_forecast_extend_apply():
+    endog, exog = _macro_large_units()
+    res = RecursiveLS(endog, exog).fit()
+    first = RecursiveLS(endog[:-5], exog[:-5]).fit()
+
+    res_ols = OLS(endog[:-5], exog[:-5]).fit()
+    assert_allclose(first.forecast(5, exog=exog.values[-5:]),
+                    res_ols.predict(exog.values[-5:]), rtol=1e-9)
+
+    for name in ["append", "apply"]:
+        if name == "apply":
+            new = first.apply(endog, exog=exog)
+        else:
+            new = first.append(endog[-5:], exog=exog[-5:])
+        assert_allclose(new.params, res.params, rtol=1e-10)
+        assert_allclose(new.bse, res.bse, rtol=1e-10)
+
+    # Twice, and after pickling
+    extended = pickle.loads(pickle.dumps(first))
+    extended = extended.extend(endog[-5:-3], exog=exog[-5:-3])
+    extended = extended.extend(endog[-3:], exog=exog[-3:])
+    assert_allclose(extended.params, res.params, rtol=1e-9)
+    assert_allclose(extended.filtered_state, res.filtered_state[:, -3:],
+                    rtol=1e-9)
+    # The scale of the first results is kept
+    assert_allclose(extended.cov_params() / first.scale,
+                    res.cov_params() / res.scale, rtol=1e-9)
+
+
+@pytest.mark.parametrize("factor", [1, 1e6])
+def test_large_units_constraints(factor):
+    endog, exog = _macro_large_units()
+    exog = exog * [1, factor, factor, 1]
+    constraint = f"realgdp + realdpi = {1 / factor}"
+    res = RecursiveLS(endog, exog, constraints=constraint).fit()
+
+    # Substitute the constraint into the regression
+    other = exog[["const", "tbilrate"]].copy()
+    other["diff"] = exog["realgdp"] - exog["realdpi"]
+    res_ols = OLS(endog - exog["realdpi"] / factor, other).fit()
+    realgdp = res_ols.params["diff"]
+    params = [res_ols.params["const"], realgdp, 1 / factor - realgdp,
+              res_ols.params["tbilrate"]]
+    bse = res_ols.bse[["const", "diff", "diff", "tbilrate"]]
+    assert_allclose(res.params, params, rtol=1e-8)
+    assert_allclose(res.bse, bse, rtol=1e-8)
+    assert_allclose(res.ssr, res_ols.ssr, rtol=1e-8)
+
+
+def test_large_units_fixed_coefficient():
+    # A coefficient that a constraint determines has a variance of zero
+    endog, exog = _macro_large_units()
+    res = RecursiveLS(endog, exog, constraints="tbilrate = -20").fit()
+    assert_allclose(res.params.iloc[3], -20, rtol=1e-10)
+    assert_equal(res.bse.iloc[3], 0)
+    assert np.all(res.bse.iloc[:3] > 0)
+
+
+def test_collinear_not_transformed():
+    # Rank deficient regressors are filtered as they are
+    endog, exog = _macro_large_units()
+    exog["twice"] = 2 * exog["realgdp"]
+    assert RecursiveLS(endog, exog)._basis is None
+
+
+def test_large_units_formula():
+    data = macrodata.load_pandas().data
+    formula = "realcons ~ realgdp + realdpi + tbilrate"
+    res = RecursiveLS.from_formula(formula, data).fit()
+    res_ols = OLS.from_formula(formula, data).fit()
+    assert_allclose(res.params, res_ols.params, rtol=1e-9)
+    assert_allclose(res.bse, res_ols.bse, rtol=1e-9)
 
 
 @pytest.mark.parametrize("periods", [1, 3])

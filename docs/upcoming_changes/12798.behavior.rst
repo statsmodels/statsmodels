@@ -1,0 +1,4 @@
+- ``RecursiveLS`` is accurate for large or nearly collinear regressors, such
+  as a year or a level in dollars next to a constant. The estimates were NaN
+  for the Longley data and up to 2.8% off those of ``OLS`` for macrodata.
+  :pr:`12798`

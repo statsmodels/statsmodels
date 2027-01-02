@@ -11,6 +11,7 @@ import datetime as dt
 
 import numpy as np
 import pandas as pd
+from scipy.linalg import null_space, solve_triangular
 
 import statsmodels.base.wrapper as wrap
 from statsmodels.formula.formulatools import advance_eval_env
@@ -46,6 +47,124 @@ def _check_no_fit_kwargs(fit_kwargs):
             "RecursiveLS.fit takes no arguments, so fit_kwargs must be empty."
             f" Got {sorted(fit_kwargs)}."
         )
+
+
+def _coefficient_basis(exog):
+    # Triangular matrix T such that the Kalman filter can estimate the states
+    # theta = T beta, or None if it can estimate the coefficients beta
+    # directly. The filter treats forecast error variances below an absolute
+    # tolerance as zero, and its covariance recursions lose precision for
+    # ill conditioned regressors, so that large or nearly collinear regressors
+    # gave wrong or NaN results. T makes the regressors orthonormal in the
+    # first observations that identify all coefficients, so that the exact
+    # diffuse periods are well conditioned
+    # float32 data would give a float32 T
+    exog = np.asarray(exog, dtype=np.float64)
+    nobs, k_exog = exog.shape
+    if nobs < max(k_exog, 2) or not np.all(np.isfinite(exog)):
+        return None
+    if (
+        np.max(np.linalg.norm(exog, axis=1)) <= 1e2
+        and np.linalg.svd(exog / nobs**0.5, compute_uv=False)[-1] >= 1e-2
+    ):
+        return None
+    norms = np.linalg.norm(exog, axis=0)
+    if np.any(norms == 0):
+        return None
+    normalized = exog / norms
+    # Keep the results of rank deficient regressors
+    if np.linalg.matrix_rank(normalized) < k_exog:
+        return None
+    lower, upper = k_exog, nobs
+    while lower < upper:
+        middle = (lower + upper) // 2
+        if np.linalg.matrix_rank(normalized[:middle]) == k_exog:
+            upper = middle
+        else:
+            lower = middle + 1
+    return np.linalg.qr(exog[:lower], mode="r")
+
+
+def _to_coefficients(results, basis):
+    # Convert the output of the filter or smoother for the states
+    # theta = basis @ beta into the output for the coefficients beta
+    inverse = solve_triangular(basis, np.eye(len(basis)))
+    conversions = {
+        # states and gains
+        "ij,j...->i...": [
+            "initial_state", "filtered_state", "predicted_state",
+            "smoothed_state", "_kalman_gain", "M", "M_diffuse", "tmp1",
+        ],
+        # covariances of the states
+        "ij,jk...,lk->il...": [
+            "initial_state_cov", "filtered_state_cov", "predicted_state_cov",
+            "predicted_diffuse_state_cov", "smoothed_state_cov",
+            "smoothed_state_autocov",
+        ],
+    }
+    for subscripts, names in conversions.items():
+        matrices = (inverse, inverse) if "lk" in subscripts else (inverse,)
+        for name in names:
+            value = getattr(results, name, None)
+            if value is None:
+                continue
+            args = (matrices[0], value) + matrices[1:]
+            setattr(results, name, np.einsum(subscripts, *args, optimize=True))
+    # The smoothing estimators and their covariances transform inversely
+    for name in [
+        "scaled_smoothed_estimator", "scaled_smoothed_estimator_presample",
+        "scaled_smoothed_diffuse_estimator",
+    ]:
+        value = getattr(results, name, None)
+        if value is not None:
+            setattr(results, name, np.einsum("ji,j...->i...", basis, value))
+    for name in [
+        "scaled_smoothed_estimator_cov",
+        "scaled_smoothed_estimator_cov_presample",
+        "scaled_smoothed_diffuse1_estimator_cov",
+        "scaled_smoothed_diffuse2_estimator_cov",
+    ]:
+        value = getattr(results, name, None)
+        if value is not None:
+            value = np.einsum(
+                "ji,jk...,kl->il...", basis, value, basis, optimize=True
+            )
+            setattr(results, name, value)
+    value = getattr(results, "innovations_transition", None)
+    if value is not None:
+        results.innovations_transition = np.einsum(
+            "ij,jk...,kl->il...", inverse, value, basis, optimize=True
+        )
+    if results.tmp3 is not None:
+        results.tmp3 = np.einsum("ij...,jk->ik...", results.tmp3, basis)
+
+
+def _correct_loglike(results, design, basis):
+    # The exact diffuse likelihood depends on the parameterization of the
+    # diffuse states: replace the variances of the diffuse forecast errors of
+    # theta = basis @ beta with those of beta
+    nobs_diffuse = results.nobs_diffuse
+    variances = results.forecasts_error_diffuse_cov
+    if results.llf_obs is None or variances.shape[2] < nobs_diffuse:
+        # Only the sum is stored
+        correction = -np.sum(np.log(np.abs(np.diag(basis))))
+        results.llf += correction
+        return
+    diagonal = np.diagonal(variances)[:nobs_diffuse]
+    # The observations that reduced the diffuse covariance, in order
+    periods, variables = np.nonzero(diagonal > 1e-10)
+    rows = design[variables, :, periods].astype(np.float64)
+    # QR of the rows, with the variables in order of decreasing magnitude so
+    # that it is accurate for variables in very different units
+    order = np.argsort(-np.abs(rows).max(axis=0))
+    exact = np.diag(np.linalg.qr(rows[:, order].T, mode="r")) ** 2
+    np.add.at(
+        results.llf_obs,
+        periods,
+        0.5 * np.log(diagonal[periods, variables] / exact),
+    )
+    variances[variables, variables, periods] = exact
+    results.llf = np.sum(results.llf_obs[results.loglikelihood_burn:])
 
 
 class RecursiveLS(MLEModel):
@@ -86,6 +205,20 @@ class RecursiveLS(MLEModel):
     model has one. For a model created with ``from_formula`` no formula is
     evaluated for the new periods, so ``exog`` must contain all columns of
     ``model.exog_names``, including ``Intercept`` for a model with a constant.
+
+    If the regressors are large or nearly collinear, such as a year or a
+    level in dollars next to a constant, the filter estimates a triangular
+    transformation of the coefficients, which makes the regressors orthonormal
+    in the first observations that identify all coefficients, and the results
+    are converted back to the coefficients. The estimates before all
+    coefficients are identified, in the first `nobs_diffuse` periods, are not
+    unique and depend on the parameterization.
+
+    .. versionchanged:: 0.16.0
+
+       Large or nearly collinear regressors are transformed in the filter. The
+       estimates, their covariances and the statistics of the results were
+       inaccurate or NaN, for example for the Longley and macrodata data sets.
 
     .. versionchanged:: 0.16.0
 
@@ -192,6 +325,130 @@ class RecursiveLS(MLEModel):
         # results-based purposes we want k_endog = 1.
         if self._r_matrix is not None:
             self.k_endog = 1
+
+        # The reparameterization of the coefficients used in the filter, and
+        # the initial state in it when these results are extended
+        observed = ~np.isnan(self.endog[:, 0])
+        self._basis = _coefficient_basis(self.exog[observed])
+        self._basis_initialization = None
+
+    def _run_filter(self, method, **kwargs):
+        # Run `method`, the filter or the smoother of MLEModel, for the states
+        # self._basis @ beta, and return its output for beta
+        basis = self._basis
+        initialization = self.ssm.initialization
+        if basis is not None and initialization.initialization_type != "diffuse":
+            # Other initializations are kept, except that of `extend`
+            known = self._basis_initialization
+            if known is None or known[0] is not initialization:
+                basis = None
+        if basis is None:
+            return method([], transformed=True, cov_type="none",
+                          return_ssm=True, **kwargs)
+
+        design = self["design"]
+        obs_intercept = self["obs_intercept"]
+        new_design = np.einsum(
+            "ij...,jk->ik...",
+            design,
+            solve_triangular(basis, np.eye(self.k_states)),
+        )
+        new_obs_intercept = obs_intercept.copy()
+        if self._r_matrix is not None:
+            # Scale the noiseless constraint rows to unit length, keeping the
+            # constraints, so that their variances are not taken to be zero
+            norms = np.linalg.norm(new_design[1:, :, 0], axis=1)
+            new_design[1:] /= norms[:, None, None]
+            values = self._q_matrix.ravel()
+            new_obs_intercept = np.zeros((self.ssm.k_endog, 1))
+            new_obs_intercept[1:, 0] = values - values / norms
+        try:
+            self["design"] = new_design
+            self["obs_intercept"] = new_obs_intercept
+            if initialization.initialization_type != "diffuse":
+                self.ssm.initialization = self._basis_initialization[1]
+            results = method([], transformed=True, cov_type="none",
+                             return_ssm=True, **kwargs)
+        finally:
+            self["design"] = design
+            self["obs_intercept"] = obs_intercept
+            self.ssm.initialization = initialization
+
+        results.design = design.copy(order="F")
+        results.obs_intercept = obs_intercept.copy(order="F")
+        results.initialization = initialization
+        # `extend` continues the recursions of theta, which is more accurate
+        # than converting beta back
+        results._coefficient_basis = (
+            basis,
+            results.predicted_state[..., -1].copy(),
+            results.predicted_state_cov[..., -1].copy(),
+        )
+        _to_coefficients(results, basis)
+        if self._r_matrix is not None:
+            # The coefficients that the constraints determine have no
+            # variance, but the conversion leaves rounding errors, which can
+            # be negative
+            fixed = np.all(np.abs(null_space(self._r_matrix)) < 1e-10, axis=1)
+            for name in [
+                "filtered_state_cov", "predicted_state_cov",
+                "smoothed_state_cov", "smoothed_state_autocov",
+            ]:
+                value = getattr(results, name, None)
+                if value is not None:
+                    value[fixed] = 0
+                    value[:, fixed] = 0
+        if results.nobs_diffuse > 0:
+            _correct_loglike(results, design, basis)
+        return results
+
+    def loglike(self, params, *args, **kwargs):
+        """
+        Loglikelihood evaluation
+
+        Parameters
+        ----------
+        params : array_like
+            The model has no estimated parameters, so this must be empty.
+        *args
+            Passed to the method of MLEModel. Not used for regressors that the
+            filter transforms, see the Notes of the class.
+        **kwargs
+            Passed to the method of MLEModel. Not used for regressors that the
+            filter transforms, see the Notes of the class.
+
+        Returns
+        -------
+        float
+            The exact diffuse loglikelihood.
+        """
+        if self._basis is None:
+            return super().loglike(params, *args, **kwargs)
+        return self.filter(return_ssm=True).llf
+
+    def loglikeobs(self, params, *args, **kwargs):
+        """
+        Loglikelihood of each observation
+
+        Parameters
+        ----------
+        params : array_like
+            The model has no estimated parameters, so this must be empty.
+        *args
+            Passed to the method of MLEModel. Not used for regressors that the
+            filter transforms, see the Notes of the class.
+        **kwargs
+            Passed to the method of MLEModel. Not used for regressors that the
+            filter transforms, see the Notes of the class.
+
+        Returns
+        -------
+        ndarray
+            The exact diffuse loglikelihood of each observation.
+        """
+        if self._basis is None:
+            return super().loglikeobs(params, *args, **kwargs)
+        return self.filter(return_ssm=True).llf_obs
 
     @classmethod
     def from_formula(cls, formula, data, subset=None, constraints=None, eval_env=None):
@@ -304,9 +561,7 @@ class RecursiveLS(MLEModel):
             and ``cov_params`` are the estimates from the entire sample.
         """
         # Get the state space output
-        result = super().filter([], transformed=True,
-                                cov_type="none",
-                                return_ssm=True, **kwargs)
+        result = self._run_filter(super().filter, **kwargs)
 
         # Wrap in a results object
         if not return_ssm:
@@ -346,9 +601,7 @@ class RecursiveLS(MLEModel):
             and ``cov_params`` are the estimates from the entire sample.
         """
         # Get the state space output
-        result = super().smooth([], transformed=True,
-                                cov_type="none",
-                                return_ssm=True, **kwargs)
+        result = self._run_filter(super().smooth, **kwargs)
 
         # Wrap in a results object
         if not return_ssm:
@@ -868,6 +1121,20 @@ class RecursiveLSResults(MLEResults):
             constant=self.predicted_state[..., -1],
             stationary_cov=self.predicted_state_cov[..., -1],
         )
+        coefficient_basis = getattr(
+            self.filter_results, "_coefficient_basis", None
+        )
+        if coefficient_basis is not None:
+            mod._basis, state, state_cov = coefficient_basis
+            mod._basis_initialization = (
+                mod.ssm.initialization,
+                Initialization(
+                    mod.k_states,
+                    "known",
+                    constant=state,
+                    stationary_cov=state_cov,
+                ),
+            )
         with mod.ssm.fixed_scale(self.scale):
             return mod.smooth()
 
