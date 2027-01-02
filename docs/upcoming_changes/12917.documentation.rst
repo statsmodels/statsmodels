@@ -1,0 +1,3 @@
+- The user guide explains nested random effects and the variance parameters of
+  ``MixedLM``, the ANOVA types, the ``DomainWarning`` of GLM and the negative
+  binomial parameters. :pr:`12917`
