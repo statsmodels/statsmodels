@@ -157,7 +157,7 @@ class LeybourneMcCabeStationarity:
         exog = lagmat(endog, arlags, trim="both")
         # add constant if requested
         if model == "ct":
-            exog = add_constant(exog)
+            exog = add_constant(exog, has_constant="skip")
         # remove extra terms from front of endog
         endog = endog[arlags:]
         if arlags > 0:

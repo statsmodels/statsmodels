@@ -967,7 +967,7 @@ def qqline(ax, line, x=None, y=None, dist=None, fmt="r-", **lineoptions):
     if line == "r":
         # could use ax.lines[0].get_xdata(), get_ydata(),
         # but don't know axes are "clean"
-        y = OLS(y, add_constant(x)).fit().fittedvalues
+        y = OLS(y, add_constant(x, has_constant="skip")).fit().fittedvalues
         ax.plot(x, y, **lineoptions)
     elif line == "s":
         m, b = np.std(y), np.mean(y)

@@ -2289,7 +2289,8 @@ def _pccf_ols(x, y, nlags):
                 np.column_stack(
                     [x[indices + j] for j in range(1, h)]
                     + [y[indices + j] for j in range(1, h)]
-                )
+                ),
+                has_constant="skip",
             )
             targets = np.column_stack([x[indices], y[indices + h]])
             coeffs = np.linalg.lstsq(carriers, targets, rcond=None)[0]
@@ -3103,8 +3104,11 @@ def grangercausalitytests(x, maxlag, addconst=True):
 
         # add constant
         if addconst:
-            dtaown = add_constant(dta[:, 1 : (mxlg + 1)], prepend=False)
-            dtajoint = add_constant(dta[:, 1:], prepend=False)
+            # a constant column is found below
+            dtaown = add_constant(
+                dta[:, 1 : (mxlg + 1)], prepend=False, has_constant="skip"
+            )
+            dtajoint = add_constant(dta[:, 1:], prepend=False, has_constant="skip")
             if (
                 dtajoint.shape[1] == (dta.shape[1] - 1)
                 or (dtajoint.max(0) == dtajoint.min(0)).sum() != 1

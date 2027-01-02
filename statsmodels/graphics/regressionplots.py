@@ -897,7 +897,7 @@ def plot_ccpr(results, exog_idx, ax=None):
     ax.plot(x1, x1beta + results.resid, "o")
     from statsmodels.tools.tools import add_constant
 
-    mod = OLS(x1beta, add_constant(x1)).fit()
+    mod = OLS(x1beta, add_constant(x1, has_constant="skip")).fit()
     params = mod.params
     fig = abline_plot(*params, **dict(ax=ax))
     # ax.plot(x1, x1beta, '-')

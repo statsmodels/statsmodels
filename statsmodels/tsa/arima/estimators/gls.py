@@ -205,7 +205,10 @@ def gls(
     # Handle including the constant (need to do it now so that the constant
     # parameter can be included in the specification as part of `exog`.)
     if include_constant:
-        exog = np.ones_like(endog) if exog is None else add_constant(exog)
+        if exog is None:
+            exog = np.ones_like(endog)
+        else:
+            exog = add_constant(exog, has_constant="skip")
 
     # Create the SARIMAX specification
     spec = SARIMAXSpecification(
