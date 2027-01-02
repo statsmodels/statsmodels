@@ -1,0 +1,3 @@
+- ``VAR`` and ``SVAR`` estimates no longer depend on the units of the
+  variables; a large level next to a small rate gave wrong coefficients.
+  :pr:`13191`

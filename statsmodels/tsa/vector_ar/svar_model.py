@@ -26,6 +26,7 @@ from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
     HessianInversionWarning,
+    SingularMatrixWarning,
     _stacklevel_outside_statsmodels,
 )
 import statsmodels.tsa.base.tsa_model as tsbase
@@ -39,6 +40,7 @@ from statsmodels.tsa.vector_ar.var_model import (
     VARProcess,
     VARResults,
     VARResultsWrapper,
+    _var_lstsq,
     forecast,
 )
 
@@ -300,6 +302,14 @@ class SVAR(tsbase.TimeSeriesModel):
             key that `fit` sets, or, unless `override` is True, if the order
             or rank condition for identification is not met.
 
+        Warns
+        -----
+        SingularMatrixWarning
+            If the design matrix of the VAR is rank-deficient, as `VAR.fit`
+            does.
+
+            .. versionadded:: 0.16.0
+
         Notes
         -----
         Lütkepohl pp. 146-153
@@ -454,8 +464,15 @@ class SVAR(tsbase.TimeSeriesModel):
             z[:, :k_trend] = np.vander(time, k_trend, increasing=True)
         y_sample = y[lags:]
 
-        # Lutkepohl p75, about 5x faster than stated formula
-        var_params = np.linalg.lstsq(z, y_sample, rcond=-1)[0]
+        # Lutkepohl p75, about 5x faster than stated formula. As in VAR
+        var_params, rank = _var_lstsq(z, y_sample)
+        if rank < z.shape[1]:
+            warnings.warn(
+                "The design matrix is rank-deficient. "
+                "The VAR parameters are not uniquely determined.",
+                SingularMatrixWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         resid = y_sample - np.dot(z, var_params)
 
         # Unbiased estimate of covariance matrix $\Sigma_u$ of the white noise

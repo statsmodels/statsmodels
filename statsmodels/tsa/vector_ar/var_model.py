@@ -28,7 +28,7 @@ from statsmodels.tools._decorators import (
     _returns_python_scalars,
     cache_readonly,
 )
-from statsmodels.tools._lstsq import default_rcond
+from statsmodels.tools._lstsq import ScaledLstsq, default_rcond
 from statsmodels.tools._validation import (
     array_like,
     float_like,
@@ -563,6 +563,22 @@ def test_normality(results, signif=0.05):
     return NormalityTestResults(
         lam_omni, crit_omni, omni_pvalue, results.neqs * 2, signif
     )
+
+
+def _var_lstsq(z, y):
+    """
+    Least squares coefficients and rank of the design of a VAR
+
+    The solver and the rank rule are those of OLS, which scale the columns of
+    `z` to unit norm, so that the units of the variables change neither the
+    rank nor the accuracy of the solution.
+    """
+    if np.iscomplexobj(z) or np.iscomplexobj(y):
+        # deprecated complex data, which ScaledLstsq would make real
+        params, _, rank, _ = np.linalg.lstsq(z, y, rcond=default_rcond(*z.shape))
+        return params, rank
+    fact = ScaledLstsq(z)
+    return fact.solve(y), fact.rank()
 
 
 def _var_order_ics(endog, exog, maxlags, trend, p_min):
@@ -1100,12 +1116,8 @@ class VAR(TimeSeriesModel):
                 z[:, i] = (np.sqrt(z[:, i]) + lags) ** 2
 
         y_sample = endog[lags:]
-        # Lütkepohl p75, about 5x faster than stated formula. Same rank
-        # rule as OLS (statsmodels.tools._lstsq): rcond scales with nobs,
-        # not just the number of columns, or the cutoff misses designs
-        # that are exactly rank-deficient at a few thousand observations.
-        rcond = default_rcond(*z.shape)
-        params, _, rank, _ = np.linalg.lstsq(z, y_sample, rcond=rcond)
+        # Lütkepohl p75, about 5x faster than stated formula
+        params, rank = _var_lstsq(z, y_sample)
         rank_deficient = rank < z.shape[1]
         if rank_deficient and warn_singular:
             warnings.warn(
@@ -2058,9 +2070,22 @@ class VARResults(VARProcess):
         (K x (Kp + number_of_deterministic_terms))
         Adjusted to be an unbiased estimator
         Ref: Lütkepohl p.74-75
+
+        If the columns of the design are collinear, the pseudo-inverse is used,
+        as in OLS.
+
+        .. versionchanged:: 0.16.0
+
+           The units of the variables no longer change the accuracy. A
+           rank-deficient design raised a LinAlgError or returned arbitrary
+           values.
         """
         z = self.endog_lagged
-        return np.kron(np.linalg.inv(z.T @ z), self.sigma_u)
+        if np.iscomplexobj(z):
+            zz_inv = np.linalg.inv(z.T @ z)
+        else:
+            zz_inv = ScaledLstsq(z).cov_unscaled()
+        return np.kron(zz_inv, self.sigma_u)
 
     def cov_ybar(self):
         r"""Asymptotically consistent estimate of covariance of the sample mean
