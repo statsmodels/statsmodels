@@ -2191,6 +2191,38 @@ def test_groups_formula_forms(form):
     assert_allclose(np.asarray(res.fe_params), ref.fe_params, rtol=1e-8)
 
 
+@pytest.mark.parametrize("subset", [False, True])
+@pytest.mark.parametrize("option", [False, True])
+def test_from_formula_groups_labels(option, subset):
+    # a Series passed as groups is matched to the index of data by label, as
+    # by MixedLM; it was always paired by position, without a warning
+    rng = np.random.default_rng(2107)
+    index = [f"r{i}" for i in range(60)]
+    df = pd.DataFrame(rng.standard_normal((60, 2)), columns=["y", "x"], index=index)
+    groups = pd.Series(np.repeat(np.arange(12), 5), index=index)
+    permuted = groups.iloc[rng.permutation(60)]
+    kwds = {"subset": index[:-7]} if subset else {}
+    keep = slice(None, -7) if subset else slice(None)
+
+    def build(g):
+        return MixedLM.from_formula("y ~ x", df, groups=g, **kwds)
+
+    with option_context("future.match_labels", option):
+        if option:
+            model = build(permuted)
+            assert_equal(model.groups, groups.to_numpy()[keep])
+        else:
+            with pytest.warns(
+                LabelMatchingWarning, match="MixedLM.from_formula"
+            ) as record:
+                model = build(permuted)
+            assert len(record) == 1
+            assert record[0].filename == __file__
+            assert_equal(model.groups, permuted.to_numpy()[keep])
+        # no warning for labels in the order of data
+        assert_equal(build(groups).groups, groups.to_numpy()[keep])
+
+
 def test_missing_raise():
     from statsmodels.tools.sm_exceptions import MissingDataError
 

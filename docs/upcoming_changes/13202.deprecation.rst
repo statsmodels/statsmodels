@@ -1,0 +1,3 @@
+- ``MixedLM.from_formula`` gives a ``LabelMatchingWarning`` if ``groups`` is a
+  Series with the labels of ``data`` in another order. It is still used by
+  position, and matched by label with ``future.match_labels``. :pr:`13202`
