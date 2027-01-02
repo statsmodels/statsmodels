@@ -1,0 +1,4 @@
+- ``spec_white`` counts only the linearly independent cross products of the
+  regressors. The degrees of freedom were too large, for example for a dummy
+  variable coded 1 and 2, and depended on the units of the regressors, so the
+  p-value changes for these designs. :pr:`13030`
