@@ -700,10 +700,14 @@ class LogC(Link):
         Notes
         -----
         g(p) = log(1-p)
+
+        .. versionchanged:: 0.16.0
+
+           Computed with ``log1p``, which keeps the digits of a small `p`.
         """
         _warn_extra_ignored(extra, "LogC")
         x = self._clean(p)
-        return np.log(1 - x)
+        return np.log1p(-x)
 
     def inverse(self, z):
         """
@@ -1438,9 +1442,13 @@ class NegativeBinomial(Link):
         Notes
         -----
         g(p) = log(p/(p + 1/alpha))
+
+        .. versionchanged:: 0.16.0
+
+           Computed with ``log1p``, which keeps the digits of a large `p`.
         """
         p = self._clean(p)
-        return np.log(p / (p + 1 / self.alpha))
+        return -np.log1p(1 / (self.alpha * p))
 
     def inverse(self, z):
         """
