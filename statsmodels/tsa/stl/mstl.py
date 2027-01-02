@@ -90,6 +90,9 @@ class MSTL:
 
     Notes
     -----
+    With ``lmbda``, the observed data and the components of the results are
+    those of the Box-Cox transformed series; the transform is not inverted.
+
     .. versionchanged:: 0.16.0
 
        Without ``periods``, a pandas endog with a PeriodIndex has the period

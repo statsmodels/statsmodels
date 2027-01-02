@@ -129,14 +129,13 @@ def fftconvolveinv(in1, in2, mode="full"):
 
     Notes
     -----
-    copied from scipy.signal.signaltools, but here used to try out inverse
-    filter. does not work or I cannot get it to work
-
-    2010-10-23:
-    looks ok to me for 1d,
-    from results below with padded data array (fftp)
-    but it does not work for multidimensional inverse filter (fftn)
-    original signal.fftconvolve also uses fftn
+    The inverse filter divides the discrete Fourier transforms of length
+    ``2**k``, the smallest power of two that is at least
+    ``len(in1) + len(in2) - 1``. This is a circular deconvolution: it is not the
+    same as filtering `in1` with the inverse of `in2`, as
+    ``scipy.signal.lfilter([1], in2, in1)`` does, since the response of the
+    inverse filter wraps around to the start. With mode "same", the result has
+    the size of the larger of the two inputs.
     """
     # dtype=None keeps complex input complex
     in1 = array_like(in1, "in1", dtype=None)
@@ -225,14 +224,12 @@ def fftconvolve3(in1, in2=None, in3=None, mode="full"):
     * note in2 and in3 need to have consistent dimension/shape
       since I'm using max of in2, in3 shapes and not the sum
 
-    copied from scipy.signal.signaltools, but here used to try out inverse
-    filter does not work or I cannot get it to work
-
-    2010-10-23
-    looks ok to me for 1d,
-    from results below with padded data array (fftp)
-    but it does not work for multidimensional inverse filter (fftn)
-    original signal.fftconvolve also uses fftn
+    Without `in3`, this is the convolution of `in1` and `in2`. The inverse
+    filter of `in3` divides discrete Fourier transforms of length ``2**k``, the
+    smallest power of two that holds the convolution, and is circular: it is not
+    the same as the recursive filter ``scipy.signal.lfilter(in2, in3, in1)``,
+    since the response of the inverse filter wraps around to the start. With
+    mode "same", the result has the size of the larger of `in1` and `in2`.
     """
     if (in2 is None) and (in3 is None):
         raise ValueError("at least one of in2 and in3 needs to be given")
