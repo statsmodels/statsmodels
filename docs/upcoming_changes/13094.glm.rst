@@ -1,0 +1,4 @@
+- ``fit_constrained`` works if the constraints fix all parameters.
+  ``Poisson``, ``Logit`` and ``Probit`` raised an ``IndexError``, and
+  ``llf`` of a ``GLM`` with only one parameter was wrong. :issue:`8792`,
+  :pr:`13094`
