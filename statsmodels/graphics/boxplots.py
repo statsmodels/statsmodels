@@ -6,12 +6,132 @@
 import numpy as np
 from scipy.stats import gaussian_kde
 
+from statsmodels.stats.stattools import medcouple
 from statsmodels.tools._validation import array_like, string_like
 from statsmodels.tools.rng_qrng import check_random_state
 
 from . import utils
 
-__all__ = ["beanplot", "violinplot"]
+__all__ = ["adjusted_boxplot", "beanplot", "violinplot"]
+
+
+def adjusted_boxplot(data, ax=None, labels=None, positions=None):
+    r"""
+    Boxplot of each dataset in a sequence, with fences adjusted for skewness
+
+    The boxplot of Hubert and Vandervieren [1]_. The fences that separate the
+    whiskers from the outliers depend on the medcouple, a robust measure of
+    skewness, so that skewed data do not give many false outliers in the long
+    tail.
+
+    Parameters
+    ----------
+    data : sequence of array_like
+        One-dimensional data arrays, one array per box. Missing and infinite
+        values are not allowed.
+    ax : AxesSubplot, optional
+        If given, this subplot is used to plot in instead of a new figure being
+        created.
+    labels : sequence of str, optional
+        Tick labels for the horizontal axis.  If not given, the positions of the
+        boxes are shown.
+    positions : array_like, optional
+        Positions of the boxes on the horizontal axis.  If not given, integers
+        ``1..len(data)`` are used.
+
+    Returns
+    -------
+    Figure
+        If `ax` is None, the created figure.  Otherwise the figure to which
+        `ax` is connected.
+
+    See Also
+    --------
+    statsmodels.stats.stattools.medcouple : Robust measure of skewness.
+    violinplot : Violin plot.
+    matplotlib.pyplot.boxplot : Standard boxplot.
+
+    Notes
+    -----
+    A box goes from the lower hinge :math:`Q_1` to the upper hinge :math:`Q_3`,
+    with a line at the median.  The hinges are the medians of the lower and the
+    upper half of the sorted data, and both halves include the median if the
+    number of observations is odd, so they can differ from the quartiles of
+    ``matplotlib.pyplot.boxplot``.  With :math:`IQR = Q_3 - Q_1` and the
+    medcouple :math:`MC`, the fences are
+
+    .. math::
+
+       [Q_1 - 1.5 e^{-4 MC} IQR, \, Q_3 + 1.5 e^{3 MC} IQR], \quad MC \geq 0
+
+       [Q_1 - 1.5 e^{-3 MC} IQR, \, Q_3 + 1.5 e^{4 MC} IQR], \quad MC < 0
+
+    The whiskers end at the smallest and the largest observation inside the
+    fences, and the observations outside of the fences are drawn as points.
+
+    With more than 100 observations, ``adjboxStats`` of the R package
+    robustbase computes the medcouple without reflection by default, so that
+    its fences can differ slightly.
+
+    .. versionadded:: 0.16.0
+
+    References
+    ----------
+    .. [1] M. Hubert and E. Vandervieren, "An adjusted boxplot for skewed
+       distributions", Computational Statistics & Data Analysis, vol. 52,
+       pp. 5186-5201, 2008.
+
+    Examples
+    --------
+    >>> import numpy as np
+    >>> import statsmodels.api as sm
+    >>> rng = np.random.default_rng(5362)
+    >>> data = [rng.lognormal(size=200), rng.normal(size=200)]
+    >>> fig = sm.graphics.adjusted_boxplot(data, labels=["lognormal", "normal"])
+    """
+    data = [
+        array_like(values, "data", dtype=np.floating, mindim=0, allow_complex=False)
+        for values in data
+    ]
+    if any(x.ndim != 1 or x.size == 0 or not np.isfinite(x).all() for x in data):
+        raise ValueError(
+            "data must be a sequence of non-empty 1-d arrays without missing or "
+            "infinite values"
+        )
+
+    fig, ax = utils.create_mpl_ax(ax)
+    if positions is None:
+        positions = np.arange(len(data)) + 1
+
+    ax.bxp([_adjusted_box_stats(x) for x in data], positions=positions)
+    # Set ticks and tick labels of horizontal axis.
+    _set_ticks_labels(ax, data, labels, positions, {})
+
+    return fig
+
+
+def _adjusted_box_stats(x):
+    """The statistics of one box of `adjusted_boxplot`, as used by `Axes.bxp`"""
+    x = np.sort(x)
+    # Tukey's hinges
+    half = (x.size + 1) // 2
+    q1, med, q3 = (np.median(part) for part in (x[:half], x, x[-half:]))
+    # The exact medcouple needs memory of order n**2.  The fast algorithm is
+    # meant for large samples and warns for small ones.
+    mc = medcouple(x, use_fast=x.size > 5000) if x.size > 1 else 0.0
+    lower, upper = (-4, 3) if mc >= 0 else (-3, 4)
+    outside = (x < q1 - 1.5 * np.exp(lower * mc) * (q3 - q1)) | (
+        x > q3 + 1.5 * np.exp(upper * mc) * (q3 - q1)
+    )
+    inside = x[~outside]
+    return {
+        "med": med,
+        "q1": q1,
+        "q3": q3,
+        "whislo": inside[0],
+        "whishi": inside[-1],
+        "fliers": x[outside],
+    }
 
 
 def violinplot(

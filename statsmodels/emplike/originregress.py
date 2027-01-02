@@ -105,7 +105,7 @@ class ELOriginRegress:
            squares standard errors.  It had absolute tolerances, so that the
            parameters depended on the units of the data.
         """
-        exog_with = add_constant(self.exog, prepend=True)
+        exog_with = add_constant(self.exog, prepend=True, has_constant="skip")
         restricted_model = OLS(self.endog, exog_with)
         restricted_fit = restricted_model.fit()
         restricted_el = restricted_fit.el_test(

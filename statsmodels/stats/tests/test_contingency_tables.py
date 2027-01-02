@@ -1957,6 +1957,40 @@ def test_ordinal_association_scores_array_like(convert):
     assert_allclose(res.zscore, np.sqrt(n - 1) * r, rtol=1e-12)
 
 
+_FLAG_TABLE = np.array([[5, 0], [3, 9]])
+_FLAG_STRATA = [[[6, 2], [3, 5]], [[7, 0], [4, 6]], [[5, 5], [2, 8]]]
+_FLAG_CALLS = {
+    "Table-shift_zeros": lambda v: ctab.Table(_FLAG_TABLE, shift_zeros=v).table,
+    "Table2x2-shift_zeros": lambda v: ctab.Table2x2(
+        _FLAG_TABLE, shift_zeros=v
+    ).table,
+    "StratifiedTable-shift_zeros": lambda v: ctab.StratifiedTable(
+        _FLAG_STRATA, shift_zeros=v
+    ).table,
+    "test_null_odds-correction": lambda v: ctab.StratifiedTable(_FLAG_STRATA)
+    .test_null_odds(correction=v)
+    .statistic,
+    "test_equal_odds-adjust": lambda v: ctab.StratifiedTable(_FLAG_STRATA)
+    .test_equal_odds(adjust=v)
+    .statistic,
+    "mcnemar-exact": lambda v: ctab.mcnemar(_FLAG_TABLE, exact=v).statistic,
+    "mcnemar-correction": lambda v: ctab.mcnemar(
+        _FLAG_TABLE, exact=False, correction=v
+    ).statistic,
+}
+
+
+@pytest.mark.parametrize("name", _FLAG_CALLS)
+def test_flag_not_bool_deprecated(name):
+    func = _FLAG_CALLS[name]
+    flag = name.split("-")[1]
+    with pytest.warns(FutureWarning, match=flag) as record:
+        res = func("False")
+    assert record[0].filename == __file__
+    # converted as before, the string is True
+    assert_allclose(res, func(True), rtol=1e-13)
+
+
 @pytest.mark.parametrize(
     "table",
     [[10, 5, 2, 20], np.ones((2, 2, 1)), 5.0],

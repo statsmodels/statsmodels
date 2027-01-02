@@ -229,16 +229,19 @@ class TukeyHSDResults:
     group_c : ndarray
         Control group label for each pairwise comparison.
     data : ndarray
-        Original response data from the `MultiComparison` instance.
+        Original response data from the `MultiComparison` instance. None if
+        the results are from summary statistics.
     groups : ndarray
-        Original group labels from the `MultiComparison` instance.
+        Original group labels from the `MultiComparison` instance. None if
+        the results are from summary statistics.
     groupsunique : ndarray
         Unique group labels from the `MultiComparison` instance.
 
     Notes
     -----
     The results are created by `MultiComparison.tukeyhsd`,
-    `MultiComparison.dunnett_t3` and `pairwise_tukeyhsd`.
+    `MultiComparison.dunnett_t3`, `pairwise_tukeyhsd` and
+    `pairwise_tukeyhsd_from_stats`.
     """
 
     def __init__(
@@ -904,51 +907,7 @@ class MultiComparison:
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
 
-        # res contains: 0:(idx1, idx2), 1:reject, 2:meandiffs, 3: std_pairs,
-        # 4:confint, 5:q_crit, 6:df_total, 7:reject2, 8: pvals
-        res = tukeyhsd(gmeans, gnobs, var_, df=None, alpha=alpha, q_crit=None)
-
-        resarr = np.array(
-            lzip(
-                self.groupsunique[res[0][0]],
-                self.groupsunique[res[0][1]],
-                np.round(res[2], 4),
-                np.round(res[8], 4),
-                np.round(res[4][:, 0], 4),
-                np.round(res[4][:, 1], 4),
-                res[1],
-            ),
-            dtype=[
-                ("group1", object),
-                ("group2", object),
-                ("meandiff", float),
-                ("p-adj", float),
-                ("lower", float),
-                ("upper", float),
-                ("reject", np.bool_),
-            ],
-        )
-        results_table = SimpleTable(resarr, headers=resarr.dtype.names)
-        results_table.title = (
-            "Multiple Comparison of Means - Tukey HSD, " + f"FWER={alpha:4.2f}"
-        )
-
-        return TukeyHSDResults(
-            self,  # mc_object, attached as _multicomp
-            results_table,
-            res[5],  # q_crit, positional
-            reject=res[1],
-            meandiffs=res[2],
-            std_pairs=res[3],
-            confint=res[4],
-            df_total=res[6],
-            reject2=res[7],
-            variance=var_,
-            pvalues=res[8],
-            alpha=alpha,
-            group_t=self.groupsunique[res[0][1]],
-            group_c=self.groupsunique[res[0][0]],
-        )
+        return _tukeyhsd_results(self, gmeans, gnobs, var_, alpha)
 
     def dunnett_t3(self, alpha=0.05):
         """
@@ -1074,6 +1033,81 @@ class MultiComparison:
         )
         results._dunnett_t3 = True
         return results
+
+
+class _GroupSummaryStats:
+    """
+    Summary statistics of groups in place of a `MultiComparison` instance
+
+    This has the attributes that `TukeyHSDResults` uses, without the data.
+
+    Parameters
+    ----------
+    means, nobs : ndarray
+        The sample mean and the number of observations of each group.
+    group_names : ndarray
+        The group labels.
+    """
+
+    data = None
+    groups = None
+
+    def __init__(self, means, nobs, group_names):
+        self.groupstats = self
+        self.groupmean = means
+        self.groupnobs = nobs
+        self.groupsunique = group_names
+        self.ngroups = len(group_names)
+        self.pairindices = np.triu_indices(self.ngroups, 1)
+
+
+def _tukeyhsd_results(mc_object, means, nobs, var_, alpha):
+    """Tukey HSD or Games-Howell results from summary statistics of the groups"""
+    # res contains: 0:(idx1, idx2), 1:reject, 2:meandiffs, 3: std_pairs,
+    # 4:confint, 5:q_crit, 6:df_total, 7:reject2, 8: pvals
+    res = tukeyhsd(means, nobs, var_, df=None, alpha=alpha, q_crit=None)
+
+    resarr = np.array(
+        lzip(
+            mc_object.groupsunique[res[0][0]],
+            mc_object.groupsunique[res[0][1]],
+            np.round(res[2], 4),
+            np.round(res[8], 4),
+            np.round(res[4][:, 0], 4),
+            np.round(res[4][:, 1], 4),
+            res[1],
+        ),
+        dtype=[
+            ("group1", object),
+            ("group2", object),
+            ("meandiff", float),
+            ("p-adj", float),
+            ("lower", float),
+            ("upper", float),
+            ("reject", np.bool_),
+        ],
+    )
+    results_table = SimpleTable(resarr, headers=resarr.dtype.names)
+    results_table.title = (
+        "Multiple Comparison of Means - Tukey HSD, " + f"FWER={alpha:4.2f}"
+    )
+
+    return TukeyHSDResults(
+        mc_object,  # attached as _multicomp
+        results_table,
+        res[5],  # q_crit, positional
+        reject=res[1],
+        meandiffs=res[2],
+        std_pairs=res[3],
+        confint=res[4],
+        df_total=res[6],
+        reject2=res[7],
+        variance=var_,
+        pvalues=res[8],
+        alpha=alpha,
+        group_t=mc_object.groupsunique[res[0][1]],
+        group_c=mc_object.groupsunique[res[0][0]],
+    )
 
 
 def _varcorrection_pairs_unbalanced(nobs_all, srange=False):
@@ -1231,6 +1265,8 @@ def tukeyhsd(mean_all, nobs_all, var_all, df=None, alpha=0.05, q_crit=None):
         Tukey HSD and Games-Howell comparisons of the groups of a sample.
     pairwise_tukeyhsd
         Tukey HSD and Games-Howell comparisons of the groups of a sample.
+    pairwise_tukeyhsd_from_stats
+        The same comparisons from summary statistics, with a results class.
 
     Notes
     -----

@@ -24,7 +24,12 @@ from statsmodels.stats.weightstats import (
     _zstat_generic,
 )
 from statsmodels.tools._decorators import _returns_python_scalars
-from statsmodels.tools._validation import array_like, match_by_labels, string_like
+from statsmodels.tools._validation import (
+    array_like,
+    bool_like,
+    match_by_labels,
+    string_like,
+)
 from statsmodels.tools._validation.validation import _check_complex
 
 
@@ -170,7 +175,8 @@ class RankCompareResult(LimitedIterationMixin[float]):
     var2 : float
         Estimated variance contribution of sample 2 to `prob2`.
     var : float
-        Estimated variance of `statistic`.
+        Estimated variance of ``sqrt(nobs) * prob1``, equal to
+        ``nobs * var_prob``.
     var_prob : float
         Estimated variance of `prob1` (and `prob2`).
     nobs_1 : int
@@ -197,8 +203,9 @@ class RankCompareResult(LimitedIterationMixin[float]):
     somersd2 : float
         Somers' D statistic based on `prob2`, ``2 * prob2 - 1``.
     df : float or None
-        Degrees of freedom used for the t distribution if `use_t` is True,
-        otherwise None.
+        Degrees of freedom of the t distribution. It is not used if `use_t` is
+        False, and is then None for results of `rank_compare_2indep` but not
+        for those of `rank_compare_2ordinal`.
     use_t : bool
         Whether the t distribution (True) or normal distribution (False)
         is used for `pvalue` and inference in the instance methods.
@@ -557,6 +564,12 @@ def rank_compare_2indep(x1, x2, use_t=True):
         degrees of freedom is used for p-value and confidence interval.
         If use_t is false, then the normal distribution is used.
 
+        .. deprecated:: 0.16.0
+
+           A value that is not a bool, such as "False", which counts as True,
+           gives a ``FutureWarning`` and will raise a ``TypeError`` in
+           statsmodels 0.18.
+
     Returns
     -------
     res : RankCompareResult
@@ -606,7 +619,9 @@ def rank_compare_2indep(x1, x2, use_t=True):
 
     Note: Brunner-Munzel and related literature define the probability that x1
     is stochastically smaller than x2, while here we use stochastically larger.
-    This is equivalent to switching x1 and x2 in the two sample case.
+    This is equivalent to switching x1 and x2 in the two sample case. The
+    statistic has the opposite sign of that of
+    ``scipy.stats.brunnermunzel(x1, x2)``.
 
     References
     ----------
@@ -630,6 +645,7 @@ def rank_compare_2indep(x1, x2, use_t=True):
            https://doi.org/10.1080/00031305.2017.1305291.
 
     """
+    use_t = bool_like(use_t, "use_t")
     x1 = array_like(x1, "x1", dtype=np.floating)
     x2 = array_like(x2, "x2", dtype=np.floating)
 
@@ -725,6 +741,12 @@ def rank_compare_2ordinal(count1, count2, ddof=1, use_t=True):
         degrees of freedom is used for p-value and confidence interval.
         If use_t is false, then the normal distribution is used.
 
+        .. deprecated:: 0.16.0
+
+           A value that is not a bool, such as "False", which counts as True,
+           gives a ``FutureWarning`` and will raise a ``TypeError`` in
+           statsmodels 0.18.
+
     Returns
     -------
     res : RankCompareResult
@@ -744,6 +766,7 @@ def rank_compare_2ordinal(count1, count2, ddof=1, use_t=True):
     function `rank_compare_2indep`.
 
     """
+    use_t = bool_like(use_t, "use_t")
     m = match_by_labels(
         count1, count2, names=["count1", "count2"], func="rank_compare_2ordinal"
     )
@@ -1264,7 +1287,8 @@ def samplesize_rank_compare_onetail(
     reference_sample : array_like
         Available information for the reference group.
     alpha : float
-        The type I error rate for the test (two-sided).
+        The type I error rate of the test. With a one-sided `alternative` it is
+        the error rate of the one-sided test.
     power : float
         The desired power of the test.
     nobs_ratio : float, optional

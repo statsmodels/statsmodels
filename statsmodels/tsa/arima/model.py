@@ -22,6 +22,7 @@ from statsmodels.tsa.arima.estimators.yule_walker import yule_walker
 from statsmodels.tsa.arima.specification import SARIMAXSpecification
 from statsmodels.tsa.statespace import sarimax
 from statsmodels.tsa.statespace.kalman_filter import MEMORY_CONSERVE
+from statsmodels.tsa.statespace.mlemodel import _warn_missing_drop
 from statsmodels.tsa.statespace.tools import diff
 
 
@@ -104,8 +105,20 @@ class ARIMA(sarimax.SARIMAX):
         time-series may be specified here as a Pandas offset or offset string.
     missing : str, optional
         Available options are 'none', 'drop', and 'raise'. If 'none', no nan
-        checking is done. If 'drop', any observations with nans are dropped.
-        If 'raise', an error is raised. Default is 'none'.
+        checking is done: a nan in `endog` is treated as a missing observation
+        and a nan in `exog` raises an error. If 'raise', a nan in either raises
+        an error. Default is 'none'.
+
+        .. deprecated:: 0.16.0
+
+           'drop' has no effect and gives a FutureWarning. It will raise a
+           ValueError after statsmodels 0.18 is released.
+
+        .. versionchanged:: 0.16.0
+
+           With 'drop', a nan in `endog` is treated as a missing observation,
+           as without the argument. Before, a model with a trend or `exog`
+           raised a ValueError.
     validate_specification : bool, optional
         Whether or not to validate the model specification. Default is True.
     validate_exog : bool, optional
@@ -188,6 +201,12 @@ class ARIMA(sarimax.SARIMAX):
             trend = "c"
         elif trend is None:
             trend = "n"
+
+        # As in SARIMAX, missing="drop" is ignored. Rows dropped from the
+        # specification below would no longer match `endog`
+        if missing == "drop":
+            _warn_missing_drop()
+            missing = "none"
 
         # Construct the specification
         # (don't pass specific values of enforce stationarity/invertibility,

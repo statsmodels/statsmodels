@@ -11,6 +11,8 @@ Poisson log-likelihood, at the estimated parameters.
 # adjust=FALSE for the Driscoll-Kraay covariance) on a data set saved from
 # this code.
 
+import warnings
+
 import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
@@ -19,11 +21,12 @@ from scipy import stats
 
 from statsmodels.base.covtype import get_robustcov_results
 from statsmodels.base.model import LikelihoodModel
-from statsmodels.discrete.discrete_model import Poisson
+from statsmodels.discrete.discrete_model import Logit, NegativeBinomial, Poisson
 from statsmodels.genmod import families
 from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools.sm_exceptions import SpecificationWarning
+from statsmodels.tools.tools import add_constant
 from statsmodels.tsa.regime_switching.markov_regression import MarkovRegression
 from statsmodels.tsa.statespace.sarimax import SARIMAX
 
@@ -473,6 +476,31 @@ def test_hc_cov_kwds_raise_without_warning(data, model, recwarn):
     with pytest.raises(ValueError, match="does not use keywords"):
         model(endog, exog).fit(cov_type="HC0", cov_kwds={"use_corection": True})
     assert not [w for w in recwarn if issubclass(w.category, FutureWarning)]
+
+
+@pytest.mark.parametrize("model", [OLS, GLM, Logit, Poisson, NegativeBinomial])
+def test_cov_kwds_nonrobust(model):
+    # the keywords had no effect, without any message
+    rng = np.random.default_rng(7126)
+    x = add_constant(rng.standard_normal(60))
+    endog = x[:, 1] + rng.standard_normal(60) > 0
+    if model is NegativeBinomial:
+        endog = rng.negative_binomial(2, 0.4, 60)
+    mod = model(endog.astype(float), x)
+    kwds = {} if model in (OLS, GLM) else {"disp": 0}
+    kwds["cov_type"] = "nonrobust"
+    res = mod.fit(**kwds)
+    groups = np.arange(60) // 6
+    with pytest.warns(FutureWarning, match="cov_kwds has no effect") as record:
+        res_k = mod.fit(cov_kwds={"groups": groups}, **kwds)
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    assert_allclose(res_k.bse, res.bse, rtol=1e-13)
+    # nothing to ignore
+    for cov_kwds in (None, {}, res.cov_kwds):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            mod.fit(cov_kwds=cov_kwds, **kwds)
 
 
 @pytest.mark.parametrize("name", ["sarimax", "markov"])

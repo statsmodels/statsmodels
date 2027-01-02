@@ -1036,7 +1036,7 @@ def acorr_ljungbox(
         The period of a Seasonal time series.  Used to compute the max lag
         for seasonal data which uses min(2*period, nobs // 5) if set. If None,
         then the default rule is used to set the number of lags. When set, must
-        be >= 2.
+        be >= 2 and `lags` is ignored.
     return_df : bool, optional
         Unused. A DataFrame is always returned.
 
@@ -1678,7 +1678,10 @@ def acorr_breusch_godfrey(
     Notes
     -----
     BG adds lags of residual to exog in the design matrix for the auxiliary
-    regression with residuals as endog. See [1]_, section 12.7.1.
+    regression with residuals as endog. See [1]_, section 12.7.1. The residuals
+    before the first observation are set to zero. A constant is added to the
+    auxiliary regression if the model has none, which ``bgtest`` of R does not
+    do, so that the statistics then differ.
 
     For ``AutoReg`` and ``ARDL`` results, the design matrix used in estimation,
     which includes the lagged endogenous and exogenous variables and the
@@ -1877,6 +1880,10 @@ def het_white(resid, exog, interaction_terms=True):
         interaction terms are automatically included in the auxiliary regression.
     interaction_terms : bool, default True
         Flag indicating whether to include interaction terms (x1*x2, x1*x3,...).
+        The columns of ``exog`` themselves are the interaction terms with the
+        constant. If False, then the auxiliary regression has only the squares
+        of the columns, that is the constant, x1**2, x2**2, ..., but not x1,
+        x2, ....
 
     Returns
     -------
@@ -2235,7 +2242,9 @@ def linear_reset(
         * "exog" : Augment exog with powers of exog. Excludes binary
           regressors.
         * "princomp": Augment exog with powers of first principal component of
-          exog.
+          exog. If the model has a constant, then it is the component of the
+          demeaned and standardized non-constant columns. ``resettest`` of R
+          does not standardize them, so that the statistics differ.
     use_f : bool, default False
         Flag indicating whether an F-test should be used (True) or a
         chi-square test (False).
@@ -2272,6 +2281,10 @@ def linear_reset(
       is extracted from the correlation matrix of remaining columns. All
       columns are used if the constant is implicit, for example if exog has a
       dummy variable for every level of a factor.
+
+    ``resettest`` of R standardizes ``endog`` before the regressions, so that
+    its statistic for fitted values differs if the powers are not 2, 3, ...
+    without gaps, for example for the cube alone.
 
     A power that is a linear combination of exog and of the other powers, such
     as the cube of a regressor that takes 3 values, is not tested, and the
@@ -2960,8 +2973,8 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
     lamda : float, default 0.0
         The weight for Ridge correction to initial (X'X)^{-1}.
     alpha : {0.90, 0.95, 0.99}, default 0.95
-        Confidence level of test, currently only two values supported,
-        used for confidence interval in cusum graph.
+        Confidence level of test, used for confidence interval in cusum graph.
+        Only these three values are supported.
     order_by : array_like, default None
         Integer array specifying the order of the residuals. If not provided,
         the order of the residuals is not changed. If provided, it holds the

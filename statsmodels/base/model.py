@@ -4,7 +4,7 @@ from statsmodels.compat.numpy import np_matrix_rank
 from statsmodels.compat.python import lzip
 
 from collections import defaultdict
-from functools import reduce
+from functools import reduce, wraps
 import warnings
 
 import numpy as np
@@ -1995,6 +1995,39 @@ class Results:
         raise NotImplementedError
 
 
+def _explain_removed_data(summary):
+    """
+    Replace the error of a summary that needs data removed by remove_data
+
+    Parameters
+    ----------
+    summary : callable
+        The summary method of a results class.
+
+    Returns
+    -------
+    callable
+        The method. Where it fails after remove_data(), it raises a ValueError
+        that says why.
+    """
+
+    @wraps(summary)
+    def wrapper(self, *args, **kwargs):
+        try:
+            return summary(self, *args, **kwargs)
+        except (AttributeError, TypeError, ValueError) as exc:
+            message = (
+                "The data were removed by remove_data(), so the summary cannot "
+                "be computed. summary() must be called before remove_data()."
+            )
+            # str(exc) is message if a subclass called the summary of its base
+            if not getattr(self, "_data_removed", False) or str(exc) == message:
+                raise
+            raise ValueError(message) from exc
+
+    return wrapper
+
+
 # TODO: public method?
 class LikelihoodModelResults(Results):
     """
@@ -2168,6 +2201,11 @@ class LikelihoodModelResults(Results):
     # by default we use normal distribution
     # can be overwritten by instances or subclasses
 
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        if "summary" in vars(cls):
+            cls.summary = _explain_removed_data(cls.summary)
+
     def __init__(self, model, params, normalized_cov_params=None, scale=1.0, **kwargs):
         super().__init__(model, params)
         self.normalized_cov_params = normalized_cov_params
@@ -2184,6 +2222,9 @@ class LikelihoodModelResults(Results):
             cov_kwds = kwargs.get("cov_kwds", {})
 
             if cov_type == "nonrobust":
+                from statsmodels.base.covtype import _warn_unused_cov_kwds
+
+                _warn_unused_cov_kwds(cov_kwds)
                 self.cov_type = "nonrobust"
                 self.cov_kwds = {
                     "description": "Standard Errors assume that the covariance matrix "
@@ -2209,12 +2250,16 @@ class LikelihoodModelResults(Results):
     ):
         if use_self is False:
             raise ValueError("use_self should have been removed long ago.  See GH#4401")
-        from statsmodels.base.covtype import get_robustcov_results
+        from statsmodels.base.covtype import (
+            _warn_unused_cov_kwds,
+            get_robustcov_results,
+        )
 
         if cov_kwds is None:
             cov_kwds = {}
 
         if cov_type == "nonrobust":
+            _warn_unused_cov_kwds(cov_kwds)
             self.cov_type = "nonrobust"
             self.cov_kwds = {
                 "description": "Standard Errors assume that the covariance matrix "
@@ -3391,7 +3436,8 @@ class LikelihoodModelResults(Results):
            Any data-dependent statistics needed for displaying a model summary
            can be calculated and memoized by calling ``summary()`` prior to
            calling ``remove_data()``. In general, if ``summary()`` is not
-           called before ``remove_data()``, ``summary()`` will fail.
+           called before ``remove_data()``, ``summary()`` will raise a
+           ``ValueError``.
 
         .. warning::
 
@@ -3417,7 +3463,14 @@ class LikelihoodModelResults(Results):
 
         result._data_attr_model : arrays attached to the model
             instance but not to the results instance
+
+        .. versionchanged:: 0.16.0
+
+           A ``summary()`` that fails because the data were removed raises a
+           ``ValueError`` that says so. It raised a ``TypeError``, an
+           ``AttributeError`` or a ``ValueError`` about an internal array.
         """
+        self._data_removed = True
         # The cached attributes of the results class itself, and those that a
         # base class marks as data with cached_data. The cached values of the
         # base classes are kept otherwise, so that the statistics computed by

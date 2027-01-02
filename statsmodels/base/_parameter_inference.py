@@ -360,7 +360,8 @@ def score_test(
         For ``hypothesis="joint"``, `statistic` and `pvalue` are the
         chisquare test and `k_constraint` is the number of constraints. For
         ``hypothesis="separate"``, `statistic` and `pvalue` are arrays
-        with one z-test per constraint, and `k_constraint` is None.
+        with one z-test for each parameter, followed by one for each column
+        of `exog_extra`, and `k_constraint` is None.
 
     Notes
     -----

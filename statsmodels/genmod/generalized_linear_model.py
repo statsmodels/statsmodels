@@ -362,15 +362,15 @@ class GLM(base.LikelihoodModel):
     +---------------+----------------------------------+
     | Residual Type | Applicable weights               |
     +===============+==================================+
-    | Anscombe      | ``var_weights``                  |
+    | Anscombe      | ``var_weights`` and ``n_trials`` |
     +---------------+----------------------------------+
-    | Deviance      | ``var_weights``                  |
+    | Deviance      | ``var_weights`` and ``n_trials`` |
     +---------------+----------------------------------+
     | Pearson       | ``var_weights`` and ``n_trials`` |
     +---------------+----------------------------------+
-    | Reponse       | ``n_trials``                     |
+    | Response      | ``n_trials``                     |
     +---------------+----------------------------------+
-    | Working       | ``n_trials``                     |
+    | Working       | none                             |
     +---------------+----------------------------------+
 
     A ``DomainWarning`` is issued if ``endog`` is outside of the support of the
@@ -1812,6 +1812,12 @@ class GLM(base.LikelihoodModel):
         cov_kwds : dict-like, optional
             Extra arguments for calculating the covariance of the parameter
             estimates.
+
+            .. deprecated:: 0.16.0
+
+               Keywords with ``cov_type="nonrobust"``, which have no effect,
+               give a ``FutureWarning``. They will raise a ``TypeError`` in
+               statsmodels 0.18.
         use_t : bool, optional
             If True, the Student t-distribution is used for inference.
         full_output : bool, optional
@@ -2322,7 +2328,9 @@ class GLM(base.LikelihoodModel):
                The refit results use the names of pandas data, as those of
                ``fit`` do. Before, they were not wrapped.
         opt_method : str, optional
-            The method used for numerical optimization.
+            The method of ``scipy.optimize.minimize`` used for the ridge fit,
+            ``method="elastic_net"`` with ``L1_wt=0``.  The other fits ignore
+            it.
         **kwargs
             Additional keyword arguments used when fitting the model.
 
@@ -2935,7 +2943,10 @@ class GLMResults(base.LikelihoodModelResults):
         self._data_attr_model.append("mu")
 
         # robust covariance
-        from statsmodels.base.covtype import get_robustcov_results
+        from statsmodels.base.covtype import (
+            _warn_unused_cov_kwds,
+            get_robustcov_results,
+        )
 
         if use_t is None:
             self.use_t = False  # TODO: class default
@@ -2955,6 +2966,7 @@ class GLMResults(base.LikelihoodModelResults):
             )
 
         if cov_type == "nonrobust":
+            _warn_unused_cov_kwds(cov_kwds)
             self.cov_type = "nonrobust"
             self.cov_kwds = {
                 "description": "Standard Errors assume that the covariance matrix of "
@@ -2973,7 +2985,10 @@ class GLMResults(base.LikelihoodModelResults):
     def resid_response(self):
         """
         Response residuals.  The response residuals are defined as
-        `endog` - `fittedvalues`
+        `n_trials` * (`endog` - `mu`), where `n_trials` is the number of trials
+        for the Binomial family and 1 for other families.  For the Binomial
+        family `endog` is the proportion of successes, so the residuals are
+        those of the counts of successes.
         """
         return self._n_trials * (self._endog - self.mu)
 
@@ -3015,8 +3030,8 @@ class GLMResults(base.LikelihoodModelResults):
     def resid_anscombe(self):
         """
         Anscombe residuals.  See sm.families.family for distribution-
-        specific Anscombe residuals. Currently, the unscaled residuals are
-        provided. In a future version, the scaled residuals will be provided.
+        specific Anscombe residuals.  These are the scaled residuals,
+        ``resid_anscombe_scaled``.
         """
         return self.resid_anscombe_scaled
 
@@ -3857,8 +3872,9 @@ class GLMResults(base.LikelihoodModelResults):
             for now.
         count : bool, optional
             If False, treats count variables (if present) as continuous.  This
-            is the default.  Else if True, the marginal effect is the
-            change in probabilities when each observation is increased by one.
+            is the default.  Else if True, the marginal effect of a count
+            variable is half the change of the prediction (of its log for
+            "eyex" and "eydx") between one below and one above its value.
 
         Returns
         -------

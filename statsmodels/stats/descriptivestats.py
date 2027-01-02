@@ -222,10 +222,9 @@ def sign_test(samp, mu0=0):
     where N(+) is the number of values above `mu0`, N(-) is the number of
     values below.  Values equal to `mu0` are discarded.
 
-    The p-value for M is calculated using the binomial distribution
-    and can be interpreted the same as for a t-test. The test-statistic
-    is distributed Binom(min(N(+), N(-)), n_trials, .5) where n_trials
-    equals N(+) + N(-).
+    The p-value is that of the two-sided exact binomial test of
+    min(N(+), N(-)) successes in N(+) + N(-) trials with probability 0.5,
+    and can be interpreted the same as for a t-test.
 
     .. versionchanged:: 0.16.0
 

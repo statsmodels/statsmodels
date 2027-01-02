@@ -26,7 +26,11 @@ def anderson_statistic(x, dist="norm", fit=True, params=(), axis=0):
         The assumed distribution under the null of test statistic.
     fit : bool, optional
         If True, then the distribution parameters are estimated.
-        Currently only for 1d data x, except in case dist='norm'.
+        Currently only for 1d data x, except in case dist='norm'. A
+        distribution of scipy is fit with ``dist.fit``, which also estimates
+        loc. With ``stats.expon`` loc is then the smallest observation and the
+        statistic is infinite; use ``fit=False`` and ``params=(0, x.mean())``
+        for an exponential distribution that starts at 0.
     params : tuple, optional
         The optional distribution parameters if fit is False.
     axis : int, optional

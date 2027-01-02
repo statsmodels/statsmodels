@@ -103,8 +103,18 @@ def drop_missing(y, x=None, axis=1):
         return np.compress(keepidx, y, axis=keep_axis)
 
 
+def _warn_constant_not_added():
+    warnings.warn(
+        "data already has a constant column, so no constant was added. Pass "
+        'has_constant="skip" to silence this warning, or has_constant="add" '
+        "to add a constant anyway.",
+        UserWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
+
+
 # TODO: add an axis argument to this for sysreg
-def add_constant(data, prepend=True, has_constant="skip"):
+def add_constant(data, prepend=True, has_constant=None):
     """
     Add a column of ones to an array
 
@@ -116,10 +126,11 @@ def add_constant(data, prepend=True, has_constant="skip"):
         If True (default), the constant is in the first column. If False, the
         constant is appended (last column).
     has_constant : {'raise', 'add', 'skip'}, optional
-        Behavior if ``data`` already has a constant. The default will return
-        data without adding another constant. If 'raise', will raise an
-        error if any column has a constant value. Using 'add' will add a
-        column of 1s if a constant column is present.
+        Behavior if ``data`` already has a constant. If 'skip', the data are
+        returned without adding another constant. The default, None, does the
+        same and gives a ``UserWarning`` that no constant was added. If
+        'raise', will raise an error if any column has a constant value. Using
+        'add' will add a column of 1s if a constant column is present.
 
     Returns
     -------
@@ -135,6 +146,10 @@ def add_constant(data, prepend=True, has_constant="skip"):
 
     .. versionchanged:: 0.16.0
 
+       The default of `has_constant` gives a ``UserWarning`` when no constant
+       is added because `data` already has a constant column. No warning was
+       given. The returned values are the same.
+
        A bool ndarray is accepted. It raised a TypeError.
 
        `has_constant` is checked, and is not case-sensitive, for an ndarray
@@ -149,11 +164,19 @@ def add_constant(data, prepend=True, has_constant="skip"):
        statsmodels 0.18.
     """
     options = ("raise", "add", "skip")
+    # the default does what "skip" does, and warns if it skips
+    warn_skip = has_constant is None
+    if warn_skip:
+        has_constant = "skip"
     if _is_using_pandas(data, None):
         from statsmodels.tsa.tsatools import add_trend
 
         has_constant = string_like(has_constant, "has_constant", options=options)
-        return add_trend(data, trend="c", prepend=prepend, has_constant=has_constant)
+        out = add_trend(data, trend="c", prepend=prepend, has_constant=has_constant)
+        # add_trend did not add a column
+        if warn_skip and out.shape[1] == (1 if data.ndim == 1 else data.shape[1]):
+            _warn_constant_not_added()
+        return out
 
     # Special case for NumPy
     x = np.asarray(data)
@@ -169,6 +192,8 @@ def add_constant(data, prepend=True, has_constant="skip"):
     if is_nonzero_const.any():
         has_constant = string_like(has_constant, "has_constant", options=options)
         if has_constant == "skip":
+            if warn_skip:
+                _warn_constant_not_added()
             return x
         elif has_constant == "raise":
             if ndim == 1:

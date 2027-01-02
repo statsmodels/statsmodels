@@ -126,6 +126,31 @@ def _warn_unknown_cov_kwds(kwds, valid):
         )
 
 
+def _warn_unused_cov_kwds(cov_kwds):
+    """
+    Warn about keywords that have no effect with cov_type "nonrobust"
+
+    Parameters
+    ----------
+    cov_kwds : dict or None
+        The keywords that were passed.
+
+    Warns
+    -----
+    FutureWarning
+        If there are keywords other than "description", which the `cov_kwds`
+        of results contain.
+    """
+    if cov_kwds and set(cov_kwds) - {"description"}:
+        warnings.warn(
+            "cov_kwds has no effect with cov_type='nonrobust', the default. Set "
+            "the cov_type that uses the keywords. This will raise a TypeError "
+            "in statsmodels 0.18.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+
+
 def _model_row_labels(model, nrows):
     """
     The labels of the rows of the data of a model that an input refers to

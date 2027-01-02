@@ -122,22 +122,24 @@ cdef class STL(object):
            period of the frequency of its index, for example 12 for monthly
            periods, where it raised a ValueError.
     seasonal : int, optional
-        Length of the seasonal smoother. Must be an odd integer, and should
+        Length of the seasonal smoother. Must be an odd integer >= 3, and should
         normally be >= 7 (default).
     trend : int, optional
-        Length of the trend smoother. Must be an odd integer. If not provided
-        uses the smallest odd integer greater than
+        Length of the trend smoother. Must be an odd integer larger than
+        `period`. If not provided uses the smallest odd integer that is at least
         1.5 * period / (1 - 1.5 / seasonal), following the suggestion in
         the original implementation.
     low_pass : int, optional
-        Length of the low-pass filter. Must be an odd integer >=3. If not
-        provided, uses the smallest odd integer > period.
+        Length of the low-pass filter. Must be an odd integer >=3 larger than
+        `period`. If not provided, uses the smallest odd integer > period.
     seasonal_deg : int, optional
         Degree of seasonal LOESS. 0 (constant) or 1 (constant and trend).
     trend_deg : int, optional
         Degree of trend LOESS. 0 (constant) or 1 (constant and trend).
     low_pass_deg : int, optional
         Degree of low pass LOESS. 0 (constant) or 1 (constant and trend).
+        The degrees are not checked: any positive value of `seasonal_deg`,
+        `trend_deg` or `low_pass_deg` is used as 1, and any other as 0.
     robust : bool, optional
         Flag indicating whether to use a weighted version that is robust to
         some forms of outliers.
@@ -346,7 +348,9 @@ cdef class STL(object):
         ----------
         inner_iter : int, optional
             Number of iterations to perform in the inner loop. If not provided
-            uses 2 if ``robust`` is True, or 5 if not.
+            uses 2 if ``robust`` is True, or 5 if not. Should be at least 1: it
+            is not checked, and with 0 or less the seasonal and trend
+            components are zero.
         outer_iter : int, optional
             Number of iterations to perform in the outer loop. If not provided
             uses 15 if ``robust`` is True, or 0 if not.

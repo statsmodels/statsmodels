@@ -1,0 +1,4 @@
+- ``add_constant`` gives a ``UserWarning`` when `data` already has a constant
+  column, so that no constant is added. Pass ``has_constant="skip"`` for the
+  same result without the warning, or ``has_constant="add"`` to add a constant
+  anyway. The returned values do not change. :pr:`12996`

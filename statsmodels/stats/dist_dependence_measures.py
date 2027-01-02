@@ -155,7 +155,7 @@ def distance_covariance_test(x, y, B=None, method="auto", rng=None):
     -----
     The test applies to random vectors of arbitrary dimensions, i.e., `x`
     can be a 1-D vector of observations for a single random variable while
-    `y` can be a `k` by `n` 2-D array (where `k > 1`). In other words, it
+    `y` can be an `n` by `k` 2-D array (where `k > 1`). In other words, it
     is also possible for `x` and `y` to both be 2-D arrays and have the
     same number of rows (observations) while differing in the number of
     columns.

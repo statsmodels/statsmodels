@@ -49,7 +49,7 @@ class ProcessCovariance:
     An implementation of this class is based on a positive definite
     correlation function h that maps real numbers to the interval [0,
     1], such as the Gaussian (squared exponential) correlation
-    function :math:`\exp(-x^2)`.  It also depends on a positive
+    function :math:`\exp(-x^2 / 2)`.  It also depends on a positive
     scaling function `s` and a positive smoothness function `u`.
     """
 
@@ -116,6 +116,9 @@ class GaussianCovariance(ProcessCovariance):
 
       s[i] \cdot s[j] \cdot h(|time[i] - time[j]| / \sqrt{(u[i] + u[j]) /
       2}) \cdot \frac{u[i]^{1/4}u[j]^{1/4}}{\sqrt{(u[i] + u[j])/2}}
+
+    where :math:`s` is the scale, :math:`u` is the smoothness and
+    :math:`h(x) = \exp(-x^2 / 2)`.
 
     The ProcessMLE class allows linear models with this covariance
     structure to be fit using maximum likelihood (ML). The mean and

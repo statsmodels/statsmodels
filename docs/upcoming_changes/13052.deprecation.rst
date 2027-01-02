@@ -1,0 +1,3 @@
+- ``nan`` in the data of ``to_table`` without ``bins`` is deprecated and will
+  raise a ``ValueError`` after statsmodels 0.18 is released. ``nan`` is counted
+  as a rating category. Delete the rows with missing ratings. :pr:`13052`

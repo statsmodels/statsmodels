@@ -442,6 +442,17 @@ def test_rank_compare_ord():
         assert s1 == s2
 
 
+@pytest.mark.parametrize("func", [rank_compare_2indep, rank_compare_2ordinal])
+def test_rank_compare_use_t_not_bool_deprecated(func):
+    x1, x2 = [24, 37, 21, 19, 6], [11, 51, 22, 21, 7]
+    with pytest.warns(FutureWarning, match="use_t"):
+        res = func(x1, x2, use_t="False")
+    # converted as before, the string is True
+    assert res.use_t is True
+    expected = func(x1, x2).test_prob_superior().pvalue
+    assert_allclose(res.test_prob_superior().pvalue, expected, rtol=1e-13)
+
+
 @pytest.mark.parametrize("use_t", [np.False_, 0])
 def test_rank_compare_use_t_false_like(use_t):
     # conf_int checked `use_t is False`: with a false value that is not the

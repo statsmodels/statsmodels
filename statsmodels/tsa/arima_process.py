@@ -674,11 +674,11 @@ def ar2arma(ar_des, p, q, n=20, mse="ar", start=None):
     """
     Find arma approximation to ar process
 
-    This finds the ARMA(p,q) coefficients that minimize the integrated
-    squared difference between the impulse_response functions (MA
-    representation) of the AR and the ARMA process. This does not check
-    whether the MA lag polynomial of the ARMA process is invertible, neither
-    does it check the roots of the AR lag polynomial.
+    This finds the ARMA(p,q) lag polynomials for which the first `n`
+    coefficients of the AR representation, ar(L)/ma(L), have the smallest sum
+    of squared differences to `ar_des`. This does not check whether the MA lag
+    polynomial of the ARMA process is invertible, neither does it check the
+    roots of the AR lag polynomial.
 
     Parameters
     ----------
@@ -1293,6 +1293,12 @@ class ArmaProcess:
         --------
         statsmodels.tsa.arima.model.ARIMA
             The models class used to create the ArmaProcess
+
+        Notes
+        -----
+        The process has the reduced form AR and MA lag polynomials of the model,
+        including seasonal terms. The differencing of an integrated model and
+        the variance of the innovations are not part of an ArmaProcess.
         """
         if nobs is None:
             nobs = model_results.nobs

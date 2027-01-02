@@ -410,8 +410,8 @@ def adfuller(
         * If "AIC" (default) or "BIC", then the number of lags is chosen
           to minimize the corresponding information criterion.
         * "t-stat" based choice of maxlag.  Starts with maxlag and drops a
-          lag until the t-statistic on the last lag length is significant
-          using a 5%-sized test.
+          lag until the absolute t-statistic of the last lag is at least
+          1.645, the critical value of a two-sided 10% test.
         * If None, then the number of included lags is set to maxlag.
     store : bool, optional
         If True, then a result instance is returned additionally to
@@ -1765,6 +1765,7 @@ def pacf(
         Number of lags to return autocorrelation for. If not provided,
         uses min(10 * np.log10(nobs), nobs // 2 - 1). The returned value
         includes lag 0 (ie., 1) so size of the pacf vector is (nlags + 1,).
+        At most nobs // 2.
     method : str, optional
         Specifies which method for the calculations to use.
 
@@ -2289,7 +2290,8 @@ def _pccf_ols(x, y, nlags):
                 np.column_stack(
                     [x[indices + j] for j in range(1, h)]
                     + [y[indices + j] for j in range(1, h)]
-                )
+                ),
+                has_constant="skip",
             )
             targets = np.column_stack([x[indices], y[indices + h]])
             coeffs = np.linalg.lstsq(carriers, targets, rcond=None)[0]
@@ -2363,7 +2365,7 @@ def pccf(
     nlags : int, optional
         Number of lags to return partial cross-correlations for.
         If not provided, uses
-        min(10 * np.log10(nobs), nobs // 2 - 1).
+        min(10 * np.log10(nobs), nobs // 2 - 1). At most nobs // 2.
     method : str, optional
         Specifies which method for the calculations to use.
 
@@ -3103,8 +3105,11 @@ def grangercausalitytests(x, maxlag, addconst=True):
 
         # add constant
         if addconst:
-            dtaown = add_constant(dta[:, 1 : (mxlg + 1)], prepend=False)
-            dtajoint = add_constant(dta[:, 1:], prepend=False)
+            # a constant column is found below
+            dtaown = add_constant(
+                dta[:, 1 : (mxlg + 1)], prepend=False, has_constant="skip"
+            )
+            dtajoint = add_constant(dta[:, 1:], prepend=False, has_constant="skip")
             if (
                 dtajoint.shape[1] == (dta.shape[1] - 1)
                 or (dtajoint.max(0) == dtajoint.min(0)).sum() != 1
@@ -3252,8 +3257,8 @@ def coint(
         * If "AIC" (default) or "BIC", then the number of lags is chosen
           to minimize the corresponding information criterion.
         * "t-stat" based choice of maxlag.  Starts with maxlag and drops a
-          lag until the t-statistic on the last lag length is significant
-          using a 5%-sized test.
+          lag until the absolute t-statistic of the last lag is at least
+          1.645, the critical value of a two-sided 10% test.
     return_results : bool, optional
         Not used. A ``CointResult`` is returned for every value. It is a
         named tuple, so it also unpacks as the tuple
@@ -5249,8 +5254,8 @@ class ZivotAndrewsUnitRoot:
             * if "AIC" (default) or "BIC", then the number of lags is chosen
               to minimize the corresponding information criterion,
             * "t-stat" based choice of maxlag.  Starts with maxlag and drops a
-              lag until the t-statistic on the last lag length is significant
-              using a 5%-sized test.
+              lag until the absolute t-statistic of the last lag is at least
+              1.645, the critical value of a two-sided 10% test.
 
         Returns
         -------

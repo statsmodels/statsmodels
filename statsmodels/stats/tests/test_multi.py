@@ -704,6 +704,15 @@ def test_fdr_twostage_iter_removed():
         fdrcorrection_twostage(np.array([0.01, 0.2]), iter=True)
 
 
+@pytest.mark.parametrize("func", [fdrcorrection, fdrcorrection_twostage])
+def test_fdr_is_sorted_not_bool_deprecated(func):
+    pvals = np.array([0.5, 0.01, 0.2])
+    with pytest.warns(FutureWarning, match="is_sorted"):
+        res = func(pvals, is_sorted="no")
+    # converted as before, "no" is True
+    assert_allclose(res[1], func(pvals, is_sorted=True)[1], rtol=1e-13)
+
+
 def test_fdrcorrection_invalid_method_raises():
     pvals = np.array([0.01, 0.02, 0.3, 0.04, 0.5])
     with pytest.raises(ValueError, match="method"):
@@ -939,6 +948,21 @@ def test_null_distribution_empty_null_region():
         NullDistribution(zs)
     with pytest.raises(RuntimeError, match="No Z-scores fall between"):
         NullDistribution(zs, null_lb=-2.5, null_ub=1.0)
+
+
+@pytest.mark.parametrize(
+    "flag", ["estimate_mean", "estimate_scale", "estimate_null_proportion"]
+)
+def test_null_distribution_flag_not_bool_deprecated(flag):
+    zs = norm.ppf(np.linspace(0.001, 0.999, 500))
+    with pytest.warns(FutureWarning, match=flag):
+        res = NullDistribution(zs, **{flag: "no"})
+    expected = NullDistribution(zs, **{flag: True})
+    assert_allclose(
+        [res.mean, res.sd, res.null_proportion],
+        [expected.mean, expected.sd, expected.null_proportion],
+        rtol=1e-13,
+    )
 
 
 def test_null_distribution_pdf_array_like():

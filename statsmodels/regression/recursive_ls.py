@@ -28,6 +28,7 @@ from statsmodels.tsa.statespace.mlemodel import (
     MLEResultsWrapper,
     PredictionResults,
     PredictionResultsWrapper,
+    _warn_missing_drop,
 )
 from statsmodels.tsa.statespace.tools import concat
 
@@ -69,6 +70,12 @@ class RecursiveLS(MLEModel):
         Keyword arguments may be used to provide default values for state
         space matrices or for Kalman filtering options. See
         `Representation`, and `KalmanFilter` for more details.
+
+        .. deprecated:: 0.16.0
+
+           ``missing="drop"`` has no effect and gives a FutureWarning. It will
+           raise a ValueError after statsmodels 0.18 is released. A nan in
+           `endog` is treated as a missing observation.
 
     Notes
     -----
@@ -155,6 +162,10 @@ class RecursiveLS(MLEModel):
 
         # Handle coefficient initialization
         kwargs.setdefault("initialization", "diffuse")
+
+        # from_formula passes missing="drop" and drops the rows itself
+        if kwargs.get("missing") == "drop" and "formula" not in kwargs:
+            _warn_missing_drop()
 
         # Remove some formula-specific kwargs
         formula_kwargs = ["missing", "missing_idx", "formula", "model_spec"]
@@ -634,9 +645,12 @@ class RecursiveLSResults(MLEResults):
         Cumulative sum of standardized recursive residuals statistics
 
         An array of length `nobs - d` holding the CUSUM statistics, where
-        `d` is ``max(nobs_diffuse, loglikelihood_burn)``, which is `k_exog`
-        less the number of linear constraints by default. The CUSUM
-        statistic takes the form:
+        `d` is ``max(nobs_diffuse, loglikelihood_burn)``. By default, this is
+        the number of periods until all coefficients are identified: `k_exog`
+        less the number of linear constraints, or more if a coefficient is
+        identified later, such as that of a dummy variable that is zero in the
+        first periods. The recursive residuals before that period are not used.
+        The CUSUM statistic takes the form:
 
         .. math::
 
@@ -687,9 +701,9 @@ class RecursiveLSResults(MLEResults):
         -------
         cusum_squares : ndarray
             An array of length `nobs - d` holding the CUSUM of squares
-            statistics, where `d` is ``max(nobs_diffuse, loglikelihood_burn)``,
-            which is `k_exog` less the number of linear constraints by
-            default.
+            statistics, where `d` is ``max(nobs_diffuse, loglikelihood_burn)``.
+            By default, this is the number of periods until all coefficients
+            are identified, see `cusum`.
 
         The CUSUM of squares statistic takes the form:
 
@@ -1278,8 +1292,8 @@ class RecursiveLSResults(MLEResults):
 
         Parameters
         ----------
-        alpha : float, optional
-            The plotted significance bounds are alpha %.
+        alpha : {0.01, 0.02, 0.05, 0.1, 0.2}, optional
+            The significance level of the plotted bounds. Default is 0.05.
         legend_loc : str, optional
             The location of the legend in the plot. Default is upper left.
         fig : Figure, optional

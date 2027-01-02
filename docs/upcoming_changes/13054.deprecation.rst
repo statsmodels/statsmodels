@@ -1,0 +1,5 @@
+- Flags of the contingency table classes and tests, ``mcnemar``,
+  ``gof.chisquare``, ``chisquare_effectsize``, ``cohens_kappa`` and the rank
+  comparisons that are not bools, such as ``"False"``, which counts as True,
+  are deprecated and will raise a ``TypeError`` in statsmodels 0.18.
+  :pr:`13054`

@@ -399,7 +399,9 @@ class _BaseInfluenceMixin:
         ----------
         y_var : str, optional
             Name of attribute or shortcut for predefined attributes that will
-            be plotted on the y-axis.
+            be plotted on the y-axis. ``"dfbeta"`` is such a shortcut, it plots
+            ``dfbetas``, the changes divided by their standard errors, of the
+            parameter given by idx.
         threshold : None or float, optional
             Threshold for adding annotation with observation labels.
             Observations for which the absolute value of the y_var is larger
@@ -460,7 +462,8 @@ class MLEInfluence(_BaseInfluenceMixin):
         from the results instance.
     endog : ndarray, optional
         Endogenous (response) variable to use instead of
-        ``results.model.endog``.
+        ``results.model.endog``. Only its length is used, in index plots. The
+        measures are computed from ``results``.
     exog : ndarray, optional
         Exogenous (design) variable to use instead of ``results.model.exog``.
     hat_matrix_diag : array_like, optional
@@ -1563,9 +1566,12 @@ class GLMInfluence(MLEInfluence):
         from the results instance.
     endog : ndarray, optional
         Endogenous (response) variable to use instead of
-        ``results.model.endog``.
+        ``results.model.endog``. Only its length is used, in index plots. The
+        measures are computed from ``results``.
     exog : ndarray, optional
-        Exogenous (design) variable to use instead of ``results.model.exog``.
+        The design matrix weighted by the square root of the weights of the
+        hat matrix, as ``GLMResults.get_influence`` provides it, used for the
+        information matrix. It is computed from ``results`` if not given.
     hat_matrix_diag : array_like, optional
         Diagonal of the generalized leverage, one value for each observation,
         to use instead of the value computed internally.

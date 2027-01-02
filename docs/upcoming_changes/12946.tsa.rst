@@ -1,0 +1,6 @@
+- ``ARIMA`` with ``missing="drop"`` and a ``nan`` in ``endog`` raised a
+  ``ValueError`` if the model had a trend or ``exog``. It now gives the results
+  of the model without the argument. :pr:`12946`
+- ``append`` to the results of a ``SARIMAX`` with dates,
+  ``simple_differencing=True`` and ``missing="drop"`` raised a ``ValueError``.
+  :pr:`12946`
