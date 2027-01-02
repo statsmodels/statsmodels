@@ -1,0 +1,3 @@
+- ``info_criteria("gbic")`` counts the same parameters and observations as
+  ``bic``. It did not count alpha of the count models and undercounted for
+  ``MNLogit``. :pr:`13006`
