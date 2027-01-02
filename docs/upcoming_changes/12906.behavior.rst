@@ -1,0 +1,4 @@
+- The fits of ``ExponentialSmoothing`` and ``Holt`` do not stop at parameters
+  for which a multiplicative trend or season makes the sum of squared errors
+  nan or huge. Such fits did not converge and could be far from the minimum.
+  ``mle_retvals.fun`` is the sum at the returned parameters. :pr:`12906`
