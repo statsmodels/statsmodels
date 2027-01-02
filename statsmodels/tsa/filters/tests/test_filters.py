@@ -1295,6 +1295,19 @@ def test_fftconvolve3_complex_dtype():
     assert np.iscomplexobj(fftconvolve3(xc, ma, ar, mode="full"))
 
 
+@pytest.mark.parametrize("in2", [[1.0], None])
+def test_fftconvolve3_complex_in3(in2):
+    # in1 * in2 is a multiple of in3, so that the inverse filter is exact
+    quotient = np.array([2.0, -1.0, 3.0])
+    in3 = np.array([1.0, 0.5j])
+    product = np.convolve(quotient, in3)
+    res = fftconvolve3(product.real, in2, in3)
+    # the real and the imaginary part of the product are filtered separately
+    res = res + 1j * fftconvolve3(product.imag, in2, in3)
+    assert_allclose(res[:3], quotient, rtol=1e-12)
+    assert_allclose(res[3:], 0, atol=1e-12)
+
+
 def test_fftconvolveinv_roundtrip():
     # fftconvolveinv deconvolves, so it inverts np.convolve
     rs = np.random.RandomState(12345)
