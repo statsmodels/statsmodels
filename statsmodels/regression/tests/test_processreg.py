@@ -423,6 +423,25 @@ def test_degrees_of_freedom(const, noise):
     assert_allclose(res.df_model, k_params - int(const), rtol=1e-12)
 
 
+def test_t_test_formula_model():
+    # Every formula model repeats the name of the intercept, which patsy did
+    # not accept
+    df = _formula_data()
+    mod = ProcessMLE.from_formula(
+        "y ~ x", df, scale_formula="1", smooth_formula="1", time="time", groups="g"
+    )
+    with warns_or_none(ConvergenceWarning, match="Fitting did not converge"):
+        res = mod.fit()
+    names = list(mod.data.param_names)
+    assert names.count("Intercept") > 1
+    k_params = len(names)
+    tt = res.t_test(np.eye(k_params))
+    assert_allclose(tt.effect, res.params, rtol=1e-12)
+    assert_allclose(tt.sd, res.bse, rtol=1e-12)
+    ft = res.f_test(np.eye(k_params)[1:2])
+    assert_allclose(ft.statistic, np.asarray(res.tvalues)[1] ** 2, rtol=1e-10)
+
+
 def test_summary_after_remove_data():
     # summary() must still work after remove_data() has been called
     rs = np.random.RandomState(8234)
