@@ -1130,6 +1130,38 @@ def test_autoreg_plot_err(close_figures):
         res.plot_predict(0, end=50, in_sample=False)
 
 
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("in_sample", [True, False])
+@pytest.mark.parametrize("freq", ["M", "Q", "D"])
+def test_plot_predict_period_index(freq, in_sample, close_figures):
+    # PeriodIndex data raised a TypeError
+    index = pd.period_range("2000-01-01", periods=30, freq=freq)
+    y = pd.Series(np.random.default_rng(0).standard_normal(30), index=index)
+    res = AutoReg(y, 2).fit()
+    fig = res.plot_predict(20, 35, in_sample=in_sample)
+    ax = fig.axes[0]
+    pred = res.predict(20, 35)
+    first = 0 if in_sample else 10
+    line = ax.get_lines()[0]
+    np.testing.assert_array_equal(
+        line.get_xdata(), pred.index[first:].to_timestamp().to_numpy()
+    )
+    assert_allclose(line.get_ydata(), pred.iloc[first:], rtol=1e-12)
+    assert len(ax.collections) == 1
+
+
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("model", [AutoReg, ARDL])
+def test_plot_predict_array_out_of_sample_only(model, close_figures):
+    # in_sample=False was ignored for arrays, which have no labels
+    y = np.random.default_rng(0).standard_normal(30)
+    res = model(y, 2).fit()
+    line = res.plot_predict(20, 35, in_sample=False).axes[0].get_lines()[0]
+    # Locations in the plot of the predictions, as with in_sample=True
+    np.testing.assert_array_equal(line.get_xdata(), np.arange(10, 16))
+    assert_allclose(line.get_ydata(), res.predict(20, 35)[10:], rtol=1e-12)
+
+
 def test_autoreg_resids():
     idx = pd.date_range(dt.datetime(1900, 1, 1), periods=250, freq="ME")
     rs = np.random.RandomState(982733)

@@ -1740,9 +1740,13 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
 
         ax = fig.add_subplot(111)
         mean = predictions.predicted_mean
+        if not isinstance(mean, pd.Series):
+            mean = pd.Series(mean)
+        elif isinstance(mean.index, pd.PeriodIndex):
+            # matplotlib cannot plot periods
+            mean = mean.set_axis(mean.index.to_timestamp())
         if not in_sample and oos:
-            if isinstance(mean, pd.Series):
-                mean = mean.iloc[-oos:]
+            mean = mean.iloc[-oos:]
         elif not in_sample:
             raise ValueError(
                 "in_sample is False but there are no out-of-sample forecasts to plot."
