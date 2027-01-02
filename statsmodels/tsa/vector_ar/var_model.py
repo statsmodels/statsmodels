@@ -2906,7 +2906,14 @@ class VARResults(VARProcess):
         ----------
         nlags : int, optional
             The number of lags tested must be larger than the number of lags
-            included in the VAR model.
+            included in the VAR model and smaller than the number of
+            observations.
+
+            .. versionchanged:: 0.16.0
+
+               nlags of at least the number of observations raises a
+               ValueError. The added lags had no autocovariances, so the
+               p-value tended to 1, or was nan with `adjusted`.
         signif : float, optional
             The significance level of the test, between 0 and 1.
 
@@ -2939,6 +2946,11 @@ class VARResults(VARProcess):
                 "The whiteness test can only be used when nlags "
                 "is larger than the number of lags included in "
                 f"the model ({self.k_ar})."
+            )
+        if nlags >= self.nobs:
+            raise ValueError(
+                f"nlags must be smaller than the number of observations "
+                f"({self.nobs}), got {nlags}."
             )
         statistic = 0
         u = np.asarray(self.resid)
