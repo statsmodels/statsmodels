@@ -3305,6 +3305,12 @@ def coint(
     Auxiliary regressions. Not implemented yet, currently assumes no nans
     and no gaps in time series.
 
+    .. versionchanged:: 0.16.0
+
+       A constant `y0` and a constant column of `y1` raise a ``ValueError``, as
+       a constant series does in :func:`adfuller`. The p-value of a constant
+       `y0` was 0, which is evidence for cointegration.
+
     .. deprecated:: 0.16.0
 
        A Series `y0` and a Series or DataFrame `y1` are paired by position,
@@ -3344,6 +3350,10 @@ def coint(
 
     nobs, k_vars = y1.shape
     k_vars += 1  # add 1 for y0
+    if nobs > 0 and y0.max() == y0.min():
+        raise ValueError("Invalid input, y0 is constant")
+    if nobs > 0 and np.any(y1.max(axis=0) == y1.min(axis=0)):
+        raise ValueError("Invalid input, y1 is constant or has a constant column")
 
     if trend == "n":
         xx = y1
@@ -4589,6 +4599,15 @@ def range_unit_root_test(x, store=False, *, result_object: bool | None = None):
     resstore : (optional) instance of ResultsStore
         An instance of a dummy class with results attached as attributes.
 
+    Raises
+    ------
+    ValueError
+        If `x` is constant, as in the other unit root and stationarity tests.
+
+        .. versionchanged:: 0.16.0
+
+           The p-value of a constant series was 0.01.
+
     Notes
     -----
     The critical values are interpolated in the number of observations from
@@ -4623,6 +4642,8 @@ def range_unit_root_test(x, store=False, *, result_object: bool | None = None):
     result_object = bool_like(result_object, "result_object", optional=True)
 
     nobs = x.shape[0]
+    if nobs > 0 and x.max() == x.min():
+        raise ValueError("Invalid input, x is constant")
 
     # Table from [1] has been replicated using 200,000 samples
     # Critical values for new n_obs values have been identified

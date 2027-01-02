@@ -231,6 +231,16 @@ def bds(x, max_dim=2, epsilon=None, distance=1.5):
         The p-values associated with the BDS statistic, of the same shape
         as ``bds_stat``.
 
+    Raises
+    ------
+    ValueError
+        If ``x`` is constant.
+
+        .. versionchanged:: 0.16.0
+
+           The p-value of a constant series was 1 or nan, depending on rounding
+           error.
+
     Notes
     -----
     The null hypothesis of the test statistic is for an independent and
@@ -252,6 +262,9 @@ def bds(x, max_dim=2, epsilon=None, distance=1.5):
     if max_dim < 2 or max_dim >= nobs_full:
         raise ValueError("Maximum embedding dimension must be in the range"
                          f" [2,len(x)-1]. Got {max_dim:d}.")
+    if x.max() == x.min():
+        # all distances are zero, so the variance of the statistic is zero
+        raise ValueError("Invalid input, x is constant")
 
     # Cache the indicators
     indicators = distance_indicators(x, epsilon, distance)

@@ -220,6 +220,11 @@ class LeybourneMcCabeStationarity:
         ----------
         x : array_like
             data series
+
+            .. versionchanged:: 0.16.0
+
+               A constant series raises a ``ValueError``. The statistic was nan
+               or, by rounding error, any number.
         arlags : None or int, optional
             Number of autoregressive terms to include. If None, the number
             of lags is selected using the empirical autolag procedure. The
@@ -410,6 +415,8 @@ class LeybourneMcCabeStationarity:
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
         x = array_like(x, "x", dtype=None, maxdim=2, ndim=2, shape=(None, 1))
+        if x.size > 0 and x.max() == x.min():
+            raise ValueError("Invalid input, x is constant")
         # determine AR order if not specified
         if arlags is None:
             arlags = self._autolag(x)

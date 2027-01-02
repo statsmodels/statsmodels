@@ -1,0 +1,3 @@
+- ``range_unit_root_test``, ``leybourne``, ``bds`` and ``coint`` raise a
+  ``ValueError`` for a constant series, as ``adfuller``, ``kpss`` and
+  ``zivot_andrews`` do. They returned a p-value or nan. :pr:`12976`
