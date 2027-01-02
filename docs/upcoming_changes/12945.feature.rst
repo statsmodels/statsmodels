@@ -1,0 +1,4 @@
+- The bilogistic dependence function ``AsymBiLogistic`` accepts arrays and has
+  analytical first and second derivatives, so that ``pdf``, ``logpdf`` and
+  ``cdf`` of ``ExtremeValueCopula`` work with this model for several
+  observations. :pr:`12945`

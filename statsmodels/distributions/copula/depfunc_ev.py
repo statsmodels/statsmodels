@@ -9,7 +9,7 @@ License: BSD-3
 """
 
 import numpy as np
-from scipy import stats
+from scipy import special, stats
 
 from statsmodels.tools._validation import array_like
 from statsmodels.tools._validation.validation import _to_float
@@ -284,25 +284,78 @@ transform_tawn2 = AsymMixed()
 
 
 class AsymBiLogistic(PickandDependence):
-    """bilogistic model of Coles and Tawn 1994, Joe, Smith and Weissman 1992
+    r"""bilogistic model of Coles and Tawn 1994, Joe, Smith and Weissman 1992
 
     restrictions:
      - (beta, delta) in (0,1)^2 or
      - (beta, delta) in (-inf,0)^2
 
-    not vectorized because of numerical integration
+    Notes
+    -----
+    The dependence function is
+
+    .. math::
+
+       A(t) = \int_0^1 \max\left((1 - \beta) w^{-\beta} (1 - t),
+              (1 - \delta) (1 - w)^{-\delta} t\right) dw
+
+    The two terms are monotonic in opposite directions and cross once, at
+    :math:`w^*`. Each side of the crossing integrates in closed form. With
+
+    .. math::
+
+       B(t) = (1 - t) (w^*)^{1 - \beta} + t (1 - w^*)^{1 - \delta}
+
+    :math:`A(t) = B(t)` for positive parameters and :math:`A(t) = 1 - B(t)`
+    for negative parameters.
+
+    The terms are equal at :math:`w^*`, so the derivative of `B` with respect
+    to :math:`w^*` is zero and
+
+    .. math::
+
+       B'(t) = (1 - w^*)^{1 - \delta} - (w^*)^{1 - \beta}
+
+    The second derivative follows from the implicit derivative of
+    :math:`w^*`.
     """
     k_args = 2
+
+    @staticmethod
+    def _crossing(t, beta, delta):
+        """Logs of w and 1 - w at the crossing of the two terms.
+
+        The equation is solved by Newton's method for x = log(w / (1 - w)).
+        The log-ratio of the two terms is monotonic and either convex or
+        concave in x, so the iterations converge from any starting value.
+        """
+        x = np.zeros_like(t)
+        # division by zero: log(0) if t is 0 or 1
+        with np.errstate(divide="ignore"):
+            const = np.log1p(-t) - np.log(t) + np.log((1 - beta) / (1 - delta))
+            # the crossing is at 0 or 1 if t is 0 or 1
+            bound = np.isinf(const)
+            x_bound = const if beta + delta > 0 else -const
+            const = np.where(bound, 0.0, const)
+            for _ in range(100):
+                w = special.expit(x)
+                diff = (const - beta * special.log_expit(x) +
+                        delta * special.log_expit(-x))
+                step = diff / (beta * (1 - w) + delta * w)
+                x = x + step
+                if np.all(np.abs(step) <= 1e-14 * (1 + np.abs(x))):
+                    break
+        x = np.where(bound, x_bound, x)
+        return special.log_expit(x), special.log_expit(-x)
 
     def evaluate(self, t, beta, delta):
         """Evaluate the bilogistic Pickands dependence function.
 
-        Not vectorized in `t` because of the numerical integration.
-
         Parameters
         ----------
-        t : float
-            Value in [0, 1] at which the dependence function is evaluated.
+        t : array_like
+            Value(s) in [0, 1] at which the dependence function is
+            evaluated.
         beta : float
             Shape parameter, jointly restricted with `delta` to either
             (0, 1) or (-inf, 0).
@@ -312,37 +365,29 @@ class AsymBiLogistic(PickandDependence):
 
         Returns
         -------
-        float
-            Value of the Pickands dependence function at `t`.
+        ndarray or float
+            Value(s) of the Pickands dependence function at `t`.
         """
+        t = array_like(t, "t", dtype=float, mindim=0)
+        log_w, log_1mw = self._crossing(t, beta, delta)
+        transf = (1 - t) * np.exp((1 - beta) * log_w)
+        transf += t * np.exp((1 - delta) * log_1mw)
+        return transf if beta + delta > 0 else 1 - transf
 
-        def _term1(w):
-            return (1 - beta) * np.power(w, -beta) * (1-t)
+    def deriv(self, t, beta, delta):
+        t = array_like(t, "t", dtype=float, mindim=0)
+        log_w, log_1mw = self._crossing(t, beta, delta)
+        d1 = np.exp((1 - delta) * log_1mw) - np.exp((1 - beta) * log_w)
+        return d1 if beta + delta > 0 else -d1
 
-        def _term2(w):
-            return (1 - delta) * np.power(1-w, -delta) * t
-
-        def _integrant(w):
-            return np.maximum(_term1(w), _term2(w))
-
-        def _diff(w):
-            return _term1(w) - _term2(w)
-
-        from scipy.integrate import quad
-        from scipy.optimize import brentq
-
-        # The two terms are monotonic in opposite directions and cross at
-        # most once. The integrand has a kink at the crossing that the
-        # adaptive quadrature misses if it is close to a boundary, where the
-        # terms are singular. Integrate each side of the kink separately.
-        lower, upper = 1e-300, 1 - 1e-16
-        if _diff(lower) * _diff(upper) < 0:
-            w_cross = brentq(_diff, lower, upper, xtol=1e-14)
-            transf = (quad(_integrant, 0, w_cross)[0] +
-                      quad(_integrant, w_cross, 1)[0])
-        else:
-            transf = quad(_integrant, 0, 1)[0]
-        return transf
+    def deriv2(self, t, beta, delta):
+        t = array_like(t, "t", dtype=float, mindim=0)
+        log_w, log_1mw = self._crossing(t, beta, delta)
+        slope = beta * np.exp(log_1mw) + delta * np.exp(log_w)
+        # (1 - beta) * w**(1 - beta) * (1 - w) / (t**2 * (1 - t)) divided by
+        # the absolute value of the slope of the log-ratio of the two terms
+        return ((1 - beta) * np.exp((1 - beta) * log_w + log_1mw) /
+                (t**2 * (1 - t) * np.abs(slope)))
 
 
 transform_bilogistic = AsymBiLogistic()
