@@ -1,0 +1,3 @@
+- ``to_table`` with an integer ``bins`` raises a ValueError for values below 0
+  or above ``bins - 1``. The rows with these values were dropped from the
+  table. :pr:`13051`
