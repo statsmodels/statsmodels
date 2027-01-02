@@ -1,0 +1,3 @@
+- ``binom_test`` and ``binom_tost`` use a count that differs from an integer
+  only by rounding error as that integer in one-sided tests. Just below the
+  integer the p-value was that of the next smaller count. :pr:`12950`
