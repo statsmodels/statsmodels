@@ -74,9 +74,12 @@ falsely indicate convergence (e.g. if the value of the objective function
 converged but not the parameters). In general, a user needs to verify
 convergence.
 
-For binary Logit and Probit models, statsmodels raises an exception if perfect
-prediction is detected. There is, however, no check for quasi-perfect
-prediction.
+For binary Logit and Probit models and for GLM, statsmodels emits a
+``PerfectSeparationWarning`` if perfect prediction is detected during the
+iterations. The detection is not complete: some optimizers, for example
+``"bfgs"``, can report that they converged without any warning, with very large
+parameters and standard errors. There is also no check for quasi-perfect
+prediction. See :ref:`convergence-faq`.
 
 Other Problems
 --------------

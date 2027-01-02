@@ -72,6 +72,9 @@ def mad(a, c=GAUSSIAN_3_4, axis=0, center=np.median):
 
     Notes
     -----
+    With the default `c`, the result estimates the standard deviation of
+    normally distributed data, not the variance.
+
     .. versionchanged:: 0.16.0
        An empty `a` with more than one dimension returns nan for each
        element of the reduced shape. It used to return an uninitialized
@@ -131,6 +134,9 @@ def iqr(a, c=GAUSSIAN_IQR, axis=0):
 
     Notes
     -----
+    With the default `c`, the result estimates the standard deviation of
+    normally distributed data, not the variance.
+
     .. versionchanged:: 0.16.0
        Singleton dimensions that are not reduced are preserved. An empty
        `a` with more than one dimension returns nan for each element of
