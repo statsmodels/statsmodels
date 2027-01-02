@@ -1,0 +1,2 @@
+- ``fit(method="basinhopping")`` does not change the ``minimizer`` dictionary
+  of the caller, and the results of a fit with it can be pickled. :pr:`13160`

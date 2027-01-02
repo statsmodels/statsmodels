@@ -1,3 +1,4 @@
+import pickle
 import warnings
 
 import numpy as np
@@ -589,6 +590,22 @@ def test_basinhopping_rng_keyword(seed):
     )
     with pytest.raises(ValueError, match="seed and rng cannot both be given"):
         _basinhopping_steps(seed=seed, rng=seed)
+
+
+def test_basinhopping_minimizer_not_changed():
+    # the dictionary of the caller got args, jac and hess, and the results
+    # could not be pickled
+    from statsmodels.discrete.discrete_model import Poisson
+
+    exog = np.column_stack((np.ones(20), np.arange(20) / 20.0))
+    endog = np.arange(20) % 5
+    minimizer = {"method": "BFGS"}
+    res = Poisson(endog, exog).fit(
+        method="basinhopping", niter=3, seed=1234, minimizer=minimizer, disp=0
+    )
+    assert minimizer == {"method": "BFGS"}
+    unpickled = pickle.loads(pickle.dumps(res))
+    assert_allclose(unpickled.params, res.params, rtol=1e-15)
 
 
 @pytest.mark.singleton_randomstate

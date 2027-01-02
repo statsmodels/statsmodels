@@ -1585,7 +1585,9 @@ def _fit_basinhopping(
     stepsize = kwargs.setdefault("stepsize", 0.5)
     interval = kwargs.setdefault("interval", 50)
     rng = _basinhopping_rng(kwargs.get("seed"), kwargs.get("rng"))
-    minimizer_kwargs = kwargs.get("minimizer", {})
+    # a copy, the dictionary of the caller is not changed and the results, which
+    # keep it in mle_settings, do not refer to the functions added here
+    minimizer_kwargs = dict(kwargs.get("minimizer", {}))
     minimizer_kwargs["args"] = fargs
     minimizer_kwargs["jac"] = score
     method = minimizer_kwargs.get("method", None)
