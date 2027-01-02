@@ -160,6 +160,53 @@ def test_cov_cluster_jackknife(crv_type, model):
     assert_allclose(cov * 9 / 10, cov_r, rtol=1e-9)
 
 
+@pytest.mark.parametrize("model", ["ols", "wls"])
+@pytest.mark.parametrize("crv_type", ["cluster-crv3", "cluster-jk"])
+def test_cov_cluster_jackknife_units(crv_type, model):
+    # In other units of the regressors, here dollars and not millions, the
+    # covariance is rescaled. The rank check used X'X and raised
+    endog, exog, firm, _ = _grunfeld_firms()
+    weights = np.ones(len(endog))
+    if model == "wls":
+        weights = 1 / exog[:, 1]
+        weights /= weights.mean()
+    units = np.array([1e6, 1e9, 1.0])
+    res = WLS(endog, exog * units, weights=weights).fit()
+
+    cov = sw.cov_cluster(res, firm, crv_type=crv_type)
+    perm = [1, 2, 0]  # from R's order to the order of exog
+    cov_r = np.array(COV_JK_R[(model, crv_type)])[np.ix_(perm, perm)]
+    assert_allclose(cov * np.outer(units, units), cov_r, rtol=1e-9)
+
+
+@pytest.mark.parametrize("crv_type", ["cluster-crv3", "cluster-jk"])
+def test_cov_cluster_jackknife_trend(crv_type):
+    # A quadratic trend in the calendar year is of full rank, but raised. The
+    # coefficient of year**2 is the same if the year is centered, where the
+    # leave-one-firm-out estimates are well conditioned and computed here
+    endog, _, firm, year = _grunfeld_firms()
+    const = np.ones(len(endog))
+    exog = np.column_stack([const, year, year**2])
+    res = OLS(endog, exog).fit()
+
+    t = year - year.mean()
+    centered = np.column_stack([const, t, t**2])
+    params = np.array(
+        [
+            np.linalg.lstsq(centered[firm != g], endog[firm != g], rcond=None)[0][2]
+            for g in np.unique(firm)
+        ]
+    )
+    if crv_type == "cluster-crv3":
+        dev = params - np.linalg.lstsq(centered, endog, rcond=None)[0][2]
+    else:
+        dev = params - params.mean()
+
+    cov = sw.cov_cluster(res, firm, use_correction=False, crv_type=crv_type)
+    # the raw design has condition number 1e12
+    assert_allclose(cov[2, 2], dev @ dev, rtol=1e-7)
+
+
 @pytest.mark.parametrize("crv_type", ["cluster", "cluster-crv3", "cluster-jk"])
 def test_cov_cluster_group_labels(crv_type):
     # The covariance does not depend on how the clusters are labeled

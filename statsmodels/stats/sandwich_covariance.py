@@ -106,6 +106,7 @@ import pandas as pd
 from scipy import linalg
 
 from statsmodels.stats.moment_helpers import se_cov
+from statsmodels.tools._lstsq import column_scaled_rank
 from statsmodels.tools._validation import (
     array_like,
     float_like,
@@ -675,7 +676,7 @@ def _HCCM2(hessian_inv, scale):
     return H
 
 
-def _cluster_jackknife(results, group, center, hessian_inv):
+def _cluster_jackknife(results, group, center):
     """
     Computes CRV3 Variance-Covariance Matrix Via a Cluster Jackknife.
     For reference, see "Fast and Reliable Jackknife and Bootstrap
@@ -685,8 +686,8 @@ def _cluster_jackknife(results, group, center, hessian_inv):
     Parameters
     ----------
     results : result instance
-        need to contain regression results, uses results.model.wexog,
-        results.model.wendog and results.params
+        need to contain regression results, uses results.model.wexog and
+        results.model.wendog
     group : array_like of int
         Integer-valued index of clusters or groups, one entry per
         observation, already recoded to a dense range so that
@@ -696,9 +697,6 @@ def _cluster_jackknife(results, group, center, hessian_inv):
         (each dropping one cluster). By default the coefficients are
         centered by the original full-sample "estimate", or alternatively by their
         "mean" across the sample.
-    hessian_inv : ndarray (k_vars, k_vars)
-        Inverse of the full-sample ``X'X`` (e.g. ``results.normalized_cov_params``),
-        reused instead of recomputing ``X'X`` from scratch.
 
     Returns
     -------
@@ -718,35 +716,41 @@ def _cluster_jackknife(results, group, center, hessian_inv):
 
     k_params = X.shape[1]
 
-    tXX = np.linalg.inv(hessian_inv)
-    tXy = np.transpose(X) @ Y
-    beta_hat = np.asarray(results.params)
+    # Work with an orthonormal basis q of the column space, X = q r diag(scale),
+    # so that neither the rank check nor the accuracy depends on the units of
+    # the regressors or on the condition number of X'X
+    full_rank = column_scaled_rank(X) == k_params
+    scale = np.linalg.norm(X, axis=0)
+    scale[scale == 0] = 1
+    q, r = np.linalg.qr(X / scale)
+    resid = Y - q @ (q.T @ Y)
+    tol = max(X.shape) * np.finfo(float).eps
 
     clusters = np.unique(group)
     n_groups = len(clusters)
 
-    beta_jack = np.zeros((n_groups, k_params))
+    delta = np.zeros((n_groups, k_params))
 
-    # compute leave-one-cluster-out regression coefficients (aka
-    # clusterjacks'), masking each cluster by its own label, not by the
+    # compute the change of the leave-one-cluster-out regression coefficients
+    # (aka clusterjacks'), masking each cluster by its own label, not by the
     # position of that label in `clusters`
 
     for ixg, g in enumerate(clusters):
 
         mask = group == g
-        Xg = X[mask]
-        Yg = Y[mask]
-        tXgXg = np.transpose(Xg) @ Xg
-        design_g = tXX - tXgXg
-        rhs_g = tXy - np.transpose(Xg) @ Yg
+        qg = q[mask]
+        # cross-product of the rows of q that remain without cluster g
+        design_g = np.eye(qg.shape[1]) - qg.T @ qg
         # Use an explicit (tolerance-based) rank check rather than relying
-        # on np.linalg.solve to raise on singular input: design_g is a
-        # difference of two independently-rounded sums, so a structurally
+        # on np.linalg.solve to raise on singular input: a structurally
         # singular case (e.g. a column that is constant within cluster g)
         # generally shows up as *near*-zero pivots rather than an exact
         # zero, which LU-based solve can silently push through.
 
-        if np.linalg.matrix_rank(design_g) < k_params:
+        if (
+            not full_rank
+            or np.linalg.matrix_rank(design_g, tol=tol, hermitian=True) < k_params
+        ):
             g_display = g.item() if hasattr(g, "item") else g
             raise ValueError(
                 "Cannot compute the cluster jackknife/CRV3 covariance: "
@@ -756,15 +760,13 @@ def _cluster_jackknife(results, group, center, hessian_inv):
                 "across, individual clusters, so the leave-one-cluster-out "
                 "estimate is not identified for that cluster."
             )
-        beta_jack[ixg, :] = np.linalg.solve(design_g, rhs_g).flatten()
+        delta[ixg, :] = -np.linalg.solve(design_g, qg.T @ resid[mask]).ravel()
+    delta = np.linalg.solve(r, delta.T).T / scale
     # optional: beta_bar in MNW (2022)
 
-    if center == "estimate":
-        beta_center = beta_hat
-    else:
-        beta_center = np.mean(beta_jack, axis=0)
-    beta_centered = beta_jack - beta_center
-    H = beta_centered.T @ beta_centered
+    if center != "estimate":
+        delta -= delta.mean(0)
+    H = delta.T @ delta
 
     return H
 
@@ -1153,6 +1155,10 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
        If 'cluster-crv3', compute a CRV3 robust variance covariance matrix.
        If 'cluster-jk', compute a variance covariance matrix via the cluster jackknife.
 
+       .. versionchanged:: 0.16.0
+
+          The jackknife types no longer raise for a design of full rank
+          whose regressors have large values or very different units.
 
     Returns
     -------
@@ -1208,7 +1214,7 @@ def cov_cluster(results, group, use_correction=True, crv_type="cluster"):
 
         else:
             center = "mean"
-        cov_c = _cluster_jackknife(results, group, center, hessian_inv)
+        cov_c = _cluster_jackknife(results, group, center)
 
         if use_correction:
             cov_c *= (n_groups - 1.0) / n_groups
