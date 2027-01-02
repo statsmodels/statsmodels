@@ -12,7 +12,12 @@ from numpy.testing import assert_allclose, assert_equal
 import pytest
 
 import statsmodels.stats.oneway as smo
-from statsmodels.stats.robust_compare import TrimmedMean, trim_mean, trimboth
+from statsmodels.stats.robust_compare import (
+    TrimmedMean,
+    scale_transform,
+    trim_mean,
+    trimboth,
+)
 from statsmodels.tools.testing import Holder
 
 
@@ -30,6 +35,25 @@ class Test_Trim:
         assert_equal(trimboth(a3, 2 / 6.0), np.array([[2, 8, 14, 20], [3, 9, 15, 21]]))
         with pytest.raises(ValueError):
             trimboth(np.arange(24).reshape(4, 6).T, 4 / 6.0)
+
+    @pytest.mark.parametrize("frac", [0, 0.1, 0.2])
+    def test_nan(self, frac):
+        # NaN is sorted to the end and must not be trimmed off,
+        # R mean(c(NA, 1:9), trim=0.1) is NA
+        x = np.array([np.nan, 1.0, 2, 3, 4, 5, 6, 7, 8, 9])
+        assert np.isnan(trim_mean(x, frac))
+        assert np.isnan(TrimmedMean(x, frac).mean_trimmed)
+        assert np.isnan(scale_transform(x, center="trimmed", trim_frac=frac)).all()
+
+        a = np.column_stack((x, np.arange(10.0)))
+        expected = [np.nan, 4.5]
+        assert_allclose(trim_mean(a, frac), expected, rtol=1e-13)
+        assert_allclose(trim_mean(a.T, frac, axis=1), expected, rtol=1e-13)
+        assert_allclose(TrimmedMean(a, frac).mean_trimmed, expected, rtol=1e-13)
+        assert_allclose(
+            TrimmedMean(a.T, frac, axis=1).mean_trimmed, expected, rtol=1e-13
+        )
+        assert np.isnan(trim_mean(a, frac, axis=None))
 
     def test_trim_mean(self):
         # a = np.array([4, 8, 2, 0, 9, 5, 10, 1, 7, 3, 6])

@@ -1,0 +1,2 @@
+- ``trim_mean`` and ``TrimmedMean.mean_trimmed`` return nan for data with NaN.
+  NaN was trimmed as if it were the largest observation. :pr:`12985`
