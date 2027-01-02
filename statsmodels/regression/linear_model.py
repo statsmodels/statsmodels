@@ -154,6 +154,11 @@ _fit_regularized_doc = r"""
             If True, the model is refit using only the variables that
             have non-zero coefficients in the regularized fit.  The
             refitted model is not regularized.
+
+            .. versionchanged:: 0.16.0
+
+               The results of the refit have its ``df_model``. Before, it
+               counted the constant.
         **kwargs
             Additional keyword arguments of the estimation method, see Notes.
 

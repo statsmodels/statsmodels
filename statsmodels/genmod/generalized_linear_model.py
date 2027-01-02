@@ -2334,6 +2334,12 @@ class GLM(base.LikelihoodModel):
             variables that have non-zero coefficients, except for the ridge
             fit (``L1_wt=0``), which ignores `refit`.
 
+            .. versionchanged:: 0.16.0
+
+               The results of the refit have its ``df_model`` and ``df_resid``.
+               Before, ``df_model`` counted the constant and ``df_resid``
+               ignored ``freq_weights``.
+
         Notes
         -----
         The penalty is the ``elastic net`` penalty, which is a

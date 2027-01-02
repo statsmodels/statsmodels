@@ -2917,6 +2917,22 @@ def test_regularized_refit_pandas_and_list_start():
     assert_allclose(result.params, expected.params, rtol=1e-12)
 
 
+def test_regularized_refit_degrees_of_freedom():
+    # df_model of the refit counted the constant, so that the F statistic and
+    # the information criteria were not those of the selected columns
+    rng = np.random.default_rng(20270105)
+    exog = add_constant(rng.standard_normal((50, 3)))
+    endog = exog @ [1.0, 1.0, 0.0, 0.0] + rng.standard_normal(50)
+    res = OLS(endog, exog).fit_regularized(alpha=0.2, L1_wt=1.0, refit=True)
+    selected = np.flatnonzero(res.params)
+    assert_equal(selected, [0, 1])
+    expected = OLS(endog, exog[:, selected]).fit()
+    assert res.df_model == expected.df_model == 1
+    assert res.df_resid == expected.df_resid
+    for name in ["aic", "bic", "fvalue", "f_pvalue", "rsquared_adj"]:
+        assert_allclose(getattr(res, name), getattr(expected, name), rtol=1e-10)
+
+
 def test_regularized_predict():
     # this also compares WLS with GLS
     n = 100

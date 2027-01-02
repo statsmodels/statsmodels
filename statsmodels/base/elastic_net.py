@@ -647,8 +647,13 @@ def fit_elasticnet(model, method="coord_descent", maxiter=100,
     # discussion about setting df parameters in model and results
     # classes.
     p, q = model.df_model, model.df_resid
-    model.df_model = len(ii)
-    model.df_resid = model.nobs - model.df_model
+    if len(ii) > 0 and hasattr(rslt, "df_model"):
+        # those of the refit, which for example do not count the constant in
+        # df_model and use the sum of freq_weights in df_resid
+        model.df_model, model.df_resid = rslt.df_model, rslt.df_resid
+    else:
+        model.df_model = len(ii)
+        model.df_resid = model.nobs - model.df_model
 
     # Assuming a standard signature for creating results classes.
     refit = klass(model, params, cov, scale=scale)
