@@ -1,0 +1,4 @@
+- ``df_model`` and ``df_resid`` of ``fit_regularized`` of the zero inflated
+  models no longer change when a coefficient of the inflation model is set to
+  zero. They count the coefficients of the count model, as ``fit`` does.
+  :pr:`13173`
