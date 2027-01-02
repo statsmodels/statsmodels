@@ -1,0 +1,3 @@
+- ``fit(method="minimize")`` uses ``bounds`` and ``constraints`` with a
+  ``min_method`` written in any case, and ``bounds`` with "COBYLA". They were
+  dropped without a warning. :pr:`13159`
