@@ -1,0 +1,5 @@
+- ``fit_regularized`` with coordinate descent left out the L1 penalty in the
+  line search that it uses when the quadratic approximation does not decrease
+  the objective function. A fit, for example of a Poisson or binomial ``GLM``
+  with ``start_params`` from an unpenalized fit, could return unpenalized
+  estimates of some coefficients with ``converged`` true. :pr:`12815`
