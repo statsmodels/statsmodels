@@ -1,0 +1,4 @@
+- ``ttost_paired`` and ``ttost_ind`` with a decreasing ``transform`` use the
+  smaller transformed threshold as the lower one. ``ttost_paired`` returned a
+  p-value of at least 0.5 for any data, and ``ttost_ind`` did so or raised a
+  ``ValueError``. :pr:`12981`
