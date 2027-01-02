@@ -2966,7 +2966,11 @@ class VECMResults:
         """
         Test the whiteness of the residuals using the Portmanteau test.
 
-        This test is described in [1]_, chapter 8.4.1.
+        This test is described in [1]_, chapter 8.4.1. ``serial.test`` of the
+        R package vars, used on the result of ``vec2var``, computes the same
+        statistics with ``neqs**2 * (nlags - k_ar) + neqs`` degrees of freedom
+        for every cointegration rank, so its p-values differ unless
+        `coint_rank` is ``neqs - 1``.
 
         Parameters
         ----------
