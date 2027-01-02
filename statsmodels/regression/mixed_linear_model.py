@@ -151,6 +151,7 @@ from statsmodels.compat.pandas import deprecate_kwarg
 from statsmodels.compat.scipy import diags_array
 
 import contextlib
+import copy
 from io import StringIO
 import tokenize
 import warnings
@@ -1492,6 +1493,11 @@ class MixedLM(base.LikelihoodModel):
                The penalty only entered the profile likelihood, in which
                the fixed effects are the unpenalized GLS estimates, so
                the fixed effects were hardly changed.
+
+            .. versionchanged:: 0.16.0
+
+               The Penalty object is not changed. Its `alpha` was set to
+               `alpha`, which changed later fits that used the object.
         alpha : scalar or array_like, optional
             Scalar or vector of penalty weights.  If a scalar, the
             same weight is applied to all coefficients; if a vector,
@@ -1572,7 +1578,9 @@ class MixedLM(base.LikelihoodModel):
 
         # If method is a smooth penalty just optimize directly.
         if isinstance(method, Penalty):
-            # Scale the penalty weights by alpha
+            # Scale the penalty weights by alpha, the object of the caller is
+            # not changed
+            method = copy.copy(method)
             method.alpha = alpha
             fit_kwargs.update({"fe_pen": method})
             return self.fit(start_params=start_params, **fit_kwargs)

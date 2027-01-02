@@ -1,0 +1,3 @@
+- ``MixedLM.fit_regularized`` no longer changes the ``alpha`` of the
+  ``Penalty`` object that is passed as ``method``, which changed later fits
+  that used the object. :pr:`13207`
