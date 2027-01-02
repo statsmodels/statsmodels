@@ -1099,6 +1099,11 @@ class OLSInfluence(_BaseInfluenceMixin):
 
         Uses original results, no nobs loop
 
+        .. versionchanged:: 0.16.0
+
+           The distance is divided by the rank of exog. It was divided by the
+           number of columns, which differs if exog has redundant columns.
+
         References
         ----------
         Eubank, R. L. (1999). Nonparametric regression and spline
@@ -1108,14 +1113,14 @@ class OLSInfluence(_BaseInfluenceMixin):
         """
         hii = self.hat_matrix_diag
         # Eubank p.93, 94
-        cooks_d2 = self.resid_studentized**2 / self.k_vars
+        cooks_d2 = self.resid_studentized**2 / self.results.model.rank
         cooks_d2 *= hii / (1 - hii)
 
         from scipy import stats
 
         # alpha = 0.1
         # print stats.f.isf(1-alpha, n_params, res.df_modelwc)
-        pvals = stats.f.sf(cooks_d2, self.k_vars, self.results.df_resid)
+        pvals = stats.f.sf(cooks_d2, self.results.model.rank, self.results.df_resid)
 
         return cooks_d2, pvals
 
@@ -1132,7 +1137,7 @@ class OLSInfluence(_BaseInfluenceMixin):
         # -> move definition of sigma_error to the __init__
         hii = self.hat_matrix_diag
         dffits_ = self.resid_studentized_internal * np.sqrt(hii / (1 - hii))
-        dffits_threshold = 2 * np.sqrt(self.k_vars * 1.0 / self.nobs)
+        dffits_threshold = 2 * np.sqrt(self.results.model.rank / self.nobs)
         return dffits_, dffits_threshold
 
     @cache_readonly
@@ -1165,7 +1170,7 @@ class OLSInfluence(_BaseInfluenceMixin):
         # -> move definition of sigma_error to the __init__
         hii = self.hat_matrix_diag
         dffits_ = self.resid_studentized_external * np.sqrt(hii / (1 - hii))
-        dffits_threshold = 2 * np.sqrt(self.k_vars * 1.0 / self.nobs)
+        dffits_threshold = 2 * np.sqrt(self.results.model.rank / self.nobs)
         return dffits_, dffits_threshold
 
     @cache_readonly
@@ -1686,20 +1691,26 @@ class GLMInfluence(MLEInfluence):
         Based on the one-step approximation ``d_params`` and the information
         matrix that is used for the hat matrix.
 
-        Cook's distance divides by the number of explanatory variables.
+        Cook's distance divides by the rank of exog.
+
+        .. versionchanged:: 0.16.0
+
+           The distance was divided by the number of columns of exog, which
+           differs from the rank if exog has redundant columns.
 
         Computed using formulas for GLM and does not use results.cov_params.
         It includes p-values based on the F-distribution which are only
         approximate outside of linear Gaussian models.
         """
         # d_params' X'WX d_params / k_vars, where X'WX d_params is _score_loo
-        cooks_d2 = (self.d_params * self._score_loo).sum(1) / self.k_vars
+        rank = np.linalg.matrix_rank(self.results.model.exog)
+        cooks_d2 = (self.d_params * self._score_loo).sum(1) / rank
 
         from scipy import stats
 
         # alpha = 0.1
         # print stats.f.isf(1-alpha, n_params, res.df_modelwc)
-        pvals = stats.f.sf(cooks_d2, self.k_vars, self.results.df_resid)
+        pvals = stats.f.sf(cooks_d2, rank, self.results.df_resid)
 
         return cooks_d2, pvals
 

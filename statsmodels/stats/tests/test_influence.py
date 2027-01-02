@@ -1260,6 +1260,32 @@ def test_olsinfluence_wls_matches_weighted_looo(model_type):
     assert_allclose(infl.resid_press, resid_press, rtol=1e-10)
 
 
+@pytest.mark.parametrize("model", ["ols", "glm"])
+def test_influence_redundant_column(model):
+    # a redundant column changes neither Cook's distance nor its p-value, as
+    # in R, which uses the rank
+    rng = np.random.default_rng(20270102)
+    nobs = 50
+    exog = add_constant(rng.standard_normal((nobs, 2)))
+    redundant = np.column_stack([exog, exog[:, 1]])
+    endog = rng.poisson(np.exp(exog @ [0.5, 0.3, -0.2]))
+
+    def influence(x):
+        if model == "ols":
+            return OLSInfluence(OLS(endog, x).fit())
+        return GLM(endog, x, family=families.Poisson()).fit().get_influence()
+
+    expected = influence(exog)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SingularMatrixWarning)
+        actual = influence(redundant)
+        assert_allclose(actual.cooks_distance, expected.cooks_distance, rtol=1e-8)
+        if model == "ols":
+            threshold = 2 * np.sqrt(3 / nobs)
+            assert_allclose(actual.dffits[1], threshold, rtol=1e-12)
+            assert_allclose(actual.dffits_internal[1], threshold, rtol=1e-12)
+
+
 def test_olsinfluence_gls_without_sigma_matches_ols():
     # Models other than OLS and WLS keep endog and exog unwhitened and take the
     # regression loop. GLS without sigma is OLS, so all measures must agree.
