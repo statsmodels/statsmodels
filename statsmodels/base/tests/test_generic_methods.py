@@ -1318,6 +1318,24 @@ def test_wald_test_terms_model_param_names_combined():
     assert_allclose(wa.table["statistic"].iloc[:3], res.tvalues**2, rtol=1e-10)
 
 
+def test_wald_test_terms_combine_terms_string():
+    # a string was read as the list of its characters, which gave one test for
+    # each character
+    rng = np.random.default_rng(45013)
+    exog = pd.DataFrame(
+        rng.standard_normal((50, 3)), columns=["age", "weight", "age_weight"]
+    )
+    endog = rng.standard_normal(50)
+    res = sm.OLS(endog, exog).fit()
+    wa = res.wald_test_terms(combine_terms="age", scalar=True)
+
+    assert list(wa.table.index) == ["age", "weight", "age_weight", "age"]
+    # the joint test of the columns whose name contains age
+    wt = res.wald_test(np.eye(3)[[0, 2]], scalar=True)
+    assert_allclose(wa.table["statistic"].iloc[-1], wt.statistic, rtol=1e-12)
+    assert_allclose(wa.table["pvalue"].iloc[-1], wt.pvalue, rtol=1e-12)
+
+
 def test_wald_test_terms_mixedlm_fixed_effects():
     # MixedLM has no param_names: without a formula, the terms are still the
     # fixed effects (the columns of exog), not the variance parameters

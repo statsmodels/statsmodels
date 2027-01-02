@@ -2965,10 +2965,15 @@ class LikelihoodModelResults(Results):
             constraint_matrix) tuples in the same form as the automatically
             generated term constraints. Note that this input has not been
             tested.
-        combine_terms : list of str, optional
+        combine_terms : str or list of str, optional
             Each string in this list is matched to the name of the terms or
             the name of the exogenous variables. All columns whose name
-            includes that string are combined in one joint test.
+            includes that string are combined in one joint test. A single
+            string is the same as a list that contains it.
+
+            .. versionchanged:: 0.16.0
+
+               A string was read as the list of its characters.
         scalar : bool, optional
             Flag indicating whether the Wald test statistic should be
             returned as a scalar float (the default) or as an array.
@@ -3045,6 +3050,8 @@ class LikelihoodModelResults(Results):
             extra_constraints = []
         if combine_terms is None:
             combine_terms = []
+        elif isinstance(combine_terms, str):
+            combine_terms = [combine_terms]
         model_spec = getattr(result.model.data, "model_spec", None)
 
         identity = np.eye(len(result.params))
