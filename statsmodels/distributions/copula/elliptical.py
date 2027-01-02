@@ -77,6 +77,20 @@ class EllipticalCopula(Copula):
 
     """
 
+    @staticmethod
+    def _prepare_corr(corr, k_dim):
+        if corr is None:
+            return np.eye(k_dim)
+        if np.size(corr) == 1:
+            if k_dim != 2:
+                raise ValueError(
+                    "A scalar corr is only supported for k_dim=2; a "
+                    "(k_dim, k_dim) matrix is needed."
+                )
+            corr = np.asarray(corr).item()
+            return np.array([[1.0, corr], [corr, 1.0]])
+        return corr
+
     def _handle_args(self, args):
         if args != () and args is not None:
             msg = (
@@ -282,8 +296,9 @@ class GaussianCopula(EllipticalCopula):
     corr : float or array_like, optional
         Correlation or scatter matrix for the elliptical copula. In the
         bivariate case, ``corr`` can be a scalar and is then considered as
-        the correlation coefficient. If ``corr`` is None, then the scatter
-        matrix is the identity matrix.
+        the correlation coefficient. For other values of ``k_dim``, a matrix
+        of shape (``k_dim``, ``k_dim``) is needed. If ``corr`` is None, then
+        the scatter matrix is the identity matrix.
     k_dim : int, optional
         Dimension, number of components in the multivariate random variable.
     allow_singular : bool, optional
@@ -302,6 +317,11 @@ class GaussianCopula(EllipticalCopula):
     The ``args`` keyword is provided for a consistent interface across
     copulas.
 
+    .. versionchanged:: 0.16.0
+
+       A scalar ``corr`` is only supported when ``k_dim=2``; higher dimensions
+       require a matrix of shape (``k_dim``, ``k_dim``).
+
     References
     ----------
     .. [1] Joe, Harry, 2014, Dependence modeling with copulas. CRC press.
@@ -311,10 +331,7 @@ class GaussianCopula(EllipticalCopula):
 
     def __init__(self, corr=None, k_dim=2, allow_singular=False):
         super().__init__(k_dim=k_dim)
-        if corr is None:
-            corr = np.eye(k_dim)
-        elif k_dim == 2 and np.size(corr) == 1:
-            corr = np.array([[1.0, corr], [corr, 1.0]])
+        corr = self._prepare_corr(corr, k_dim)
 
         self.corr = np.asarray(corr)
         self.args = (self.corr,)
@@ -360,8 +377,9 @@ class StudentTCopula(EllipticalCopula):
     corr : float or array_like, optional
         Correlation or scatter matrix for the elliptical copula. In the
         bivariate case, ``corr`` can be a scalar and is then considered as
-        the correlation coefficient. If ``corr`` is None, then the scatter
-        matrix is the identity matrix.
+        the correlation coefficient. For other values of ``k_dim``, a matrix
+        of shape (``k_dim``, ``k_dim``) is needed. If ``corr`` is None, then
+        the scatter matrix is the identity matrix.
     df : float
         Degrees of freedom of the multivariate t distribution. The default
         ``None`` creates an instance that cannot be used, ``df`` is required
@@ -380,8 +398,10 @@ class StudentTCopula(EllipticalCopula):
 
     .. versionchanged:: 0.16.0
 
-       An integer `df` is converted to double. With an int8, uint8 or int16
-       `df` the results could be wrong.
+       A scalar ``corr`` is only supported when ``k_dim=2``; other dimensions
+       require a matrix of shape (``k_dim``, ``k_dim``). An integer `df` is
+       converted to double. With an int8, uint8 or int16 `df` the results
+       could be wrong.
 
     References
     ----------
@@ -393,10 +413,7 @@ class StudentTCopula(EllipticalCopula):
         super().__init__(k_dim=k_dim)
         # small integer types overflow in the t distributions
         df = _to_float(df)
-        if corr is None:
-            corr = np.eye(k_dim)
-        elif k_dim == 2 and np.size(corr) == 1:
-            corr = np.array([[1.0, corr], [corr, 1.0]])
+        corr = self._prepare_corr(corr, k_dim)
 
         self.df = df
         self.corr = np.asarray(corr)
