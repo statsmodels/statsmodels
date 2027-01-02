@@ -469,6 +469,11 @@ def lagmat(
 
     .. versionchanged:: 0.16.0
 
+       With `original` "ex" or "sep", a column of `x` named like a lag column,
+       such as "y.L.1", no longer removes that lag from the result.
+
+    .. versionchanged:: 0.16.0
+
        Complex ``x`` with a nonzero imaginary part is deprecated and gives a
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
@@ -591,8 +596,9 @@ def lagmat(
         lm = PandasWrapper(x).wrap(lm[:stopobs], columns=columns)
         lags = lm.iloc[startobs:]
         if original in ("sep", "ex"):
-            leads = lags[x_columns]
-            lags = lags.drop(x_columns, axis=1)
+            # by position, a column of x can have the name of a lag
+            leads = lags.iloc[:, : len(x_columns)]
+            lags = lags.iloc[:, len(x_columns) :]
     else:
         lags = lm[startobs:stopobs, dropidx:]
         if original == "sep":
