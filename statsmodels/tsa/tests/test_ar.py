@@ -825,6 +825,25 @@ def test_autoreg_summary_corner():
     assert "AutoReg(0)" in summ
 
 
+@pytest.mark.parametrize("use_t", [True, False])
+@pytest.mark.parametrize("model", [AutoReg, ARDL, UECM])
+def test_summary_statistic_names(model, use_t):
+    # The columns were labelled z also if the p-values and intervals were
+    # those of the t distribution
+    rng = np.random.default_rng(0)
+    y = pd.Series(rng.standard_normal(30).cumsum(), name="y")
+    x = pd.DataFrame(rng.standard_normal((30, 1)), columns=["x"])
+    mod = AutoReg(y, 1, exog=x) if model is AutoReg else model(y, 1, x, 1)
+    res = mod.fit(use_t=use_t)
+    table = res.summary().tables[1].as_text()
+    statistic, other = ("t", "z") if use_t else ("z", "t")
+    assert f"P>|{statistic}|" in table
+    assert f"P>|{other}|" not in table
+    row = table.splitlines()[3].split()
+    assert row[0] == "const"
+    assert_allclose(float(row[4]), res.pvalues.iloc[0], atol=5e-4)
+
+
 @pytest.mark.smoke
 def test_autoreg_score():
     data = sunspots.load_pandas()
