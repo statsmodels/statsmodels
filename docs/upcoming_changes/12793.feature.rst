@@ -1,0 +1,2 @@
+- Added ``VECMResults.irf_resim`` and ``VECMResults.irf_errband_mc``, the
+  simulated impulse responses of a VECM and their error bands. :pr:`12793`

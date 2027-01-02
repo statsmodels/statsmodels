@@ -2,6 +2,7 @@
 Tests of statsmodels.stats.runs
 """
 
+from decimal import Decimal
 import itertools
 import warnings
 
@@ -183,6 +184,14 @@ def test_runs_invalid(x, match):
         Runs(x)
 
 
+@pytest.mark.parametrize("cutoff", [Decimal(0), Decimal("0.5")])
+def test_runstest_1samp_cutoff_deprecated(cutoff):
+    expected = runstest_1samp(_Y1, cutoff=float(cutoff))
+    with pytest.warns(FutureWarning, match="cutoff.*is deprecated"):
+        res = runstest_1samp(_Y1, cutoff=cutoff)
+    assert_allclose(res, expected, rtol=1e-12)
+
+
 @pytest.mark.parametrize("correction", ["no", None, 2.0])
 def test_runs_test_correction_not_bool_warns(correction):
     expected = Runs(_X01).runs_test(correction=bool(correction))
@@ -240,6 +249,7 @@ def test_runstest_1samp_array_like(kind):
         ({"x": np.r_[_Y1, np.nan]}, ValueError, "x must not contain missing"),
         ({"x": np.column_stack([_Y1, _Y1])}, ValueError, "ndim 1"),
         ({"cutoff": True}, TypeError, "cutoff must be float_like"),
+        ({"cutoff": Decimal("nan")}, TypeError, "cutoff must be float_like"),
         ({"cutoff": None}, TypeError, "cutoff must be float_like"),
         ({"cutoff": "mode"}, ValueError, "cutoff must be one of"),
         ({"correction": np.array([True, False])}, TypeError, "correction"),

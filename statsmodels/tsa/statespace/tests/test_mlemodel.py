@@ -28,6 +28,7 @@ from statsmodels import option_context
 from statsmodels.datasets import macrodata, nile
 from statsmodels.iolib.summary import Summary
 from statsmodels.regression.recursive_ls import RecursiveLS
+from statsmodels.stats.diagnostic import acorr_ljungbox
 from statsmodels.tools.numdiff import approx_fprime, approx_hess3
 from statsmodels.tools.sm_exceptions import (
     ConvergenceWarning,
@@ -3010,8 +3011,12 @@ def test_score_obs_fixed_params(method, approx_complex_step):
         opg = mod.opg_information_matrix(params[free])
         hessian = mod.hessian(params[free], method="opg")
     assert_allclose(actual, desired, rtol=1e-12)
-    # The score differentiates the sum of the loglikelihoods instead
-    assert_allclose(actual.sum(0), score, rtol=1e-6)
+    # The score differentiates the sum of the loglikelihoods instead. Two finite
+    # differences of different sums differ by up to about 6e-6 (relative), and
+    # which side of 1e-6 they are on depends on the platform; complex step
+    # derivatives agree to rounding. 1e-4 is the scale used below
+    rtol = 1e-4 if approx_complex_step is False else 1e-6
+    assert_allclose(actual.sum(0), score, rtol=rtol)
     assert_allclose(opg, desired_opg, rtol=1e-12)
     assert_allclose(hessian, -desired_opg, rtol=1e-12)
 
@@ -5211,11 +5216,18 @@ def test_fit_default_maxiter_other_methods(method):
 
 
 def _lgdp_arima():
-    # L-BFGS-B stops with a failed line search about 0.018 short of the
-    # maximum of the loglikelihood of this model: the growth rates as
-    # fractions are in small units
+    # L-BFGS-B stops about 0.018 short of the maximum of the loglikelihood of
+    # this model: the growth rates as fractions are in small units
     endog = np.log(macrodata.load_pandas().data["realgdp"].to_numpy())
-    return sarimax.SARIMAX(endog, order=(1, 1, 0))
+    # The default initial_variance until 0.16.0
+    return sarimax.SARIMAX(endog, order=(1, 1, 0), initial_variance=1e6)
+
+
+# With the default maxfun, the fit of _lgdp_arima stops with a failed line
+# search or converges, depending on rounding. A maxfun below the evaluations
+# of its first iteration stops it there, where it did not converge, with the
+# same estimate on every platform.
+_LGDP_STOPPED = {**_SCIPY_LBFGS, "maxfun": 1}
 
 
 @pytest.mark.parametrize("converged", [True, False])
@@ -5223,13 +5235,14 @@ def test_fit_polish(converged):
     # A fit that converged short of the maximum (Nile) and one that did not
     # converge (log GDP) are polished to the maximum, without a warning
     mod = _nile_arma() if converged else _lgdp_arima()
+    kwargs = _SCIPY_LBFGS if converged else _LGDP_STOPPED
     with warnings.catch_warnings():
         warnings.simplefilter("error", ConvergenceWarning)
-        res = mod.fit(disp=False, **_SCIPY_LBFGS)
+        res = mod.fit(disp=False, **kwargs)
     # The results and settings of L-BFGS-B are kept
     retvals = res.mle_retvals
     assert retvals["converged"] is converged
-    assert ("FACTR" if converged else "ABNORMAL") in retvals["message"]
+    assert ("FACTR" if converged else "EXCEEDS LIMIT") in retvals["message"]
     assert res.mle_settings["optimizer"] == "lbfgs"
     # The maximum, which BFGS finds from the estimate. The tolerance is well
     # above the difference of at most 6e-5 that is left, and well below the
@@ -5259,7 +5272,7 @@ def test_fit_polish(converged):
     # Without the polish, the fit stops short and warns
     match = "reported convergence" if converged else "failed to converge"
     with pytest.warns(ConvergenceWarning, match=match):
-        unpolished = mod.fit(disp=False, polish=False, **_SCIPY_LBFGS)
+        unpolished = mod.fit(disp=False, polish=False, **kwargs)
     assert "polish" not in unpolished.mle_retvals
     assert_allclose(polish["llf_before"], unpolished.llf, rtol=1e-13)
     assert desired.llf - unpolished.llf > 0.01
@@ -5293,10 +5306,12 @@ def test_fit_polish_maxiter_given():
     # polished, and it warns as without the polish
     mod = _lgdp_arima()
     with pytest.warns(ConvergenceWarning, match="Maximum Likelihood"):
-        res = mod.fit(disp=False, maxiter=500)
+        res = mod.fit(disp=False, maxiter=500, **_LGDP_STOPPED)
     assert res.mle_retvals["polish"] == {"ran": False}
     assert "predicted_gain" not in res.mle_retvals
-    unpolished = mod.fit(disp=False, warn_convergence=False, polish=False)
+    unpolished = mod.fit(
+        disp=False, warn_convergence=False, polish=False, **_LGDP_STOPPED
+    )
     assert_allclose(res.llf, unpolished.llf, rtol=1e-13)
     # A converged fit is polished, also with warn_convergence=False
     unpolished = _nile_arma().fit(
@@ -5861,8 +5876,9 @@ def test_information_matrices_kfas(case, kfas_multivariate):
         (mod.opg_information_matrix(params), "opg"),
         (mod.hessian(params, method="approx"), "hessian"),
     ]:
-        # Only one of the two derivatives of the Hessian is a complex step
-        atol = 3e-5 if name == "hessian" else 1e-6
+        # Only one of the two derivatives of the Hessian is a complex step. The
+        # rounding error of the other is up to 5e-5 in the element of exog
+        atol = 1e-4 if name == "hessian" else 1e-6
         assert_allclose(actual, desired[name].reshape(k, k, order="F"), atol=atol)
 
     if case in ("vma_exog", "sarimax"):
@@ -5894,3 +5910,36 @@ def test_vma_exog_estimates_kfas(kfas_multivariate):
     assert_allclose(res.params, desired["mle"], atol=5e-4)
     res = mod.smooth(desired["mle"], cov_type="approx")
     assert_allclose(res.bse, desired["mle_bse"], rtol=1e-6)
+
+
+@pytest.mark.parametrize("missing", [[], [10], [4, 5, 60]])
+def test_summary_ljungbox_missing(missing):
+    rng = np.random.default_rng(20270101)
+    endog = rng.standard_normal(100)
+    endog[missing] = np.nan
+    res = sarimax.SARIMAX(endog, order=(1, 0, 0)).smooth([0.5, 1.0])
+    resid = res.filter_results.standardized_forecasts_error[0]
+    expected = acorr_ljungbox(resid[~np.isnan(resid)], lags=[1]).iloc[0]
+
+    table = res.summary().tables[2].as_text()
+    assert f"{expected['lb_stat']:.2f}" == table.split("(Q):")[1].split()[0]
+    assert f"{expected['lb_pvalue']:.2f}" == table.split("Prob(Q):")[1].split()[0]
+    # the test method keeps nan for a variable with missing values
+    lb = res.test_serial_correlation(method="ljungbox", lags=[1])
+    assert np.all(np.isnan(lb)) == bool(missing)
+
+
+def test_summary_ljungbox_missing_one_of_two_variables():
+    rng = np.random.default_rng(20270101)
+    endog = rng.standard_normal((100, 2))
+    endog[10, 1] = np.nan
+    mod = varmax.VARMAX(endog, order=(1, 0), trend="n")
+    res = mod.smooth(mod.start_params)
+    resid = res.filter_results.standardized_forecasts_error
+    expected = [
+        acorr_ljungbox(row[~np.isnan(row)], lags=[1])["lb_stat"].iloc[0]
+        for row in resid
+    ]
+    text = res.summary().as_text()
+    values = text.split("(Q):")[1].split("Jarque")[0]
+    assert values.strip() == ", ".join(f"{value:.2f}" for value in expected)

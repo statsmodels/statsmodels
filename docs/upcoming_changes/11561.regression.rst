@@ -1,3 +1,4 @@
-- ``GLSAR`` raises ``ValueError`` for a negative order, ``yule_walker``
+- ``GLSAR`` raises ``ValueError`` for a negative order (a negative 0-d integer
+  array gives a ``FutureWarning`` until statsmodels 0.18), ``yule_walker``
   raises for a non-positive ``df`` (``df=0`` was treated as ``None``), and
   the summary2 notes no longer contain runs of spaces. :pr:`11561`

@@ -1,4 +1,5 @@
 - :class:`~statsmodels.tsa.regime_switching.markov_autoregression.MarkovAutoregression` with ``order`` below 1 raises a ``ValueError``. With
   ``order=0`` the model could not be fit, and a negative order failed
   later with unrelated errors; :class:`~statsmodels.tsa.regime_switching.markov_regression.MarkovRegression` is the model without
-  autoregressive lags. :pr:`11008`
+  autoregressive lags. ``order=0`` warns with a ``FutureWarning`` for now
+  and will raise in statsmodels 0.18. :pr:`11008`

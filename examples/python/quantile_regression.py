@@ -47,7 +47,7 @@ data.head()
 
 
 mod = smf.quantreg("foodexp ~ income", data)
-res = mod.fit(q=0.5)
+res = mod.fit(q=0.5, bandwidth_scale="resid")
 print(res.summary())
 
 
@@ -67,7 +67,7 @@ quantiles = np.arange(0.05, 0.96, 0.1)
 
 
 def fit_model(q):
-    res = mod.fit(q=q)
+    res = mod.fit(q=q, bandwidth_scale="resid")
     return [q, res.params["Intercept"], res.params["income"]] + res.conf_int().loc[
         "income"
     ].tolist()

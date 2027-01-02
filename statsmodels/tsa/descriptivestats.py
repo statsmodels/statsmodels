@@ -147,6 +147,9 @@ class TsaDescriptive:
         ndarray
             The autocorrelation function at lags 0 to `nlags`.
         """
+        if nlags is not None:
+            # the default, 40, can be larger than the number of lags
+            nlags = min(nlags, len(self.data) - 1)
         return stt.acf(self.data, nlags=nlags)
 
     def pacf(self, nlags=40):

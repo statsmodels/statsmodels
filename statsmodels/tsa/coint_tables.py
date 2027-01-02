@@ -105,7 +105,7 @@ def _check_p(p):
         )
         return int(p)
     try:
-        return int_like(p, "p")
+        return int_like(p, "p", bool_deprecated=True)
     except TypeError:
         raise ValueError(f"p must be an integer, got {p!r}") from None
 
@@ -330,3 +330,102 @@ def c_sjt(n, p):
 
     # A copy, so that changing the result does not change the table
     return jc.copy()
+
+# Critical values of the Johansen tests with a constant (ci) or a linear trend (coli)
+# within the cointegration relation, for 1 to 12 variables minus the rank in the
+# null hypothesis, at the 90%, 95% and 99% levels. Simulated with 1,500,000
+# replications by tools/johansen_critical_values.py. The largest standard error
+# is 0.09 at the 90% and 95% levels and 0.15 at the 99% level.
+# The same simulation reproduces tjcp0, tjcp1, ejcp0 and ejcp1 to within 0.21.
+_RESTRICTED_CRIT_VALS = {
+    ("ci", "trace"): np.array(
+        [
+            [7.56, 9.17, 12.79],
+            [17.99, 20.27, 25.07],
+            [32.28, 35.20, 41.20],
+            [50.52, 54.06, 61.18],
+            [72.76, 77.02, 85.33],
+            [99.04, 103.84, 113.43],
+            [129.27, 134.65, 145.47],
+            [163.43, 169.60, 181.63],
+            [201.68, 208.46, 221.63],
+            [243.94, 251.22, 265.59],
+            [290.19, 298.04, 313.66],
+            [340.36, 349.04, 365.82],
+        ]
+    ),
+    ("ci", "maxeig"): np.array(
+        [
+            [7.56, 9.17, 12.79],
+            [13.91, 15.90, 20.17],
+            [20.08, 22.32, 27.05],
+            [26.13, 28.58, 33.71],
+            [32.15, 34.81, 40.26],
+            [38.16, 40.98, 46.74],
+            [44.15, 47.04, 53.12],
+            [50.08, 53.20, 59.55],
+            [56.07, 59.28, 65.88],
+            [62.02, 65.37, 72.18],
+            [67.93, 71.33, 78.37],
+            [73.84, 77.40, 84.43],
+        ]
+    ),
+    ("coli", "trace"): np.array(
+        [
+            [10.68, 12.53, 16.59],
+            [23.37, 25.88, 31.20],
+            [39.77, 42.91, 49.36],
+            [60.07, 63.87, 71.46],
+            [84.33, 88.76, 97.55],
+            [112.69, 117.65, 127.63],
+            [144.88, 150.61, 161.76],
+            [181.16, 187.45, 199.93],
+            [221.36, 228.34, 241.84],
+            [265.63, 273.27, 287.86],
+            [313.90, 322.05, 338.07],
+            [366.04, 375.01, 392.08],
+        ]
+    ),
+    ("coli", "maxeig"): np.array(
+        [
+            [10.68, 12.53, 16.59],
+            [17.23, 19.39, 24.00],
+            [23.44, 25.84, 30.84],
+            [29.53, 32.15, 37.50],
+            [35.58, 38.28, 43.99],
+            [41.59, 44.48, 50.45],
+            [47.55, 50.62, 56.82],
+            [53.54, 56.71, 63.21],
+            [59.51, 62.78, 69.52],
+            [65.43, 68.85, 75.74],
+            [71.38, 74.83, 82.03],
+            [77.28, 80.82, 88.20],
+        ]
+    ),
+}
+
+
+def _restricted_crit_vals(n, deterministic):
+    """
+    Critical values with a deterministic term within the cointegration relation
+
+    Parameters
+    ----------
+    n : int
+        The number of variables minus the rank in the null hypothesis.
+    deterministic : {"ci", "coli"}
+        Constant or linear trend within the cointegration relation.
+
+    Returns
+    -------
+    trace : ndarray
+        Critical values of the trace statistic at the 90%, 95% and 99% levels,
+        NaN if ``n`` is larger than 12.
+    maxeig : ndarray
+        Critical values of the maximum eigenvalue statistic.
+    """
+    if n > 12:
+        return np.full(3, np.nan), np.full(3, np.nan)
+    return tuple(
+        _RESTRICTED_CRIT_VALS[deterministic, stat][n - 1] for stat in ("trace", "maxeig")
+    )

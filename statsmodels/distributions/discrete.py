@@ -4,6 +4,7 @@ import numpy as np
 from scipy.special import betainc, gammaln
 from scipy.stats import nbinom, poisson, rv_discrete
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.model import GenericLikelihoodModel
 from statsmodels.tools.rng_qrng import check_random_state
 
@@ -843,3 +844,12 @@ class DiscretizedModel(GenericLikelihoodModel):
         args = params
         distr = self.distr(*args)
         return distr
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "deprecate_kwarg": "statsmodels.compat.pandas:deprecate_kwarg",
+    },
+)

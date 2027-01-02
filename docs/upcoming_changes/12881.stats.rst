@@ -1,0 +1,5 @@
+- ``fdrcorrection_twostage``, and ``multipletests`` with ``fdr_tsbh`` or
+  ``fdr_tsbky``, returned 0 for all corrected p-values if a stage rejected all
+  hypotheses and ``maxiter`` (-1, None, True or 2 and more) allowed another
+  stage. The iteration now stops there, and ``alpha_stages`` has no further
+  entry. :pr:`12881`

@@ -142,7 +142,7 @@ mvt = res.mv_test(hypotheses=[("coef", ["science"], ["locus_of_control"])])
 mvt.summary_frame
 
 
-tt = res.t_test("ylocus_of_control_science")
+tt = res.t_test("ylocus_of_control_science", flat=True)
 tt, tt.pvalue
 
 

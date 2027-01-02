@@ -27,6 +27,11 @@ def webuse(data, baseurl="https://www.stata-press.com/data/r11/", as_df=None):
         Name of dataset to fetch.
     baseurl : str, optional
         The base URL to the stata datasets.
+
+        .. deprecated:: 0.16.0
+
+           ``baseurl=None`` gives a ``FutureWarning`` and is used as ``""``.
+           It will raise a ``TypeError`` in statsmodels 0.18.
     as_df : bool, optional
         Has no effect, a DataFrame is always returned.
 
@@ -51,6 +56,16 @@ def webuse(data, baseurl="https://www.stata-press.com/data/r11/", as_df=None):
     error checking in response URLs.
     """
     data = string_like(data, "data", lower=False)
+    if baseurl is None:
+        warnings.warn(
+            "baseurl=None is deprecated and will raise a TypeError in "
+            'statsmodels 0.18. It is used as "", so data is the full path or '
+            'URL of the file without ".dta". Pass baseurl="" for this, or '
+            "leave baseurl out to use the Stata Press site.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        baseurl = ""
     baseurl = string_like(baseurl, "baseurl", lower=False)
     if as_df is not None:
         warnings.warn(

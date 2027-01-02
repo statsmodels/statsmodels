@@ -18,6 +18,7 @@ import numpy as np
 from scipy import interpolate, stats
 from scipy.stats import studentized_range
 
+from statsmodels._deprecated_names import NO_PUBLIC_VALIDATION, deprecated_getattr
 from statsmodels.stats import _multicomp
 from statsmodels.stats._multicomp import (
     _GroupsStats,
@@ -28,6 +29,30 @@ from statsmodels.stats._multicomp import (
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 _MOVED = ("MultiComparison", "TukeyHSDResults", "tukeyhsd")
+
+
+# Names that statsmodels 0.15 had, deprecated until 0.18
+_removed_name = deprecated_getattr(
+    __name__,
+    {
+        "SimpleTable": "statsmodels.iolib.table:SimpleTable",
+        "ValueWarning": "statsmodels.tools.sm_exceptions:ValueWarning",
+        "c": (
+            "statsmodels.sandbox.stats.multicomp:_c",
+            "It has no replacement.",
+        ),
+        "lzip": "statsmodels.compat.python:lzip",
+        "res": (
+            "statsmodels.sandbox.stats.multicomp:_res",
+            "It has no replacement.",
+        ),
+        "string_like": (
+            "statsmodels.tools._validation.validation:string_like",
+            NO_PUBLIC_VALIDATION,
+        ),
+        "utils": "statsmodels.graphics.utils",
+    },
+)
 
 
 def __getattr__(name):
@@ -43,7 +68,7 @@ def __getattr__(name):
     if name in _DEPRECATED_TABLE:
         _warn_deprecated(name, _STUDENTIZED_RANGE_PPF)
         return _DEPRECATED_TABLE[name]
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return _removed_name(name)
 
 
 def _warn_deprecated(name, replacement=None, module=None):
@@ -91,14 +116,13 @@ _qcrit = """
 infinity  2.77 3.64   3.31 4.12   3.63 4.40   3.86 4.60   4.03 4.76   4.17 4.88   4.29 4.99   4.39 5.08   4.47 5.16
 """
 
-_c = np.array(
-    [line.split() for line in _qcrit.replace("infinity", "9999").split("\n")[2:-1]]
-).astype(float)
+# The res and c of statsmodels 0.15, deprecated
+_res = [line.split() for line in _qcrit.replace("infinity", "9999").split("\n")]
+_c = np.array(_res[2:-1]).astype(float)
 _ccols = np.arange(2, 11)
 _crows = _c[:, 0]
 _cv005 = _c[:, 1::2]
 _cv001 = _c[:, 2::2]
-del _c
 
 _DEPRECATED_TABLE = {
     "qcrit": _qcrit,

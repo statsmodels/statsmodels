@@ -26,6 +26,7 @@ import warnings
 import numpy as np
 from scipy import linalg, optimize, signal
 
+from statsmodels._deprecated_names import VERSION_FLAG, deprecated_getattr
 from statsmodels.tools._validation import (
     array_like,
     int_like,
@@ -55,11 +56,11 @@ The model's autoregressive parameters (ar) indicate that the process
 """
 
 
-def _validate_lags(value, name):
+def _validate_lags(value, name, bool_deprecated=False):
     # The number of values to return must be a positive integer. 0 used to
     # raise an IndexError in the module level functions, and to select the
     # default in the ArmaProcess methods.
-    value = int_like(value, name)
+    value = int_like(value, name, bool_deprecated=bool_deprecated)
     if value < 1:
         raise ValueError(f"{name} must be a positive integer, got {value}")
     return value
@@ -257,7 +258,7 @@ def arma_acovf(ar, ma, nobs=10, sigma2=1, dtype=None):
     if dtype is None:
         dtype = np.common_type(np.array(ar), np.array(ma), np.array(sigma2))
 
-    nobs = int_like(nobs, "nobs", optional=False)
+    nobs = int_like(nobs, "nobs", optional=False, bool_deprecated=True)
     if nobs < 1:
         raise ValueError(f"nobs must be a positive integer, got {nobs}")
 
@@ -974,7 +975,9 @@ def deconvolve(num, den, n=None):
     return quot, rem
 
 
-def _arma_lags_method_doc(func, name, description, changes=(), keep=()):
+def _arma_lags_method_doc(
+    func, name, description, changes=(), keep=(), deprecated=None
+):
     """
     Build the docstring of an ArmaProcess method from a module level function
 
@@ -992,6 +995,8 @@ def _arma_lags_method_doc(func, name, description, changes=(), keep=()):
     keep : sequence of str, optional
         The parameters of func that the method also takes. They are
         documented after the parameter, as in func.
+    deprecated : str, optional
+        The text of a deprecated note of the parameter.
 
     Returns
     -------
@@ -1022,6 +1027,14 @@ def _arma_lags_method_doc(func, name, description, changes=(), keep=()):
         subsequent_indent="    ",
     )
     desc += ["", ".. versionchanged:: 0.16.0", "", *note]
+    if deprecated is not None:
+        note = textwrap.wrap(
+            deprecated,
+            width=72,
+            initial_indent="    ",
+            subsequent_indent="    ",
+        )
+        desc += ["", ".. deprecated:: 0.16.0", "", *note]
     params = [Parameter(name, "int, optional", desc)]
     params += [param for param in ds._ds["Parameters"] if param.name in keep]
     ds.replace_block("Parameters", params)
@@ -1313,12 +1326,15 @@ class ArmaProcess:
     def __str__(self):
         return f"ArmaProcess\nAR: {self.ar.tolist()}\nMA: {self.ma.tolist()}"
 
-    def _check_lags(self, value, name):
+    def _check_lags(self, value, name, bool_deprecated=False):
         # None selects nobs. This used to be "value or self.nobs", which
         # also selected nobs for 0.
         if value is None:
             return self.nobs
-        return _validate_lags(value, name)
+        if isinstance(value, (bool, np.bool_)) and not value:
+            # False selected nobs in statsmodels 0.15, so it raises
+            bool_deprecated = False
+        return _validate_lags(value, name, bool_deprecated=bool_deprecated)
 
     @Appender(
         _arma_lags_method_doc(
@@ -1329,7 +1345,7 @@ class ArmaProcess:
         )
     )
     def acovf(self, nobs=None):
-        nobs = self._check_lags(nobs, "nobs")
+        nobs = self._check_lags(nobs, "nobs", bool_deprecated=True)
         return arma_acovf(self.ar, self.ma, nobs=nobs)
 
     @Appender(
@@ -1340,7 +1356,7 @@ class ArmaProcess:
         )
     )
     def acf(self, lags=None):
-        lags = self._check_lags(lags, "lags")
+        lags = self._check_lags(lags, "lags", bool_deprecated=True)
         return arma_acf(self.ar, self.ma, lags=lags)
 
     @Appender(
@@ -1362,10 +1378,32 @@ class ArmaProcess:
             "The number of frequencies, equally spaced on [0, pi), at which the "
             "periodogram is computed.",
             keep=["normalization"],
+            deprecated="A list, a tuple or a float that is not an integer is "
+            "used as the frequencies, with a FutureWarning. It will raise a "
+            "TypeError in statsmodels 0.18. Use arma_periodogram with worN "
+            "for given frequencies.",
         )
     )
     def periodogram(self, nobs=None, *, normalization=None):
-        nobs = self._check_lags(nobs, "nobs")
+        # A list, a tuple or a float that is not an integer was passed on to
+        # freqz as the frequencies
+        if (
+            isinstance(nobs, (list, tuple, float, np.floating))
+            and np.size(nobs) > 0
+            and np.all(np.isfinite(nobs))
+            and (isinstance(nobs, (list, tuple)) or nobs % 1 != 0)
+        ):
+            warnings.warn(
+                "Passing frequencies as nobs is deprecated and will raise a "
+                "TypeError in statsmodels 0.18. The periodogram is computed at "
+                "these frequencies. Use arma_periodogram(ar, ma, "
+                "worN=frequencies) instead.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+        else:
+            # np.True_ was used as a frequency in statsmodels 0.15
+            nobs = self._check_lags(nobs, "nobs", bool_deprecated=nobs is True)
         normalization = _periodogram_normalization(
             normalization, "ArmaProcess.periodogram"
         )
@@ -1487,3 +1525,16 @@ class ArmaProcess:
         return arma_generate_sample(
             self.ar, self.ma, nsample, scale, distrvs, axis=axis, burnin=burnin
         )
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "NP_LT_2": (
+            "statsmodels.compat.numpy:_NP_LT_2",
+            VERSION_FLAG,
+        ),
+        "remove_parameters": "statsmodels.tools.docstring:remove_parameters",
+    },
+)

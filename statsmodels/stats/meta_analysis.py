@@ -8,6 +8,7 @@ License: BSD-3
 
 from dataclasses import dataclass
 from typing import ClassVar
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -15,7 +16,7 @@ from scipy import stats
 
 from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.tools._decorators import _python_scalar, _returns_python_scalars
-from statsmodels.tools._validation import float_like, string_like
+from statsmodels.tools._validation import float_like, is_float_like, string_like
 from statsmodels.tools._validation.labels import _match_elementwise
 from statsmodels.tools._validation.validation import _check_complex, _to_float
 from statsmodels.tools.sm_exceptions import (
@@ -705,6 +706,21 @@ def effectsize_2proportions(
     return eff, var_eff
 
 
+def _is_deprecated_alpha(alpha):
+    """
+    Check for a deprecated value of the unused `alpha` of combine_effects
+
+    True for the arrays and numbers outside (0, 1) that were accepted before.
+    None, bools, strings, lists and tuples raise.
+    """
+    if isinstance(alpha, (list, tuple)):
+        return False
+    values = np.asarray(alpha)
+    return values.dtype.kind in "iuf" and (
+        values.size != 1 or not 0 < values.item() < 1
+    )
+
+
 def combine_effects(
     effect,
     variance,
@@ -767,6 +783,14 @@ def combine_effects(
             intervals. They gave t intervals.
     alpha : float in (0, 1), optional
         Significance level, default is 0.05, for the confidence intervals.
+        It is not used by any result, pass `alpha` to the methods of the
+        results.
+
+        .. deprecated:: 0.16.0
+
+            An array or a number outside (0, 1) is ignored with a
+            ``FutureWarning``. It will raise a ``TypeError`` or a
+            ``ValueError`` in statsmodels 0.18.
     **kwds
         Additional keyword arguments passed to the function that estimates
         the random effects variance if ``method_re`` is "iterated" or "pm".
@@ -777,6 +801,12 @@ def combine_effects(
             solution of the estimating equation, a negative ``tau2_start``
             raises ``ValueError``, and a ``tau2_start`` that is not a real
             number raises ``TypeError``.
+
+        .. deprecated:: 0.16.0
+
+            A negative ``tau2_start`` that is smaller in absolute value than
+            every variance starts at 0 with a ``FutureWarning``. It will raise
+            a ``ValueError`` in statsmodels 0.18.
 
     Returns
     -------
@@ -890,6 +920,16 @@ def combine_effects(
         raise ValueError(f"combine_effects needs at least two samples, got {k}")
     if row_names is None:
         row_names = list(range(k))
+    if _is_deprecated_alpha(alpha):
+        error = "ValueError" if is_float_like(alpha) else "TypeError"
+        warnings.warn(
+            "An alpha that is not a float in (0, 1) is deprecated and will raise a "
+            f"{error} in statsmodels 0.18. It is ignored, combine_effects does not "
+            "use alpha. Pass alpha to the methods of the results, such as conf_int.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        alpha = 0.05
     alpha = float_like(alpha, "alpha")
     if not 0 < alpha < 1:
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
@@ -983,7 +1023,18 @@ def _fit_tau_iterative(eff, var_eff, tau2_start=0, atol=1e-5, maxiter=50):
     """
     tau2_start = float_like(tau2_start, "tau2_start")
     if tau2_start < 0:
-        raise ValueError(f"tau2_start must be non-negative, got {tau2_start}")
+        # a start that keeps all weights positive found the solution before,
+        # a start further below could return 0 instead of the solution
+        if not -tau2_start < np.min(np.asarray(var_eff)):
+            raise ValueError(f"tau2_start must be non-negative, got {tau2_start}")
+        warnings.warn(
+            "A negative tau2_start is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. The iteration starts at 0. Pass a non-negative "
+            "tau2_start.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        tau2_start = 0.0
     tau2 = tau2_start
     k = eff.shape[0]
     converged = False

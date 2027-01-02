@@ -27,7 +27,11 @@ from statsmodels.genmod.generalized_linear_model import GLM
 from statsmodels.miscmodels.ordinal_model import OrderedModel
 from statsmodels.othermod.betareg import BetaModel
 from statsmodels.regression.linear_model import OLS
-from statsmodels.tools.sm_exceptions import LabelMatchingWarning, MissingDataError
+from statsmodels.tools.sm_exceptions import (
+    LabelMatchingWarning,
+    MissingDataError,
+    ValueWarning,
+)
 from statsmodels.tsa.arima.model import ARIMA
 from statsmodels.tsa.statespace.sarimax import SARIMAX
 
@@ -402,7 +406,9 @@ def test_alignment():
 
     # exog has the default index 0, ..., n - 1, which is paired by position
     # with the index of endog and gets its labels
-    res = OLS(endog, exog).fit()
+    # the index of endog is 1, ..., n, so a shift is likely
+    with pytest.warns(ValueWarning, match="the index of endog is 1, ..., 202"):
+        res = OLS(endog, exog).fit()
     assert res.fittedvalues.index.equals(endog.index)
     expected = OLS(endog.to_numpy(), exog.to_numpy()).fit()
     assert_allclose(res.params, expected.params, rtol=1e-10)
@@ -1142,8 +1148,6 @@ def test_handle_data_errors():
 def test_missing_not_a_string(missing):
     x = np.arange(5.0)
     with pytest.raises(TypeError, match="missing must be a string"):
-        sm_data.handle_data(x, x, missing=missing)
-    with pytest.raises(TypeError, match="missing must be a string"):
         sm_data.handle_missing(x, missing=missing)
 
 
@@ -1180,6 +1184,50 @@ def test_missing_none_keeps_missing_rows():
             result = func(y, x, missing=None)
         endog = result[0]["endog"] if isinstance(result, tuple) else result.endog
         assert_equal(endog, y)
+
+
+@pytest.mark.parametrize("use_pandas", [False, True])
+@pytest.mark.parametrize(
+    "missing", ["Drop", "Raise", "skip", "None", False, True, 1, b"drop"]
+)
+def test_missing_unknown_without_nan_deprecated(missing, use_pandas):
+    y = np.array([1.0, 3.0, 2.0, 5.0, 4.0])
+    x = np.column_stack((np.ones(5), np.arange(5.0)))
+    if use_pandas:
+        y, x = pd.Series(y), pd.DataFrame(x, columns=["const", "x"])
+    expected = OLS(y, x).fit()
+    with pytest.warns(FutureWarning, match="missing=.* is deprecated"):
+        res = OLS(y, x, missing=missing).fit()
+    assert_allclose(res.params, expected.params, rtol=1e-12)
+    assert res.nobs == 5
+
+
+@pytest.mark.parametrize(
+    "missing, error, match",
+    [
+        ("Drop", ValueError, "missing must be one of"),
+        (False, TypeError, "missing must be a string"),
+    ],
+)
+@pytest.mark.parametrize("where", ["endog", "exog", "extra"])
+def test_missing_unknown_with_nan_raises(missing, error, match, where):
+    y = np.array([1.0, 3.0, 2.0, 5.0, 4.0])
+    x = np.column_stack((np.ones(5), np.arange(5.0)))
+    weights = np.ones(5)
+    {"endog": y, "exog": x[:, 1], "extra": weights}[where][2] = np.nan
+    with pytest.raises(error, match=match):
+        sm_data.handle_data(y, x, missing=missing, weights=weights)
+
+
+@pytest.mark.parametrize("missing", [False, 0, "", "ignore", "Drop"])
+@pytest.mark.parametrize("has_nan", [False, True])
+def test_missing_unknown_from_formula_raises(has_nan, missing, formula_engine):
+    # from_formula drops the rows with missing values before handle_data
+    df = pd.DataFrame({"y": [1.0, 3.0, 2.0, 5.0], "x": np.arange(4.0)})
+    if has_nan:
+        df.loc[2, "x"] = np.nan
+    with pytest.raises((TypeError, ValueError), match=r"missing|NA"):
+        OLS.from_formula("y ~ x", df, missing=missing)
 
 
 def test_data_class_factory_patsy():
@@ -1944,6 +1992,60 @@ def test_endog_exog_default_index(model, default):
         assert_allclose(res.params, expected.params, rtol=1e-10)
     assert_allclose(res.fittedvalues, expected.fittedvalues, rtol=1e-10)
     assert list(res.fittedvalues.index) == list(labels)
+
+
+@pytest.mark.parametrize("start", [1, 5])
+@pytest.mark.parametrize("default", ["endog", "exog"])
+@pytest.mark.parametrize("model", list(LABELLED_MODELS))
+def test_endog_exog_shifted_index_warns(model, default, start):
+    # paired by position as with other labels, but probably a mistake
+    fit = LABELLED_MODELS[model]
+    endog, exog, _ = _labelled_endog_exog()
+    endog, exog = endog.reset_index(drop=True), exog.reset_index(drop=True)
+    expected = fit(endog, exog)
+    index = pd.RangeIndex(start, start + len(endog))
+    other = "exog" if default == "endog" else "endog"
+    if other == "exog":
+        exog = exog.set_axis(index)
+    else:
+        endog = endog.set_axis(index)
+    match = f"the index of {other} is {start}, ..., {index[-1]}"
+    with pytest.warns(ValueWarning, match=match) as record:
+        res = fit(endog, exog)
+    assert {w.filename for w in record} == {__file__}
+    assert_allclose(res.params, expected.params, rtol=1e-10)
+    assert list(res.fittedvalues.index) == list(index)
+
+
+@pytest.mark.parametrize(
+    "labels",
+    [
+        lambda n: np.random.default_rng(5).permutation(2 * n)[:n],
+        lambda n: np.delete(np.arange(n + 3), [1, 4, 7]),
+        lambda n: np.arange(n) * 2,
+        lambda n: np.arange(n, 2 * n),
+        lambda n: np.arange(-5, n - 5),
+        lambda n: pd.date_range("2001-01-01", periods=n),
+        lambda n: [f"r{i}" for i in range(n)],
+    ],
+    ids=[
+        "random-subset",
+        "dropped-rows",
+        "every-other",
+        "no-overlap",
+        "negative",
+        "dates",
+        "str",
+    ],
+)
+def test_endog_exog_default_index_no_warning(labels):
+    # pairing by position is usual here, for example after train_test_split
+    # with an exog that a transformer returned without its index
+    endog, exog, _ = _labelled_endog_exog()
+    endog = endog.set_axis(pd.Index(labels(len(endog))))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", ValueWarning)
+        OLS(endog, exog.reset_index(drop=True))
 
 
 @pytest.mark.parametrize("model", ["OLS", "GLM"])

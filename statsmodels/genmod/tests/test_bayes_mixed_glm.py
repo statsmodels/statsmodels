@@ -1792,3 +1792,60 @@ def test_r_rstan(yname, model_class):
     res = model.fit_vb(rng=1)
     assert_allclose(res.params, ref["vb_mean"], atol=0.03)
     assert_allclose(np.sqrt(res.cov_params()), ref["vb_sd"], rtol=0.03)
+
+
+def _one_effect_data():
+    rng = np.random.default_rng(6512)
+    exog = np.column_stack((np.ones(100), rng.standard_normal(100)))
+    exog_vc = rng.standard_normal(100)
+    endog = rng.poisson(np.exp(0.2 * exog[:, 1] + 0.3 * exog_vc))
+    return endog, exog, exog_vc, np.zeros(1, dtype=int)
+
+
+def test_sparse_exog_vc_1d_deprecated():
+    endog, exog, exog_vc, ident = _one_effect_data()
+    ref = PoissonBayesMixedGLM(endog, exog, exog_vc[:, None], ident)
+    with pytest.warns(FutureWarning, match="1-dim sparse exog_vc"):
+        model = PoissonBayesMixedGLM(endog, exog, sparse.coo_array(exog_vc), ident)
+    assert_allclose(model.exog_vc.toarray(), ref.exog_vc.toarray())
+    params = np.linspace(-0.5, 0.5, ref.k_fep + ref.k_vcp + ref.k_vc)
+    assert_allclose(model.logposterior(params), ref.logposterior(params), rtol=1e-13)
+
+
+def test_from_formula_vc_formulas_series_deprecated():
+    data = _formula_missing_data(PoissonBayesMixedGLM)
+    vc_fml = {"a": "0 + C(a)", "b": "0 + C(b)"}
+    ref = PoissonBayesMixedGLM.from_formula("y ~ x", vc_fml, data)
+    with pytest.warns(FutureWarning, match="vc_formulas that are not a dict"):
+        model = PoissonBayesMixedGLM.from_formula("y ~ x", pd.Series(vc_fml), data)
+    assert_allclose(model.exog_vc.toarray(), ref.exog_vc.toarray())
+    assert model.vcp_names == ["a", "b"]
+    repeated = pd.Series(["0 + C(a)", "0 + C(b)"], index=["a", "a"])
+    with pytest.raises(TypeError, match="vc_formulas must be a dict"):
+        PoissonBayesMixedGLM.from_formula("y ~ x", repeated, data)
+
+
+class _Options:
+    def __init__(self, options):
+        self._options = options
+
+    def keys(self):
+        return self._options.keys()
+
+    def __getitem__(self, key):
+        return self._options[key]
+
+
+@pytest.mark.parametrize("kind", [pd.Series, _Options])
+@pytest.mark.parametrize("method", ["fit_map", "fit_vb"])
+def test_fit_minim_opts_keys_deprecated(method, kind):
+    endog, exog, exog_vc, ident = _one_effect_data()
+    model = PoissonBayesMixedGLM(endog, exog, exog_vc[:, None], ident)
+    kwds = {"rng": 3} if method == "fit_map" else {"mean": np.zeros(4)}
+    if method == "fit_vb":
+        kwds["sd"] = np.ones(4)
+    options = {"maxiter": 100}
+    expected = getattr(model, method)(minim_opts=options, **kwds)
+    with pytest.warns(FutureWarning, match="minim_opts that are not a dict"):
+        res = getattr(model, method)(minim_opts=kind(options), **kwds)
+    assert_allclose(res.params, expected.params, rtol=1e-10)

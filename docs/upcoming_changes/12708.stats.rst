@@ -1,0 +1,4 @@
+- ``FTestPower.plot_power`` and ``FTestPowerF2.plot_power`` always raised a
+  ``TypeError``. They now take the number of constraints, ``df_denom`` and
+  ``df_num`` respectively, and compute the residual degrees of freedom from
+  ``nobs``. :issue:`8403`, :pr:`12708`

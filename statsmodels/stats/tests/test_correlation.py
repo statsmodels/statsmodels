@@ -268,3 +268,48 @@ def test_kernel_set_default_bw_r():
     factor = [np.sqrt((nobs - 1) / nobs), 1.34 / 1.349]
     expected = np.array(results_r["kernel"]["nrd0_mixed"]) * factor
     assert_allclose(kernel.bw, expected, rtol=1e-12)
+
+
+_ID_DIST = np.abs(np.subtract.outer(np.arange(30), np.arange(30))).astype(float)
+
+
+class _LookupKernel(GaussianMultivariateKernel):
+    # distances are looked up by the location id
+    def set_default_bw(self, loc, bwm=None):
+        self.bw = 5.0
+
+    def call(self, x, loc):
+        index = loc[:, 0]
+        if index.dtype.kind in "OSU":
+            index = index.astype(int)
+        return np.exp(-_ID_DIST[x, index] / self.bw)
+
+
+@pytest.mark.parametrize("convert", [np.int8, np.intp, np.uint16, str])
+def test_kernel_covariance_kernel_needs_ids(convert):
+    rng = np.random.default_rng(12)
+    exog = rng.standard_normal((30, 2))
+    groups = np.repeat(np.arange(6), 5)
+    loc = np.array([convert(i) for i in range(30)])
+
+    # the weighted average of the products of all pairs of the groups
+    weights = np.exp(-_ID_DIST / 5.0)
+    same = groups[:, None] == groups
+    w = np.outer(weights[3], weights[7]) * same
+    expected = exog.T @ w @ exog / w.sum()
+
+    def estimate():
+        cov = kernel_covariance(exog, loc, groups, kernel=_LookupKernel())
+        return cov(3, 7)
+
+    with pytest.warns(FutureWarning, match="needs integer or string loc"):
+        result = estimate()
+    assert_allclose(result, expected)
+
+
+def test_kernel_covariance_string_loc_without_kernel():
+    rng = np.random.default_rng(12)
+    exog = rng.standard_normal((10, 2))
+    loc = np.array(list("abcdefghij"))
+    with pytest.raises(ValueError, match="could not convert"):
+        kernel_covariance(exog, loc, np.repeat(np.arange(2), 5))

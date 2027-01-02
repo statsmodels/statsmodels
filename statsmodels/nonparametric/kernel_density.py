@@ -98,7 +98,16 @@ def _gpke_pairwise(
     return Kval.prod(axis=1) / np.prod(bw[iscontinuous])
 
 
-class KDEMultivariate(GenericKDE):
+class _RestoreLevelCounts:
+    """Set _num_levels in estimators pickled by statsmodels 0.15."""
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if "_num_levels" not in state:
+            self._num_levels = _get_unordered_level_counts(self.data, self.data_type)
+
+
+class KDEMultivariate(_RestoreLevelCounts, GenericKDE):
     """
     Multivariate kernel density estimator
 
@@ -621,7 +630,7 @@ class KDEMultivariate(GenericKDE):
         return class_type, class_vars
 
 
-class KDEMultivariateConditional(GenericKDE):
+class KDEMultivariateConditional(_RestoreLevelCounts, GenericKDE):
     """
     Conditional multivariate kernel density estimator
 

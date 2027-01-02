@@ -8,6 +8,7 @@ License: BSD-3
 """
 
 from typing import NamedTuple
+import warnings
 
 import numpy as np
 
@@ -25,6 +26,7 @@ __all__ = [
     "multipletests",
 ]
 
+from statsmodels._deprecated_names import VERSION_FLAG, deprecated_getattr
 from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
@@ -33,6 +35,7 @@ from statsmodels.tools._validation import (
     int_like,
     string_like,
 )
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 # ==============================================
 #
@@ -205,6 +208,13 @@ def multipletests(
        raises a ``ValueError`` that lists the options, and a ``method`` that is
        not a string raises a ``TypeError``. ``is_sorted`` and ``returnsorted``
        that are not bool, for example a string, warn with a ``FutureWarning``.
+       p-values that are above 1 by rounding error, such as those of some
+       exact tests, are used as 1.
+
+    .. versionchanged:: 0.16.0
+
+       The two-stage methods with ``maxiter`` other than 0 or 1 stop at a
+       stage that rejects all hypotheses. All corrected p-values were 0.
     """
     import gc
 
@@ -212,6 +222,8 @@ def multipletests(
     method = string_like(method, "method", options=tuple(multitest_alias))
     is_sorted = bool_like(is_sorted, "is_sorted")
     returnsorted = bool_like(returnsorted, "returnsorted")
+    # sums of probabilities, as in exact tests, can round to more than 1
+    pvals = np.where((pvals > 1) & (pvals <= 1 + 1e-8), 1.0, pvals)
     if pvals.size and (pvals.min() < 0 or pvals.max() > 1):
         # out-of-range p-values silently produced out-of-range adjusted
         # p-values (e.g. a negative one from the Bonferroni product)
@@ -386,6 +398,11 @@ def fdrcorrection(pvals, alpha=0.05, method="indep", is_sorted=False):
         (0, 1]. The value 1, which rejects all hypotheses, is allowed because
         ``fdrcorrection_twostage`` uses it for the later stages, in contrast to
         ``multipletests`` which requires ``alpha < 1``.
+
+        .. deprecated:: 0.16.0
+
+            0 gives a ``FutureWarning``. It will raise a ``ValueError`` in
+            statsmodels 0.18.
     method : {'i', 'indep', 'p', 'poscorr', 'n', 'negcorr'}, optional
         Which method to use for FDR correction.
         ``{'i', 'indep', 'p', 'poscorr'}`` all refer to ``fdr_bh``
@@ -460,8 +477,16 @@ def fdrcorrection(pvals, alpha=0.05, method="indep", is_sorted=False):
     # alpha == 1 is allowed here: fdrcorrection_twostage legitimately calls
     # this with a capped stage-2 alpha of 1 (reject every p-value <= 1)
     alpha = float_like(alpha, "alpha")
-    if not 0 < alpha <= 1:
+    if not 0 <= alpha <= 1:
         raise ValueError(f"alpha must be in the range (0, 1], got {alpha}")
+    if alpha == 0:
+        warnings.warn(
+            "alpha=0 in fdrcorrection is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. Only p-values of 0 are rejected. Pass alpha in "
+            "(0, 1].",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
 
     if not is_sorted:
         pvals_sortind = np.argsort(pvals)
@@ -721,6 +746,9 @@ def fdrcorrection_twostage(
            Boolean maxiter is used as documented. True and False were
            used as maxiter=1 and maxiter=0.
 
+           The iteration stops at a stage that rejects all hypotheses. It
+           ran one more stage, and all corrected p-values were 0.
+
        Complex ``pvals`` with a nonzero imaginary part is deprecated and gives a
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
@@ -829,7 +857,9 @@ def fdrcorrection_twostage(
                 pvals, alpha=alpha_star, method="indep", is_sorted=True
             )
             ri = rej.sum()
-            if (it >= maxiter - 1) or ri == ri_old:
+            # stop also if all are rejected: another stage would estimate that
+            # no hypothesis is true and set all corrected p-values to 0
+            if (it >= maxiter - 1) or ri in (ri_old, ntests):
                 break
             if ri < ri_old:
                 # prevent cycles and endless loops
@@ -912,7 +942,7 @@ def local_fdr(zscores, null_proportion=1.0, null_pdf=None, deg=7, nbins=30, alph
     from statsmodels.genmod.generalized_linear_model import GLM, families
     from statsmodels.regression.linear_model import OLS
 
-    deg = int_like(deg, "deg", optional=False)
+    deg = int_like(deg, "deg", optional=False, bool_deprecated=True)
     if deg < 1:
         # a non-positive degree used to build an empty Vandermonde matrix
         # and leak a bare numpy error from the density fit
@@ -1141,3 +1171,15 @@ class NullDistribution:
 
         zval = np.subtract(zscores, self.mean) / self.sd
         return np.exp(-0.5 * zval**2 - np.log(self.sd) - 0.5 * np.log(2 * np.pi))
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "SP_LT_112": (
+            "statsmodels.compat.scipy:_SP_LT_112",
+            VERSION_FLAG,
+        ),
+    },
+)

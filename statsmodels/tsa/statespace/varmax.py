@@ -60,6 +60,12 @@ class VARMAX(MLEModel):
         iterable defining the non-zero polynomial exponents to include, in
         increasing order. For example, `[1,1,0,1]` denotes
         :math:`a + bt + ct^3`. Default is a constant trend component.
+
+        .. deprecated:: 0.16.0
+
+           A list with one column, such as ``[[1], [1]]``, and a list of
+           Fraction or Decimal values emit a ``FutureWarning`` and will raise a
+           ``ValueError`` in statsmodels 0.18.
     error_cov_type : {'diagonal', 'unstructured'}, optional
         The structure of the covariance matrix of the error term, where
         "unstructured" puts no restrictions on the matrix and "diagonal"

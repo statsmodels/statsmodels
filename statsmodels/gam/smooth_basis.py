@@ -18,6 +18,7 @@ import numpy as np
 import pandas as pd
 from scipy.interpolate import splev
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.formula._manager import FormulaManager
 from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
@@ -1627,3 +1628,16 @@ class CyclicCubicSplines(AdditiveGamSmoother):
 #     def _get_s(self, b, d):
 #
 #         return d.T.dot(np.linalg.pinv(b)).dot(d)
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "inplace_reshape": "statsmodels.compat.numpy:inplace_reshape",
+        "with_metaclass": (
+            "statsmodels.compat.python:_with_metaclass",
+            "Use the metaclass argument of the class statement instead.",
+        ),
+    },
+)

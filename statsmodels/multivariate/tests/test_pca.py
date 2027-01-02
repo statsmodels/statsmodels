@@ -1162,14 +1162,56 @@ def test_pca_ncomp_validation():
     data = rs.standard_normal((30, 5))
     with pytest.raises(ValueError, match="ncomp must be a positive integer"):
         PCA(data, ncomp=-1)
+    # a DataFrame with ncomp=0 did not work before either
     with pytest.raises(ValueError, match="ncomp must be a positive integer"):
-        PCA(data, ncomp=0)
+        PCA(pd.DataFrame(data), ncomp=0)
     with pytest.raises(TypeError, match="ncomp"):
         PCA(data, ncomp=2.5)
     # the over-maximum warning-and-clamp path is unchanged
     with pytest.warns(ValueWarning):
         res = PCA(data, ncomp=99)
     assert res.factors.shape == (30, 5)
+
+
+@pytest.mark.parametrize("ncomp", [True, np.True_])
+def test_pca_ncomp_bool_deprecated(ncomp):
+    data = np.random.default_rng(12345).standard_normal((30, 5))
+    with pytest.warns(FutureWarning, match="Passing ncomp of type bool") as record:
+        res = PCA(data, ncomp=ncomp)
+    assert record[0].filename == __file__
+    expected = PCA(data, ncomp=1)
+    assert_allclose(res.factors, expected.factors, rtol=1e-12)
+    assert_allclose(res.loadings, expected.loadings, rtol=1e-12)
+
+
+@pytest.mark.parametrize("method", ["svd", "eig", "nipals"])
+@pytest.mark.parametrize("demean", [False, True])
+def test_pca_ncomp_zero_deprecated(method, demean):
+    # Without components the projection is the column means, or 0 if the
+    # data are not demeaned, and rsquare and ic are their first rows
+    data = np.random.default_rng(12345).standard_normal((30, 5)) + 1.0
+    kwds = {"method": method, "standardize": False, "demean": demean}
+    full = PCA(data, **kwds)
+    with pytest.warns(FutureWarning, match="ncomp=0 is deprecated") as record:
+        res = PCA(data, ncomp=0, **kwds)
+    assert record[0].filename == __file__
+    assert res.factors.shape == (30, 0)
+    assert res.loadings.shape == (5, 0)
+    assert res.eigenvals.shape == (0,)
+    mean = data.mean(0) if demean else np.zeros(5)
+    assert_allclose(res.projection, np.tile(mean, (30, 1)), rtol=1e-12)
+    assert_allclose(res.rsquare, full.rsquare[:1], rtol=1e-12)
+    assert_allclose(res.ic, full.ic[:1], rtol=1e-12)
+
+
+@pytest.mark.filterwarnings("ignore:invalid value:RuntimeWarning")
+@pytest.mark.parametrize("column, missing", [(7.0, None), (np.nan, "fill-em")])
+def test_pca_ncomp_zero_not_finite_raises(column, missing):
+    # a constant or an all-nan column gave nan rsquare and ic with nipals
+    data = np.random.default_rng(9).standard_normal((20, 4))
+    data[:, 1] = column
+    with pytest.raises(ValueError, match="ncomp must be a positive integer"):
+        PCA(data, ncomp=0, method="nipals", missing=missing)
 
 
 @pytest.mark.parametrize(

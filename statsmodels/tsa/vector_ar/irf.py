@@ -465,7 +465,7 @@ class BaseIRAnalysis:
         if orth:
             title = "Cumulative responses (orthogonalized)"
             cum_effects = self.orth_cum_effects
-            lr_effects = self.orth_lr_effects
+            lr_effects = getattr(self, "orth_lr_effects", None)
         elif svar:
             title = "Cumulative responses (structural)"
             cum_effects = self.svar_cum_effects
@@ -473,7 +473,8 @@ class BaseIRAnalysis:
         else:
             title = "Cumulative responses"
             cum_effects = self.cum_effects
-            lr_effects = self.lr_effects
+            # not available for a VECM, whose long-run effects can be infinite
+            lr_effects = getattr(self, "lr_effects", None)
 
         if not plot_stderr:
             stderr = None

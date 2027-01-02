@@ -117,6 +117,45 @@ def _check_cell_counts(table):
         )
 
 
+def _check_confint_alpha(alpha, estimate, se):
+    """
+    Check the alpha of a confidence interval based on the normal distribution
+
+    Parameters
+    ----------
+    alpha : float or ndarray
+        `1 - alpha` is the nominal coverage probability of the interval.
+    estimate : float
+        The estimate that the interval is built around.
+    se : float
+        The standard error of the estimate.
+
+    Raises
+    ------
+    ValueError
+        If alpha is not in (0, 1). A scalar 0 or 1 is deprecated and gives a
+        FutureWarning instead, if the limits are defined.
+    """
+    if np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
+        return
+    # the limits are nan without a finite estimate and positive standard error
+    if not (
+        np.ndim(alpha) == 0
+        and np.asarray(alpha).dtype.kind != "b"
+        and alpha in (0, 1)
+        and np.isfinite(estimate)
+        and 0 < se < np.inf
+    ):
+        raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+    warnings.warn(
+        f"alpha={alpha} is deprecated and will raise a ValueError in "
+        "statsmodels 0.18. The limiting interval is returned, which is the "
+        "whole range for 0 and has zero width for 1. Pass alpha in (0, 1).",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
+
+
 class _Bunch:
 
     def __setattr__(self, name, value):
@@ -889,10 +928,14 @@ class Table2x2(SquareTable):
         method : {"normal"}, optional
             The method for producing the confidence interval.  Currently
             must be 'normal' which uses the normal approximation.
+
+        .. deprecated:: 0.16.0
+
+           A scalar `alpha` of 0 or 1 gives a ``FutureWarning`` and will
+           raise a ``ValueError`` in statsmodels 0.18.
         """
         _ = string_like(method, "method", options=("normal",))
-        if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
-            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        _check_confint_alpha(alpha, self.log_oddsratio, self.log_oddsratio_se)
         f = -stats.norm.ppf(np.divide(alpha, 2))
         lor = self.log_oddsratio
         se = self.log_oddsratio_se
@@ -984,10 +1027,14 @@ class Table2x2(SquareTable):
         method : {"normal"}, optional
             The method for producing the confidence interval.  Currently
             must be 'normal' which uses the normal approximation.
+
+        .. deprecated:: 0.16.0
+
+           A scalar `alpha` of 0 or 1 gives a ``FutureWarning`` and will
+           raise a ``ValueError`` in statsmodels 0.18.
         """
         _ = string_like(method, "method", options=("normal",))
-        if not np.all(np.greater(alpha, 0) & np.less(alpha, 1)):
-            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
+        _check_confint_alpha(alpha, self.log_riskratio, self.log_riskratio_se)
         f = -stats.norm.ppf(np.divide(alpha, 2))
         lrr = self.log_riskratio
         se = self.log_riskratio_se
@@ -1466,21 +1513,38 @@ class StratifiedTable:
         Notes
         -----
         .. versionchanged:: 0.16.0
-           The `alpha` argument must satisfy ``0 < alpha < 1``. Values equal
-           to 0 or 1, as well as values outside this interval, now raise
-           ``ValueError``.
+           The `alpha` argument must satisfy ``0 < alpha < 1``. Values
+           outside of [0, 1] now raise ``ValueError``.
+
+        .. deprecated:: 0.16.0
+
+           0 and 1, and an array of several `alpha` values, give a
+           ``FutureWarning``. They will raise in statsmodels 0.18.
         """
 
         _ = string_like(method, "method", options=("normal",))
-        alpha = float_like(alpha, "alpha")
-
-        if not 0 < alpha < 1:
-            raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
-
-        f = -stats.norm.ppf(alpha / 2)
+        if (
+            isinstance(alpha, (np.ndarray, pd.Series))
+            and alpha.size > 1
+            and alpha.dtype.kind == "f"
+            and np.all((alpha > 0) & (alpha < 1))
+        ):
+            warnings.warn(
+                "An array of alpha values is deprecated and will raise a "
+                "TypeError in statsmodels 0.18. One interval is returned for "
+                "each value. Call the method once for each alpha.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            alpha = np.asarray(alpha)
+        else:
+            alpha = float_like(alpha, "alpha")
 
         lor = np.log(self.oddsratio_pooled)
         lor_se = self.logodds_pooled_se
+        _check_confint_alpha(alpha, lor, lor_se)
+
+        f = -stats.norm.ppf(alpha / 2)
 
         lcb = lor - f * lor_se
         ucb = lor + f * lor_se
@@ -1511,9 +1575,13 @@ class StratifiedTable:
         Notes
         -----
         .. versionchanged:: 0.16.0
-           The `alpha` argument must satisfy ``0 < alpha < 1``. Values equal
-           to 0 or 1, as well as values outside this interval, now raise
-           ``ValueError``.
+           The `alpha` argument must satisfy ``0 < alpha < 1``. Values
+           outside of [0, 1] now raise ``ValueError``.
+
+        .. deprecated:: 0.16.0
+
+           0 and 1, and an array of several `alpha` values, give a
+           ``FutureWarning``. They will raise in statsmodels 0.18.
         """
 
         _ = string_like(method, "method", options=("normal",))
@@ -1936,6 +2004,13 @@ def mcnemar(table, exact=True, correction=True):
     If both off-diagonal counts are 0, there is nothing to test. The
     statistic and the p-value are nan (0 / 0) if exact is False,
     with or without the correction, and the p-value is 1 if exact is True.
+
+    The test does not use the diagonal cells.
+
+    .. deprecated:: 0.16.0
+
+       nan in a diagonal cell gives a ``FutureWarning`` and will raise a
+       ``ValueError`` in statsmodels 0.18.
     """
 
     table = _make_df_square(table)
@@ -1947,7 +2022,17 @@ def mcnemar(table, exact=True, correction=True):
             "SquareTable.symmetry (Bowker's test of symmetry), which "
             "generalizes McNemar's test to k x k tables."
         )
-    _check_cell_counts(table)
+    # the test does not use the diagonal, nan there is still accepted
+    nan_diagonal = np.isnan(table) & np.eye(2, dtype=bool)
+    _check_cell_counts(table[~nan_diagonal])
+    if nan_diagonal.any():
+        warnings.warn(
+            "nan in a diagonal cell is deprecated and will raise a ValueError "
+            "in statsmodels 0.18. The test does not use the diagonal. Replace "
+            "the nan with 0.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
     n1, n2 = table[0, 1], table[1, 0]
 
     if exact:
