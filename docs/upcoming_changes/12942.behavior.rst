@@ -1,0 +1,4 @@
+- ``df_correction=np.False_`` or ``0`` in ``cov_kwds`` of the cluster and panel
+  covariances now has the effect of ``False``: the degrees of freedom are not
+  reduced to the number of clusters minus one, so p-values and confidence
+  intervals with ``use_t=True`` change. The value was ignored. :pr:`12942`

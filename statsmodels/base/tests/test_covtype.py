@@ -184,6 +184,22 @@ def test_cluster_one_way(data, use_correction, df_correction):
     assert_allclose(res.pvalues, 2 * stats.t.sf(np.abs(tvalues), df), rtol=1e-10)
 
 
+@pytest.mark.parametrize("df_correction", [np.False_, 0])
+@pytest.mark.parametrize("model", [OLS, Poisson])
+def test_df_correction_false_like(data, model, df_correction):
+    # Only the Python False was recognized, np.False_ and 0 still used the
+    # degrees of freedom of the clusters
+    endog, exog, unit = data[:3]
+    cov_kwds = {"groups": unit, "df_correction": df_correction}
+    res = model(endog, exog).fit(cov_type="cluster", cov_kwds=cov_kwds, use_t=True)
+    assert res.cov_kwds["adjust_df"] is False
+    assert not hasattr(res, "df_resid_inference")
+    # p-values from t with nobs - k_params and not with N_UNITS - 1
+    nobs, k_params = exog.shape
+    expected = 2 * stats.t.sf(np.abs(res.tvalues), nobs - k_params)
+    assert_allclose(res.pvalues, expected, rtol=1e-10)
+
+
 @pytest.mark.parametrize("form", ["ndarray", "column", "dataframe", "list", "strings"])
 def test_cluster_groups_forms(data, form):
     unit, group2 = data[2], data[4]

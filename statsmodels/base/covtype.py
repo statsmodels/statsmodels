@@ -530,14 +530,20 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         pvalues, f_pvalue, conf_int, and t_test and f_test, are
         based on the number of groups minus one instead of the
         total number of observations minus the number of explanatory
-        variables. `df_resid` of the results instance is also
-        adjusted. When `use_t` is also True, then pvalues are
-        computed using the Student's t distribution using the
-        corrected values. These may differ substantially from
+        variables. This number is `df_resid_inference` of the
+        results instance, `df_resid` is not changed. When
+        `use_t` is also True, then pvalues are computed using the
+        Student's t distribution using the corrected values.
+        These may differ substantially from
         p-values based on the normal if the number of groups is
         small.
-        If False, then `df_resid` of the results instance is not
-        adjusted.
+        If False, `df_resid_inference` is not set and `df_resid`
+        is used.
+
+        .. versionchanged:: 0.16.0
+
+           np.False_ and 0 are the same as False. They were
+           ignored.
 
     - 'cluster-crv3': clustered covariance estimator (CRV3)
 
@@ -556,14 +562,15 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         pvalues, f_pvalue, conf_int, and t_test and f_test, are
         based on the number of groups minus one instead of the
         total number of observations minus the number of explanatory
-        variables. `df_resid` of the results instance is also
-        adjusted. When `use_t` is also True, then pvalues are
-        computed using the Student's t distribution using the
-        corrected values. These may differ substantially from
+        variables. This number is `df_resid_inference` of the
+        results instance, `df_resid` is not changed. When
+        `use_t` is also True, then pvalues are computed using the
+        Student's t distribution using the corrected values.
+        These may differ substantially from
         p-values based on the normal if the number of groups is
         small.
-        If False, then `df_resid` of the results instance is not
-        adjusted.
+        If False, `df_resid_inference` is not set and `df_resid`
+        is used.
 
       Currently only supported for linear regression models (OLS, WLS)
       that expose `wexog`/`wendog`; not available for GLM or discrete
@@ -586,14 +593,15 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         pvalues, f_pvalue, conf_int, and t_test and f_test, are
         based on the number of groups minus one instead of the
         total number of observations minus the number of explanatory
-        variables. `df_resid` of the results instance is also
-        adjusted. When `use_t` is also True, then pvalues are
-        computed using the Student's t distribution using the
-        corrected values. These may differ substantially from
+        variables. This number is `df_resid_inference` of the
+        results instance, `df_resid` is not changed. When
+        `use_t` is also True, then pvalues are computed using the
+        Student's t distribution using the corrected values.
+        These may differ substantially from
         p-values based on the normal if the number of groups is
         small.
-        If False, then `df_resid` of the results instance is not
-        adjusted.
+        If False, `df_resid_inference` is not set and `df_resid`
+        is used.
 
       Currently only supported for linear regression models (OLS, WLS)
       that expose `wexog`/`wendog`; not available for GLM or discrete
@@ -784,10 +792,8 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         df_correction = kwds.get("df_correction", None)
         # TODO: check also use_correction, do I need all combinations?
 
-        if df_correction is not False:  # i.e., in [None, True]:
-            # user did not explicitly set it to False
-
-            adjust_df = True
+        # None and True adjust; False, also as np.False_ or 0, does not
+        adjust_df = df_correction is None or bool(df_correction)
     res.cov_kwds["adjust_df"] = adjust_df
 
     # verify and set kwds, and calculate cov
