@@ -572,6 +572,21 @@ def test_confint_poisson_sequence_alpha_invalid(alpha):
         confint_poisson([0, 2], [1.0, 2.0], method="exact-c", alpha=alpha)
 
 
+@pytest.mark.parametrize("alternative", ["larger", "smaller"])
+@pytest.mark.parametrize("alpha", [0.5, 0.6])
+@pytest.mark.parametrize("count", [5, [0, 5]])
+def test_confint_poisson_midp_one_sided_large_alpha(count, alpha, alternative):
+    # the message names the alpha of the call, not twice its value
+    msg = f"alpha must be smaller than 0.5 for a one-sided.*got {alpha}"
+    with pytest.raises(ValueError, match=msg):
+        confint_poisson(
+            count, 10.0, method="midp-c", alpha=alpha, alternative=alternative
+        )
+    # a zero count needs no root search
+    ci = confint_poisson(0, 10.0, method="midp-c", alpha=alpha, alternative=alternative)
+    assert ci[0] == 0
+
+
 cases_tolint = [
     ("wald", 15, 1, 1, (3, 32), (3, np.inf), (0, 31)),
     ("score", 15, 1, 1, (4, 35), (4, np.inf), (0, 33)),
