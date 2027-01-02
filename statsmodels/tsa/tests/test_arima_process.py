@@ -583,6 +583,33 @@ class TestArmaProcess:
         assert_equal(invertable, False)
         assert_almost_equal(roots, np.array([1, 0.4]))
 
+    @pytest.mark.parametrize(
+        "ma,expected",
+        [
+            # Roots inside the unit circle at 0.5 exp(+-i w): the inverted
+            # polynomial is [1, theta1 / theta2, 1 / theta2]
+            ([1, -2.4, 4], [1, -0.6, 0.25]),
+            ([1, 2, 5], [1, 0.4, 0.2]),
+            # times (1 + 0.5 L), whose root is outside
+            (
+                np.convolve([1, -2.4, 4], [1, 0.5]),
+                np.convolve([1, -0.6, 0.25], [1, 0.5]),
+            ),
+        ],
+    )
+    def test_invertroots_complex_roots_real(self, ma, expected):
+        process = ArmaProcess([1, -0.5], ma)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            manew, wasinvertible = process.invertroots()
+            new = process.invertroots(retnew=True)
+        assert wasinvertible is False
+        assert manew.dtype == np.float64
+        assert_allclose(manew, expected, rtol=1e-12)
+        assert_allclose(new.ma, expected, rtol=1e-12)
+        assert new.isinvertible is True
+        assert new.acovf(3).dtype == np.float64
+
     def test_generate_sample(self):
         process = ArmaProcess.from_coeffs([0.9])
         rs = np.random.RandomState(12345)
