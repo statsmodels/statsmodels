@@ -1,0 +1,3 @@
+- ``equivalence_scale_oneway`` with ``center="trimmed"`` issues a
+  ``ValueWarning`` if ``trim_frac_mean`` is 0, the default. Nothing is trimmed
+  and the result is that of ``center="mean"``. :pr:`13026`
