@@ -1316,6 +1316,16 @@ def samplesize_rank_compare_onetail(
     the reference group sample size is larger, equal to, or smaller
     than the treatment group sample size, respectively.
 
+    The two samples that are passed in do not need to have the same size.
+
+    .. versionchanged:: 0.16.0
+
+       The relative effect of samples of different sizes is
+       ``P(synthetic > reference) + 0.5 * P(synthetic = reference)``. The
+       share of `synthetic_sample` in all observations was subtracted from it
+       and 0.5 was added, which gave wrong sample sizes, and relative effects
+       below 0.
+
     .. versionchanged:: 0.16.0
 
        Complex ``synthetic_sample``, ``reference_sample``, ``alpha``, ``power`` and
@@ -1403,9 +1413,9 @@ def samplesize_rank_compare_onetail(
     placements_syn = rank_place.placements_1
     placements_ref = rank_place.placements_2
 
-    relative_effect = (
-        np.mean(placements_syn) - np.mean(placements_ref)
-    ) / (n_syn + n_ref) + 0.5
+    # P(synthetic > reference) + 0.5 P(synthetic == reference). The placements
+    # count the observations of the reference sample below each synthetic one
+    relative_effect = np.mean(placements_syn) / n_ref
 
     # Values [0.499, 0.501] considered 'practically' = 0.5 (0.1% atol)
     if np.isclose(relative_effect, 0.5, atol=1e-3):

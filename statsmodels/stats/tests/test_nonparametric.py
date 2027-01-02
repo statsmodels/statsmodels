@@ -867,6 +867,39 @@ def test_samplesize_rank_compare_onetail(reference_implementation_results):
         )
 
 
+@pytest.mark.parametrize("repeat_synthetic, repeat_reference", [(5, 1), (1, 3)])
+def test_samplesize_rank_compare_onetail_unequal_sizes(
+    repeat_synthetic, repeat_reference
+):
+    # Happ, Bathke and Brunner (2019), computed from pairwise comparisons
+    # instead of ranks. The seizure counts of the docstring example
+    reference = np.array(
+        [3, 3, 5, 4, 21, 7, 2, 12, 5, 0, 22, 4, 2, 12]
+        + [9, 5, 3, 29, 5, 7, 4, 4, 5, 8, 25, 1, 2, 12]
+    )
+    synthetic = np.repeat(reference // 2, repeat_synthetic)
+    reference = np.repeat(reference, repeat_reference)
+
+    def cdf(sample, at):
+        # mid distribution function of sample, evaluated at the values at
+        at = at[:, None]
+        return (sample < at).mean(1) + 0.5 * (sample == at).mean(1)
+
+    effect = cdf(reference, synthetic).mean()
+    pooled = np.concatenate((synthetic, reference))
+    sd_null = cdf(pooled, pooled).std()
+    var_synthetic = cdf(reference, synthetic).var()
+    var_reference = cdf(synthetic, reference).var()
+    # equal allocation, two-sided alpha=0.05 and power=0.8
+    sd_alternative = np.sqrt((var_synthetic + var_reference) / 2)
+    z_sum = stats.norm.isf(0.025) * sd_null + stats.norm.ppf(0.8) * sd_alternative
+    nobs = z_sum**2 / (0.25 * (effect - 0.5) ** 2)
+
+    res = samplesize_rank_compare_onetail(synthetic, reference, alpha=0.05, power=0.8)
+    assert_allclose(res.relative_effect, effect, rtol=1e-13)
+    assert_allclose(res.nobs_total, nobs, rtol=1e-9)
+
+
 @pytest.mark.parametrize(
     (
         "synthetic_sample, reference_sample,"
