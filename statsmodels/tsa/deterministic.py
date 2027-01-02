@@ -1436,7 +1436,8 @@ you can pass additional components using the additional_terms input.""")
                     "be unique."
                 )
         self._period = period
-        self._retain_cols: list[Hashable] | None = None
+        # Positions, in the concatenated terms, of the columns of in_sample
+        self._retain_pos: np.ndarray | None = None
 
     @property
     def index(self) -> pd.Index:
@@ -1494,6 +1495,14 @@ you can pass additional components using the additional_terms input.""")
         if not self._deterministic_terms:
             return pd.DataFrame(np.empty((index.shape[0], 0)), index=index)
         raw_terms = [term.in_sample(index) for term in self._deterministic_terms]
+        # Columns of different terms can have the same name, such as "const",
+        # so the columns that are kept are tracked by their positions
+        columns = raw_terms[0].columns.append([t.columns for t in raw_terms[1:]])
+        stop = np.cumsum([t.shape[1] for t in raw_terms])
+        raw_terms = [
+            t.set_axis(np.arange(end - t.shape[1], end), axis=1)
+            for t, end in zip(raw_terms, stop, strict=True)
+        ]
 
         raw_terms = self._adjust_dummies(raw_terms)
         terms: pd.DataFrame = pd.concat(raw_terms, axis=1)
@@ -1521,7 +1530,8 @@ you can pass additional components using the additional_terms input.""")
                 terms = terms.iloc[:, keep]
             else:
                 terms = terms.iloc[:, np.sort(p[:rank])]
-        self._retain_cols = terms.columns
+        self._retain_pos = terms.columns.to_numpy(dtype=int)
+        terms.columns = columns[self._retain_pos]
         self._cached_in_sample = terms
         return terms
 
@@ -1561,7 +1571,7 @@ you can pass additional components using the additional_terms input.""")
                sample.
         """
         steps = int_like(steps, "steps", bool_deprecated="numpy")
-        if self._retain_cols is None:
+        if self._retain_pos is None:
             self.in_sample()
         index = self._index
         if (
@@ -1585,9 +1595,9 @@ you can pass additional components using the additional_terms input.""")
             for term in self._deterministic_terms
         ]
         terms: pd.DataFrame = pd.concat(raw_terms, axis=1)
-        assert self._retain_cols is not None
-        if terms.shape[1] != len(self._retain_cols):
-            terms = terms[self._retain_cols]
+        assert self._retain_pos is not None
+        if terms.shape[1] != len(self._retain_pos):
+            terms = terms.iloc[:, self._retain_pos]
         return terms
 
     def _extend_time_index(
