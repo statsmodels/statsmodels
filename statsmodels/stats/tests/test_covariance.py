@@ -101,6 +101,23 @@ def test_transform_corr_normal_invalid_method():
         transform_corr_normal(np.array([0.5]), "pearsonr")
 
 
+@pytest.mark.parametrize(
+    "method, return_var",
+    [("pearson", True), ("spearman", False), ("kendall", False), ("quadrant", True)],
+)
+def test_transform_corr_normal_not_a_correlation(method, return_var):
+    # e.g. a covariance matrix gave a meaningless matrix
+    cov = np.array([[4.0, 1.5], [1.5, 9.0]])
+    with pytest.raises(ValueError, match="corr must be between -1 and 1"):
+        transform_corr_normal(cov, method, return_var=return_var)
+
+
+def test_transform_corr_normal_rounding_above_one():
+    corr = np.array([[1.0, 0.5], [0.5, 1.0]]) * (1 + 1e-15)
+    res = transform_corr_normal(corr, "spearman", return_var=True)
+    assert_allclose(np.diag(res.corr), 1, rtol=1e-12)
+
+
 def test_corr_qu_ns_REGRESSION():
     # regression tests, numbers from results
     nobs, k_vars = 100, 3

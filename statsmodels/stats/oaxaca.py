@@ -68,6 +68,11 @@ class OaxacaBlinder:
     endog : array_like
         The endogenous variable or the dependent variable that you are trying
         to explain.
+
+        .. versionchanged:: 0.16.0
+
+            More than one column raises ``ValueError``. Only the first column
+            was used.
     exog : array_like
         The exogenous variable(s) or the independent variable(s) that you are
         using to explain the endogenous variable.
@@ -186,6 +191,8 @@ class OaxacaBlinder:
         self.exog = exog
         self.hasconst = hasconst
         bi_col = exog[:, bifurcate]
+        # a second column of endog was dropped without notice
+        endog = array_like(endog, "endog", ndim=1)
         endog = np.column_stack((bi_col, endog))
         bi = np.unique(bi_col)
         if len(bi) != 2:

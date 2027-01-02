@@ -796,6 +796,21 @@ def test_combine_effects_invalid_inputs_raises():
 
 
 @pytest.mark.parametrize("method_re", ["dl", "chi2"])
+def test_combine_effects_unknown_keyword_deprecated(method_re):
+    # a misspelled option was silently ignored
+    eff = np.array([0.1, 0.2, -0.3])
+    var = np.array([0.02, 0.01, 0.03])
+    with pytest.warns(FutureWarning, match="Unknown keyword arguments use_T are"):
+        res = combine_effects(eff, var, method_re=method_re, use_T=True)
+    assert_allclose(res.tau2, combine_effects(eff, var, method_re=method_re).tau2)
+    assert not hasattr(res, "unknown")
+    # options of the other methods are accepted
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FutureWarning)
+        combine_effects(eff, var, method_re=method_re, atol=1e-8)
+
+
+@pytest.mark.parametrize("method_re", ["dl", "chi2"])
 def test_combine_effects_dl_tau2_truncated(method_re):
     # GH#10520 regression test: the DerSimonian-Laird one-step tau^2 estimate
     # was not truncated at zero. With these (nearly homogeneous) studies the

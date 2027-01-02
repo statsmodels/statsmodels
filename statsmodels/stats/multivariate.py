@@ -32,6 +32,41 @@ def _logdet(x):
     return np.linalg.slogdet(x)[1]
 
 
+def _check_psd(cov, name):
+    """
+    Raise ValueError if cov has a negative eigenvalue beyond rounding noise
+
+    _logdet drops the sign of the determinant, which gives a meaningless test
+    statistic for such a matrix.
+    """
+    # complex input is deprecated and has given a warning
+    if not np.iscomplexobj(cov) and np.isfinite(cov).all():
+        evals = np.linalg.eigvalsh(cov)
+        if evals[0] < -1e-8 * np.abs(evals).max():
+            raise ValueError(f"{name} is not positive semidefinite")
+
+
+def _check_nonsingular(samples):
+    """
+    Raise ValueError if the within sample covariance matrix is singular
+
+    Rounding hides that a matrix is singular, and solving it gives an arbitrary
+    test statistic.
+    """
+    deviations = np.concatenate([x - x.mean(0) for x in samples])
+    if not np.isfinite(deviations).all():
+        # the result is nan
+        return
+    if not np.all([np.ptp(x, axis=0) == 0 for x in samples], axis=0).any():
+        deviations = deviations / np.linalg.norm(deviations, axis=0)
+        if np.linalg.matrix_rank(deviations, tol=1e-10) == deviations.shape[1]:
+            return
+    raise ValueError(
+        "the covariance matrix of the data is singular, a variable is constant "
+        "or a linear combination of the other variables"
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class HotellingResult(LimitedIterationMixin[float]):
     """
@@ -108,6 +143,10 @@ def test_mvmean(data, mean_null=0, return_results=True):
        single variable instead of raising an unrelated error, and a
        ``mean_null`` of the wrong shape or too few observations raise a
        ``ValueError`` instead of an unrelated error or a meaningless result.
+
+       A singular covariance matrix of `data`, for example with a constant
+       variable or shares that sum to one, raises a ``ValueError``. The
+       statistic was arbitrary because of rounding.
     """
     if isinstance(mean_null, pd.Series) and mean_null.shape[0] == 1:
         # a scalar for all variables
@@ -133,6 +172,7 @@ def test_mvmean(data, mean_null=0, return_results=True):
         raise ValueError(
             "mean_null must be a scalar or have one element for each variable"
         )
+    _check_nonsingular([x])
     mean = x.mean(0)
     # np.cov returns a 0-d array when there is a single variable; keep the
     # covariance 2-d so np.linalg.solve works for k_vars == 1 as well.
@@ -186,6 +226,9 @@ def test_mvmean_2indep(data1, data2):
        The test works with a single variable, which raised a ``LinAlgError``.
        Too few observations raise a ``ValueError`` instead of an unrelated
        error or a NaN result.
+
+       A singular pooled covariance matrix raises a ``ValueError``. The
+       statistic was arbitrary because of rounding.
     """
     m = match_by_labels(
         data1, data2, names=["data1", "data2"], func="test_mvmean_2indep", axis=1
@@ -204,6 +247,7 @@ def test_mvmean_2indep(data1, data2):
             "of observations must be larger than the number of variables "
             "plus one"
         )
+    _check_nonsingular([x1, x2])
     mean1 = x1.mean(0)
     mean2 = x2.mean(0)
     # np.cov returns a 0-d array when there is a single variable
@@ -584,7 +628,13 @@ def test_cov(cov, nobs, cov_null):
             Smaller values raise ValueError. Previously 0 gave nan, a
             negative number a test statistic and 1 ZeroDivisionError.
     cov_null : array_like
-        covariance under the null hypothesis
+        covariance under the null hypothesis, positive definite
+
+        .. versionchanged:: 0.16.0
+
+            A matrix that is not positive definite raises ValueError, as does
+            a `cov` that is not positive semidefinite. The statistic was
+            meaningless, for example negative.
 
     Returns
     -------
@@ -618,6 +668,18 @@ def test_cov(cov, nobs, cov_null):
     if nobs < 2:
         raise ValueError(f"nobs must be larger than 1, got {nobs}")
     cov_null = array_like(cov_null, "cov_null", ndim=2)
+    _check_psd(cov, "cov")
+    if np.isfinite(cov_null).all():
+        # positive definite, judged for the correlation matrix so that the
+        # scale of the variables does not matter
+        var = np.diag(cov_null)
+        positive = (var > 0).all()
+        if positive:
+            corr_null = cov_null / np.sqrt(np.outer(var, var))
+            tol = 100 * len(var) * np.finfo(float).eps
+            positive = np.linalg.eigvalsh(corr_null)[0] > tol
+        if not positive:
+            raise ValueError("cov_null must be positive definite")
 
     S = cov * (nobs - 1) / nobs
     S0 = cov_null
@@ -676,6 +738,11 @@ def test_cov_spherical(cov, nobs):
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
 
+    .. versionchanged:: 0.16.0
+
+       A `cov` that is not positive semidefinite raises a ``ValueError``. The
+       statistic was meaningless, for example negative.
+
     References
     ----------
     Bartlett, M. S. 1954. “A Note on the Multiplying Factors for Various Χ2
@@ -696,6 +763,7 @@ def test_cov_spherical(cov, nobs):
     # unchanged Stata formula, but denom is cov cancels, AFAICS
     # Bartlett 1954 correction factor in IIIc
     cov = array_like(cov, "cov", dtype=np.floating, allow_complex=False)
+    _check_psd(cov, "cov")
     k = cov.shape[0]
 
     statistic = nobs - 1 - (2 * k**2 + k + 2) / (6 * k)
@@ -742,6 +810,11 @@ def test_cov_diagonal(cov, nobs):
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
 
+    .. versionchanged:: 0.16.0
+
+       A `cov` that is not positive semidefinite raises a ``ValueError``. The
+       statistic was meaningless, for example negative.
+
     References
     ----------
     Rencher, Alvin C., and William F. Christensen. 2012. Methods of
@@ -755,6 +828,7 @@ def test_cov_diagonal(cov, nobs):
     if not np.all(np.greater(nobs, 0)):
         raise ValueError(f"nobs must be positive, got {nobs}")
     cov = array_like(cov, "cov", dtype=np.floating, allow_complex=False)
+    _check_psd(cov, "cov")
     k = cov.shape[0]
     R = cov2corr(cov)
 
@@ -841,6 +915,11 @@ def test_cov_blockdiagonal(cov, nobs, block_len):
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
 
+    .. versionchanged:: 0.16.0
+
+       A `cov` that is not positive semidefinite raises a ``ValueError``. The
+       statistic was meaningless, for example negative.
+
     References
     ----------
     Rencher, Alvin C., and William F. Christensen. 2012. Methods of
@@ -854,6 +933,7 @@ def test_cov_blockdiagonal(cov, nobs, block_len):
     if not np.all(np.greater(nobs, 0)):
         raise ValueError(f"nobs must be positive, got {nobs}")
     cov = array_like(cov, "cov", dtype=np.floating, allow_complex=False)
+    _check_psd(cov, "cov")
     cov_blocks = _get_blocks(cov, block_len)[0]
     k = cov.shape[0]
     k_blocks = [c.shape[0] for c in cov_blocks]
@@ -1002,6 +1082,11 @@ def test_cov_oneway(cov_list, nobs_list):
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
 
+    .. versionchanged:: 0.16.0
+
+       A matrix in `cov_list` that is not positive semidefinite raises a ``ValueError``. The
+       statistic was meaningless, for example negative.
+
     References
     ----------
     Box, G. E. P. 1949. "A General Distribution Theory for a Class of
@@ -1041,6 +1126,8 @@ def test_cov_oneway(cov_list, nobs_list):
     m = len(cov_list)
     if m < 2:
         raise ValueError(f"test_cov_oneway needs at least two samples, got {m}")
+    for i, cov in enumerate(cov_list):
+        _check_psd(cov, f"cov_list[{i}]")
     nobs = sum(nobs_list)  # total number of observations
     k = cov_list[0].shape[0]
 

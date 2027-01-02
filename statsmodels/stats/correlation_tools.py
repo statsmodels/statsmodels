@@ -1324,9 +1324,21 @@ class GaussianMultivariateKernel(MultivariateKernel):
 
            Integer and boolean `loc` are converted to double. The squared distances of
            small integer points and locations, such as int8, overflowed.
+
+        .. versionchanged:: 0.16.0
+
+           A bandwidth vector with more elements than the one column of `loc`
+           raises ``ValueError``. The kernel was applied once for each element.
         """
         x = _check_complex(x, "x")
         loc = array_like(loc, "loc", dtype=np.floating, mindim=0, allow_complex=False)
+        # other lengths broadcast if loc has one column
+        if loc.ndim == 2 and np.ndim(self.bw2) == 1:
+            if len(self.bw2) not in (1, loc.shape[1]):
+                raise ValueError(
+                    "bw must have one element or one for each column of loc, got "
+                    f"{len(self.bw2)} elements for {loc.shape[1]} columns"
+                )
         return np.exp(-(((x - loc) ** 2) / (2 * self.bw2)).sum(1)) / self.bwk
 
 
