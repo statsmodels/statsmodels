@@ -283,7 +283,12 @@ Models differ in which parameters they count. OLS and GLM count the mean
 parameters only, as Stata's ``estat ic`` does after ``regress``, while R's
 ``AIC`` and ``BIC`` also count the error variance. Discrete models, such as
 NegativeBinomial, and time series models, such as SARIMAX and ARIMA, count all
-estimated parameters. Use
+estimated parameters.
+
+The difference from R for OLS and GLM is intentional and is not going to
+change. It is the same for every model that is fit to the same observations, 2
+for ``aic`` and ``log(nobs)`` for ``bic``, so it does not change which of two
+such models has the smaller criterion. Use
 :meth:`~statsmodels.regression.linear_model.OLSResults.info_criteria` to
 include the variance:
 
