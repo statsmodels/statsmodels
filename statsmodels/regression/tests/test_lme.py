@@ -1874,6 +1874,45 @@ def test_random_effects_sparse():
     assert_allclose(y_sp, y, rtol=1e-12)
 
 
+@pytest.mark.parametrize("re_formula", ["~x1", "~x1 + x2"])
+@pytest.mark.parametrize("reml", [True, False])
+def test_sparse_vcomp_random_slopes(reml, re_formula):
+    # with REML, the Hessian of sparse variance components and two or more
+    # random effects raised ValueError
+    rng = np.random.default_rng(4231)
+    groups = np.repeat(np.arange(12), 8)
+    data = pd.DataFrame(
+        {"g": groups, "x1": rng.standard_normal(96), "x2": rng.standard_normal(96)}
+    )
+    data["lev"] = np.tile(np.arange(3), 32)
+    ranef = rng.standard_normal((12, 2))
+    data["y"] = (
+        data["x1"] + ranef[groups, 0] + ranef[groups, 1] * data["x1"]
+        + rng.standard_normal((12, 3))[groups, data["lev"]]
+        + rng.standard_normal(96)
+    )
+    kwds = {
+        "groups": "g",
+        "re_formula": re_formula,
+        "vc_formula": {"lev": "0 + C(lev)"},
+    }
+    dense = MixedLM.from_formula("y ~ x1 + x2", data, **kwds)
+    model = MixedLM.from_formula("y ~ x1 + x2", data, use_sparse=True, **kwds)
+    # the same parameters for both, so that the comparison does not depend on
+    # where the optimizer stops
+    params = MixedLMParams.from_components(
+        np.r_[0.1, 1.0, 0.0], cov_re=0.5 * np.eye(dense.k_re) + 0.1, vcomp=[0.7]
+    )
+    expected = dense.fit(reml=reml, start_params=params, do_cg=False)
+    res = model.fit(reml=reml, start_params=params, do_cg=False)
+    assert_allclose(res.bse_fe, expected.bse_fe, rtol=1e-10)
+    assert_allclose(res.bse_re, expected.bse_re, rtol=1e-10)
+    dense.reml = model.reml = reml
+    assert_allclose(
+        model.hessian(params)[0], dense.hessian(params)[0], rtol=1e-10, atol=1e-10
+    )  # atol for the entries that are zero up to rounding
+
+
 @pytest.mark.slow
 def test_handle_missing():
 
