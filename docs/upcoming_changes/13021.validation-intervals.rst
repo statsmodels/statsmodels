@@ -1,0 +1,3 @@
+- ``anova_lm`` raises a TypeError for a keyword argument other than ``scale``,
+  ``test``, ``typ`` and ``robust``. It was ignored, so that ``type=2`` gave the
+  Type I table. :pr:`13021`
