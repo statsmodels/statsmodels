@@ -1,0 +1,3 @@
+- ``RollingOLS`` and ``RollingWLS`` return nan for a window in which a
+  regressor does not vary and the model has a constant. Arbitrary estimates
+  with a nan or very large standard error were returned. :pr:`13126`
