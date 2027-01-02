@@ -8,12 +8,14 @@ http://www.stata.com/manuals13/xtxtgee.pdf
 """
 
 from collections import defaultdict
+from datetime import date, timedelta
 import warnings
 
 import numpy as np
 import pandas as pd
 from scipy import linalg as spl
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.stats.correlation_tools import cov_nearest
 from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, bool_like, string_like
@@ -471,6 +473,9 @@ class Exchangeable(CovStruct):
        The correlation used the weights of the wrong observations: the
        weight of the i'th observation of the data for the i'th group.
     """
+
+    # the value for objects pickled by statsmodels 0.15, which lack it
+    bias_correction = False
 
     def __init__(self, bias_correction=False):
 
@@ -1093,6 +1098,20 @@ class Stationary(CovStruct):
         return pd.DataFrame({"Lag": lag, "Cov": self.dep_params})
 
 
+def _is_dates(time):
+    """
+    Whether every time is a date or a duration that is not missing
+
+    The order of these is the order in time, unlike that of strings.
+    """
+    time = np.asarray(time)
+    if time.dtype.kind == "O":
+        dates = all(isinstance(t, (date, timedelta)) for t in time.flat)
+    else:
+        dates = time.dtype.kind in "mM"
+    return dates and not pd.isna(time).any()
+
+
 class Autoregressive(CovStruct):
     """
     A first-order autoregressive working dependence structure.
@@ -1136,6 +1155,12 @@ class Autoregressive(CovStruct):
         observations based on their `time` values. Takes two
         array_like arguments of length `k` and returns a
         non-negative float.
+
+        .. deprecated:: 0.16.0
+
+           Dates and durations that cannot be used as floats are passed to
+           `dist_func` as they are. This is deprecated and will raise in 0.18,
+           pass numeric `time` to the model.
     grid : None or bool, optional
         If True, use the grid-based implementation for equally spaced data.
         If False, estimate the dependence parameter using all available
@@ -1180,6 +1205,7 @@ class Autoregressive(CovStruct):
         super().__init__()
         grid = bool_like(grid, "grid", optional=True)
         # The function for determining distances based on time
+        self._custom_dist = dist_func is not None
         if dist_func is None:
 
             def _dist_func(x, y):
@@ -1220,15 +1246,31 @@ class Autoregressive(CovStruct):
         self._spacing = []
         self._order = []
         designx = []
+        as_float = True
         for time in model.time_li:
-            # differences of unsigned integer times wrap around
-            time = array_like(time, "time", dtype=np.floating)
+            if as_float:
+                try:
+                    # differences of unsigned integer times wrap around
+                    converted = array_like(time, "time", dtype=np.floating)
+                    dist = self._pair_distances(converted)
+                    time = converted
+                except (TypeError, ValueError) as err:
+                    # dates for a dist_func that reads them
+                    if not (self._custom_dist and _is_dates(time)):
+                        raise
+                    as_float = False
+                    error = "TypeError" if isinstance(err, TypeError) else "ValueError"
+                    warnings.warn(
+                        "Dates that dist_func cannot use as floats are "
+                        f"deprecated and will raise a {error} in statsmodels "
+                        "0.18. The times are passed to dist_func as they are. "
+                        "Pass numeric time.",
+                        FutureWarning,
+                        stacklevel=_stacklevel_outside_statsmodels(),
+                    )
+            if not as_float:
+                dist = self._pair_distances(time)
             n = time.shape[0]
-            dist = np.zeros((n, n))
-            for j1 in range(n):
-                for j2 in range(j1):
-                    dist[j1, j2] = self.dist_func(time[j1, :], time[j2, :])
-            dist += dist.T
             self._dist.append(dist)
             # The estimator regresses each observation on those before it in
             # time (the rows of time in lexicographic order), so that it does
@@ -1244,6 +1286,17 @@ class Autoregressive(CovStruct):
             else:
                 self._spacing.append(None)
         self.designx = np.concatenate(designx)
+
+    def _pair_distances(self, time):
+        """
+        The matrix of the distances between the times of one cluster
+        """
+        n = time.shape[0]
+        dist = np.zeros((n, n))
+        for j1 in range(n):
+            for j2 in range(j1):
+                dist[j1, j2] = self.dist_func(time[j1, :], time[j2, :])
+        return dist + dist.T
 
     @Appender(CovStruct.update.__doc__)
     def update(self, params):
@@ -1968,8 +2021,18 @@ class Equivalence(CovStruct):
       elements (corresponding to covariances).
     return_cov : bool, optional
       If True, `covariance_matrix` returns an estimate of the
-      covariance matrix, otherwise returns an estimate of the
-      correlation matrix.
+      covariance matrix of the response, otherwise returns an estimate
+      of the correlation matrix.  `dep_params` are then the covariances
+      of the Pearson residuals.
+
+      .. versionchanged:: 0.16.0
+
+         The covariance matrix includes the variance function of the
+         family, and the naive covariance of the parameters does not
+         multiply it by the scale.  Before, the estimates of families
+         with a non-constant variance function ignored it in the working
+         covariance, and the naive standard errors were too large or too
+         small by the square root of the scale.
 
     Notes
     -----
@@ -2026,6 +2089,8 @@ class Equivalence(CovStruct):
             self.labels = np.asarray(labels)
 
         self.return_cov = return_cov
+        # the cached means of the model and the scale estimated from them
+        self._scale_cache = (None, None)
 
     def _make_pairs(self, i, j):
         """
@@ -2220,4 +2285,33 @@ class Equivalence(CovStruct):
         cmat = cmat + cmat.T
         np.fill_diagonal(cmat, cmat.diagonal() / 2)
 
+        if self.return_cov:
+            # dep_params are covariances of the Pearson residuals
+            stdev = np.sqrt(self.model.family.variance(expval))
+            cmat *= np.outer(stdev, stdev)
+
         return cmat, not self.return_cov
+
+    @Appender(CovStruct.covariance_matrix_solve.__doc__)
+    def covariance_matrix_solve(self, expval, index, stdev, rhs):
+        soln = super().covariance_matrix_solve(expval, index, stdev, rhs)
+        if self.return_cov:
+            # GEE multiplies its working covariance by the scale, which a
+            # covariance matrix already includes, so use the covariance
+            # divided by the scale.  The scale is computed once for each
+            # update of the means.
+            means, scale = self._scale_cache
+            if means is not self.model.cached_means:
+                scale = self.model.estimate_scale()
+                self._scale_cache = (self.model.cached_means, scale)
+            soln = [x * scale for x in soln]
+        return soln
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "check_random_state": "statsmodels.tools.rng_qrng:check_random_state",
+    },
+)

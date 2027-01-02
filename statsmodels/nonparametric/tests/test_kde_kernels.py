@@ -341,3 +341,35 @@ def test_density_var_confint_np(kernel, name, scale):
     expected = np.column_stack([dens - crit * derr, dens + crit * derr])
     result = kern.density_confint(density, 30, alpha=0.1)
     assert_allclose(result, expected, rtol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda h: Gaussian(h=h),
+        lambda h: CustomKernel(scipy.stats.norm.pdf, h=h),
+    ],
+    ids=["gaussian", "custom"],
+)
+def test_several_bandwidths_deprecated(make):
+    xs = np.random.default_rng(4219).standard_normal(50)
+    expected = [make(h).density(xs, 0.2) for h in (0.5, 1.0)]
+    with pytest.warns(FutureWarning, match="An array h of several bandwidths"):
+        kernel = make(np.array([0.5, 1.0]))
+    assert_allclose(kernel.density(xs, 0.2), np.squeeze(expected), rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "kernel, h",
+    [
+        # the density of a bounded kernel was wrong for several bandwidths
+        (Epanechnikov, np.array([0.5, 1.0])),
+        (Gaussian, np.array([0.5, -1.0])),
+        (Gaussian, np.array([[0.5, 1.0]])),
+        (Gaussian, np.array([1, 2])),
+        (Gaussian, [0.5, 1.0]),
+    ],
+)
+def test_several_bandwidths_invalid(kernel, h):
+    with pytest.raises(TypeError, match="h must be float_like"):
+        kernel(h=h)

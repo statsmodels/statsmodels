@@ -29,6 +29,12 @@ def logdet_symm(m, check_symm=False):
 
            A list or another array_like is converted to an array. It raised
            an AttributeError.
+
+        .. deprecated:: 0.16.0
+
+           A scalar or a 1-d array with one element is used as a 1 by 1 matrix
+           and gives a ``FutureWarning``. It will raise a ``ValueError`` in
+           statsmodels 0.18.
     check_symm : bool, optional
         If True, check that `m` is symmetric before factorizing.
 
@@ -40,6 +46,16 @@ def logdet_symm(m, check_symm=False):
     """
     from scipy import linalg
 
+    value = np.asarray(m)
+    if value.ndim < 2 and value.size == 1 and value.dtype.kind in "biuf":
+        warnings.warn(
+            "A scalar or 1-d m with one element is deprecated and will raise a "
+            "ValueError in statsmodels 0.18. It is used as a 1 by 1 matrix. "
+            "Pass np.atleast_2d(m) instead.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        m = np.atleast_2d(value)
     m = array_like(m, "m", dtype=None, shape=(None, None), writeable=False)
     if check_symm:
         if not np.all(m == m.T):  # would be nice to short-circuit check
@@ -66,9 +82,20 @@ def stationary_solve(r, b):
            A list or another 1-d array_like is converted to an array. A list
            or tuple raised a TypeError, and a Series with an index other
            than 0, 1, ... raised a KeyError.
+
+        .. deprecated:: 0.16.0
+
+           A 2-d `r` for a system with one equation, which does not use `r`,
+           gives a ``FutureWarning``. It will raise a ``ValueError`` in
+           statsmodels 0.18.
     b : ndarray
         The right-hand side for which we are solving, i.e., we solve
         Tx = b and return x, where T is the Toeplitz coefficient matrix.
+
+        .. deprecated:: 0.16.0
+
+           An empty `b` gives an empty solution and a ``FutureWarning``. It
+           will raise a ``ValueError`` in statsmodels 0.18.
 
     Returns
     -------
@@ -88,8 +115,26 @@ def stationary_solve(r, b):
     """
     from scipy import linalg
 
-    r = array_like(r, "r", dtype=None, shape=(None,), writeable=False)
     b = array_like(b, "b", dtype=np.floating, writeable=False)
+    if len(b) == 1 and np.ndim(r) == 2:
+        warnings.warn(
+            "A 2-d r is deprecated and will raise a ValueError in statsmodels "
+            "0.18. A system with one equation does not use r. Pass a 1-d r "
+            "instead.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        r = np.ravel(r)
+    r = array_like(r, "r", dtype=None, shape=(None,), writeable=False)
+    if len(b) == 0:
+        warnings.warn(
+            "An empty b is deprecated and will raise a ValueError in "
+            "statsmodels 0.18. The solution is empty. Do not call "
+            "stationary_solve for a system without equations.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return np.zeros(b.shape)
     # Elements of r beyond the dimension of the matrix are ignored
     c = np.r_[1.0, r[: len(b) - 1]]
     try:
@@ -195,6 +240,11 @@ def matrix_sqrt(mat, inverse=False, full=False, nullspace=False, threshold=None)
         the orthogonal projection onto the null space. If full is True, then
         the projection ``R' R`` is returned. inverse must be False.
 
+        .. deprecated:: 0.16.0
+
+           inverse True is ignored, with a ``FutureWarning``, if the null
+           space is empty. It will raise a ``ValueError`` in statsmodels 0.18.
+
         .. versionchanged:: 0.16.0
 
            The basis is returned. Its rows were multiplied by the square
@@ -237,8 +287,6 @@ def matrix_sqrt(mat, inverse=False, full=False, nullspace=False, threshold=None)
         values kept, and (n, n) if full is True.
 
     """
-    if nullspace and inverse:
-        raise ValueError("inverse cannot be True if nullspace is True.")
     if nullspace:
         warnings.warn(
             "The nullspace keyword of matrix_sqrt is deprecated and will be "
@@ -272,6 +320,17 @@ def matrix_sqrt(mat, inverse=False, full=False, nullspace=False, threshold=None)
         # the rows of v of the singular values treated as zero, which are
         # dropped below, are an orthonormal basis of the null space
         basis = v[s <= threshold]
+        if inverse:
+            # an empty basis does not depend on inverse
+            if basis.size:
+                raise ValueError("inverse cannot be True if nullspace is True.")
+            warnings.warn(
+                "inverse=True with nullspace=True is deprecated and will raise "
+                "a ValueError in statsmodels 0.18. The null space is empty and "
+                "inverse is ignored. Pass inverse=False instead.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         if full:
             return basis.T @ basis
         return basis

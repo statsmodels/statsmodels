@@ -962,8 +962,7 @@ def test_censored_reg_endog_exog_forms(form):
 
 def test_kernelreg_data_predict_rows_are_points():
     # GH 608: a 2-D data_predict has one row per point and one column per
-    # variable, also with as many points as variables.  One with one row per
-    # variable was transposed for other numbers of points, and raises now.
+    # variable, also with as many points as variables.
     rng = np.random.default_rng(608)
     exog = rng.standard_normal((50, 2))
     endog = np.sin(exog[:, 0]) + exog[:, 1] + 0.2 * rng.standard_normal(50)
@@ -979,7 +978,16 @@ def test_kernelreg_data_predict_rows_are_points():
     )
     for fitted in (model, censored):
         with pytest.raises(ValueError, match="data_predict must have one row per"):
-            fitted.fit(rng.standard_normal((2, 3)))
+            fitted.fit(rng.standard_normal((3, 5)))
+        # one column per point is read as before, with a FutureWarning
+        points = rng.standard_normal((3, 2))
+        expected_mean, expected_mfx = fitted.fit(points)
+        match = r"data_predict of shape \(2, 3\) is read as 3 points"
+        with pytest.warns(FutureWarning, match=match) as record:
+            mean, mfx = fitted.fit(points.T)
+        assert record[0].filename == __file__
+        npt.assert_allclose(mean, expected_mean, rtol=1e-12)
+        npt.assert_allclose(mfx, expected_mfx, rtol=1e-12)
 
 
 @pytest.mark.parametrize("reg_type", ["lc", "ll", "censored"])
@@ -1433,11 +1441,75 @@ def test_kernelreg_invalid_bw_raises():
         KernelReg(y, x, "c", bw="bogus")
     # negative and nan bandwidths were accepted and produced a nan fit
     x2 = np.column_stack((x, x))
-    for bad_bw in ([0.5, -0.5], [0.5, np.nan], [-0.5, np.nan]):
+    for bad_bw in ([0.5, np.nan], [-0.5, np.nan], [0.5, -np.inf]):
         with pytest.raises(ValueError, match="bw must be non-negative"):
             KernelReg(y, x2, "cc", bw=bad_bw)
     mean, mfx = KernelReg(y, x, "c", bw=[0.5], rng=12345).fit()
     assert np.isfinite(mean).all()
+
+
+def _fit_both(censored, y, x, var_type, **kwargs):
+    if censored:
+        model = nparam.KernelCensoredReg(y, x, var_type, "ll", rng=0, **kwargs)
+    else:
+        model = KernelReg(y, x, var_type, rng=0, **kwargs)
+    return model.bw, model.fit(x[:5])
+
+
+@pytest.mark.filterwarnings("ignore:The bandwidth of:FutureWarning")
+@pytest.mark.parametrize("censored", [False, True])
+@pytest.mark.parametrize(
+    "var_type, bw",
+    [
+        ("cc", [-0.5, 0.6]),
+        ("cc", [-0.5, -0.6]),
+        ("cu", [-0.5, 0.3]),
+        ("co", [-0.5, 0.3]),
+    ],
+)
+def test_kernelreg_negative_continuous_bw_deprecated(censored, var_type, bw):
+    x_c = np.linspace(-2.0, 2.0, 40)
+    second = np.cos(np.arange(40)) if var_type == "cc" else np.arange(40) % 3
+    x = np.column_stack([x_c, second])
+    y = np.sin(x_c) + 0.1 * second + 0.1 * np.cos(3 * np.arange(40))
+    with pytest.warns(FutureWarning, match="A negative bw of a continuous"):
+        res_bw, res = _fit_both(censored, y, x, var_type, bw=bw)
+    expected_bw, expected = _fit_both(censored, y, x, var_type, bw=np.abs(bw))
+    npt.assert_allclose(res_bw, expected_bw, rtol=1e-14)
+    npt.assert_allclose(res[0], expected[0], rtol=1e-12)
+    npt.assert_allclose(res[1], expected[1], rtol=1e-12)
+    assert np.all(np.isfinite(res[0]))
+
+
+@pytest.mark.parametrize("censored", [False, True])
+@pytest.mark.parametrize("var_type", ["cu", "co"])
+def test_kernelreg_negative_discrete_bw_raises(censored, var_type):
+    x = np.column_stack([np.linspace(-2.0, 2.0, 30), np.arange(30) % 3])
+    y = np.sin(x[:, 0])
+    with pytest.raises(ValueError, match="bw must be non-negative"):
+        _fit_both(censored, y, x, var_type, bw=[0.5, -0.3])
+
+
+@pytest.mark.filterwarnings("ignore:The bandwidth of:FutureWarning")
+@pytest.mark.parametrize("censored", [False, True])
+@pytest.mark.parametrize("bw", ["AIC", "Aic"])
+def test_kernelreg_aic_other_case_deprecated(censored, bw):
+    x = np.linspace(-2.0, 2.0, 40)[:, None]
+    y = np.sin(x[:, 0]) + 0.3 * np.cos(3 * np.arange(40))
+    with pytest.warns(FutureWarning, match=f"bw='{bw}' is deprecated"):
+        res_bw, res = _fit_both(censored, y, x, "c", bw=bw)
+    expected_bw, expected = _fit_both(censored, y, x, "c", bw="aic")
+    npt.assert_allclose(res_bw, expected_bw, rtol=1e-14)
+    npt.assert_allclose(res[0], expected[0], rtol=1e-14)
+
+
+@pytest.mark.parametrize("censored", [False, True])
+@pytest.mark.parametrize("bw", ["CV_LS", "cv_ml", "Normal_Reference"])
+def test_kernelreg_other_bw_string_raises(censored, bw):
+    # These ran the AIC selection, which is not what was asked for
+    x = np.linspace(-2.0, 2.0, 30)[:, None]
+    with pytest.raises(ValueError, match="bw must be one of"):
+        _fit_both(censored, np.sin(x[:, 0]), x, "c", bw=bw)
 
 
 @pytest.mark.parametrize("bw", ["cv_ls", [0.5, 0.5]])

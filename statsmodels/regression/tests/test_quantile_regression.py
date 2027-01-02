@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 import scipy.stats
 
+from statsmodels._options import option_context
 import statsmodels.api as sm
 from statsmodels.base.model import GenericLikelihoodModel
 from statsmodels.formula._manager import FormulaManager
@@ -139,6 +140,7 @@ def setup_fun(kernel="gau", bandwidth="bofinger"):
     return statsm, stata
 
 
+@option_context("future.pandas_predict", True)
 def test_fitted_residuals():
     data = sm.datasets.engel.load_pandas().data
 
@@ -923,6 +925,44 @@ R_UNIFORM_KER = {
         [0.421681651095, 0.0738012449489],
     ),
 }
+
+
+@pytest.mark.parametrize("weights", [None, 2.0])
+@pytest.mark.parametrize("new_exog", [False, True])
+def test_get_prediction_no_observation_interval(new_exog, weights):
+    # The scale of a quantile regression is the constant 1, not the variance of
+    # the errors, so there is no interval for a new observation
+    rng = np.random.default_rng(1)
+    exog = sm.add_constant(rng.normal(size=200))
+    endog = exog @ [50, 10] + 10 * rng.normal(size=200)
+    res = QuantReg(endog, exog).fit()
+    x = exog[:5] if new_exog else exog
+    pred = res.get_prediction(x if new_exog else None, weights=weights)
+    frame = pred.summary_frame()
+
+    mean = x @ res.params
+    se = np.sqrt(np.sum(x @ res.cov_params() * x, axis=1))
+    half_width = scipy.stats.t.ppf(0.975, res.df_resid) * se
+    assert_allclose(frame["mean"], mean, rtol=1e-12)
+    assert_allclose(frame["mean_se"], se, rtol=1e-12)
+    assert_allclose(frame["mean_ci_lower"], mean - half_width, rtol=1e-12)
+    assert_allclose(frame["mean_ci_upper"], mean + half_width, rtol=1e-12)
+    assert np.isnan(pred.var_resid)
+    assert np.isnan(pred.se_obs).all()
+    assert np.isnan(pred.conf_int(obs=True)).all()
+    assert frame[["obs_ci_lower", "obs_ci_upper"]].isna().all(axis=None)
+
+
+def test_get_prediction_formula_row_labels():
+    endog, exog = _engel()
+    data = pd.DataFrame({"food": endog, "income": exog[:, 1]})
+    res = QuantReg.from_formula("food ~ income", data).fit(0.25)
+    new = pd.DataFrame({"income": [500.0, 1000.0]}, index=["a", "b"])
+    frame = res.get_prediction(new).summary_frame()
+    assert list(frame.index) == ["a", "b"]
+    x = np.column_stack([np.ones(2), new["income"]])
+    assert_allclose(frame["mean"], x @ np.asarray(res.params), rtol=1e-12)
+    assert frame[["obs_ci_lower", "obs_ci_upper"]].isna().all(axis=None)
 
 
 def _uniform_data():

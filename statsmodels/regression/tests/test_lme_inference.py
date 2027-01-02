@@ -81,9 +81,9 @@ def test_f_test(res_dietox):
         res = res_dietox.f_test(contrast)
         assert_allclose(res.statistic, fvalue, rtol=1e-6)
         assert_allclose(res.pvalue, pvalue, rtol=1e-3)
-        res = res_dietox.t_test(contrast, use_t=True)
-        assert_allclose(res.statistic.item() ** 2, fvalue, rtol=1e-6)
-        assert_allclose(res.pvalue.item(), pvalue, rtol=1e-3)
+        res = res_dietox.t_test(contrast, use_t=True, future_shape=True)
+        assert_allclose(res.statistic**2, [fvalue], rtol=1e-6)
+        assert_allclose(res.pvalue, [pvalue], rtol=1e-3)
 
 
 @pytest.mark.parametrize(

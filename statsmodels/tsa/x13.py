@@ -7,6 +7,7 @@ Many of the functions are called x12. However, they are also intended to work
 for x13. If this is not the case, it's a bug.
 """
 import datetime as dt
+import io
 import os
 from pathlib import Path
 import re
@@ -326,6 +327,54 @@ def _convert_out_to_series(x, dates, name):
     return out.set_axis(dates).rename(columns={1: name})[name]
 
 
+def _locale_encoding():
+    # the encoding of open() when none is given, UTF-8 in the UTF-8 mode
+    return io.text_encoding(None)
+
+
+def _read_locale_rawspec(rawspec, decode_err):
+    """
+    Read a rawspec file that is not UTF-8 with the locale encoding
+
+    Parameters
+    ----------
+    rawspec : str
+        The name of the file.
+    decode_err : UnicodeDecodeError
+        The error raised when the file was read as UTF-8.
+
+    Returns
+    -------
+    str
+        The text of the file.
+
+    Raises
+    ------
+    ValueError
+        If the locale encoding does not decode the file either.
+    """
+    msg = (
+        f"The rawspec file {rawspec} could not be decoded. Spec files must be "
+        "encoded as UTF-8."
+    )
+    try:
+        with Path(rawspec).open(encoding=_locale_encoding()) as fin:
+            text = fin.read()
+    except UnicodeDecodeError:
+        raise ValueError(msg) from decode_err
+    # A single byte codec "decodes" UTF-16, with null characters
+    if "\x00" in text:
+        raise ValueError(msg) from decode_err
+    warn(
+        f"The rawspec file {rawspec} is not valid UTF-8. Reading it with the "
+        "locale encoding is deprecated and will raise a ValueError in "
+        "statsmodels 0.18. Save the file as UTF-8.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
+    return text
+
+
 def _open_and_read(fname):
     # opens a file, reads it, and make sure it's closed. Files are UTF-8; a byte
     # order mark, which some Windows editors add to spec files, is dropped.
@@ -610,6 +659,12 @@ def x13_arima_analysis(
            A backslash in the name of ``endog`` is copied into the series
            spec as it is. It used to be read as a regular expression escape,
            which changed the name or raised an error.
+
+        .. deprecated:: 0.16.0
+
+           A file that is not UTF-8 and that the locale encoding decodes is
+           still read, with a ``FutureWarning``. It will raise a ValueError in
+           statsmodels 0.18.
     print_stdout : bool, optional
         The stdout from X12/X13 is suppressed. To print it out, set this
         to True.
@@ -739,10 +794,7 @@ def x13_arima_analysis(
             try:
                 rawspec_text = _open_and_read(rawspec)
             except UnicodeDecodeError as decode_err:
-                raise ValueError(
-                    f"The rawspec file {rawspec} could not be decoded. Spec "
-                    "files must be encoded as UTF-8."
-                ) from decode_err
+                rawspec_text = _read_locale_rawspec(rawspec, decode_err)
             except Exception as os_err:
                 raise ValueError(
                     "rawspec argument provided but not valid path or spec string"

@@ -11,8 +11,11 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels._options import option_context
+from statsmodels.datasets import macrodata
 import statsmodels.formula
 from statsmodels.formula._manager import HAVE_FORMULAIC, HAVE_PATSY, FormulaManager
+from statsmodels.multivariate.manova import MANOVA
 from statsmodels.multivariate.multivariate_ols import (
     MultivariateLS,
     _MultivariateOLS,
@@ -594,7 +597,7 @@ class CheckMVConsistent:
             cnx = []
             for yn in endog_names:
                 cn = f"y{yn}_{xn}"
-                tt = res.t_test(cn)
+                tt = res.t_test(cn, future_shape=True)
                 mvt = res.mv_test(hypotheses=[("one", [xn], [yn])])
                 assert_allclose(
                     tt.pvalue, mvt.summary_frame["Pr > F"].iloc[0], rtol=1e-10
@@ -646,6 +649,7 @@ class CheckMVConsistent:
                 atol=1e-12 * np.abs(fitted).max(),
             )
 
+    @option_context("future.pandas_predict", True)
     def test_predict(self):
         # predictions for new data are those of OLS for each endog
         res = self.res
@@ -962,3 +966,39 @@ def test_across_equations_against_r():
     assert_allclose(wt.statistic, ref["F"], rtol=1e-9)
     assert_allclose(wt.pvalue, ref["F_pvalue"], rtol=1e-9)
     assert (wt.df_num, wt.df_denom) == (ref["F_df"], ref["F_df_resid"])
+
+
+@pytest.mark.parametrize(
+    "endog_units, exog_units",
+    [
+        ([1, 1], [1, 1, 1]),
+        ([1, 1], [1, 1e9, 1]),
+        ([1, 1], [1, 1, 1e-9]),
+        ([1e9, 1], [1, 1, 1]),
+        ([1e9, 1], [1, 1e9, 1]),
+    ],
+)
+@pytest.mark.parametrize("model", [*models, MANOVA])
+def test_mv_test_rank_units(model, endog_units, exog_units):
+    # Joint test of realgdp and unemp in
+    # lm(cbind(realcons, realinv) ~ realgdp + unemp) on macrodata, R 4.6.2,
+    # car 3.1.5, linearHypothesis(fit, c("realgdp = 0", "unemp = 0")). The
+    # statistics do not depend on the units, and R does not run with realgdp
+    # in dollars. realgdp is in billions in macrodata.
+    data = macrodata.load_pandas().data
+    endog = data[["realcons", "realinv"]].to_numpy() * endog_units
+    exog = data[["realgdp", "unemp"]].to_numpy()
+    exog = np.column_stack([np.ones(len(exog)), exog]) * exog_units
+    mod = model(endog, exog)
+    res = mod if model is MANOVA else mod.fit()
+    mv = res.mv_test([("slopes", np.eye(3)[1:])])
+    stat = mv.results["slopes"]["stat"].astype(float)
+
+    value = [0.000911580265, 1.362884613386, 696.913097210961, 696.339982040860]
+    assert_allclose(stat["Value"], value, rtol=1e-8)
+    assert_allclose(stat["Num DF"], [4, 4, 4, 2], rtol=1e-12)
+    # the Den DF of the Hotelling-Lawley trace is McKeon's, not that of car
+    assert_allclose(stat["Den DF"].iloc[[0, 1, 3]], [398, 400, 200], rtol=1e-12)
+    f_value = stat["F Value"].iloc[[0, 1, 3]]
+    expected = [3196.0326858099, 213.914879788, 69633.998204086]
+    assert_allclose(f_value, expected, rtol=1e-8)

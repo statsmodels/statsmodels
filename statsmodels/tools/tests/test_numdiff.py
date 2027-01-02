@@ -447,3 +447,23 @@ def test_approx_hess_matches_approx_hess3():
 
     x = np.array([1.0, 2.0, 3.0])
     assert_allclose(numdiff.approx_hess(x, fun), numdiff.approx_hess3(x, fun))
+
+
+def test_loglike_epsilon():
+    rng = np.random.default_rng(20261231)
+    x = rng.standard_normal((200, 2))
+    y = rng.uniform(size=200) < 0.5
+    params = np.array([1e-6, 0.3])
+
+    def loglike(exog):
+        return lambda p: np.sum(y * (exog @ p) - np.logaddexp(0, exog @ p))
+
+    # the default steps are used if no value of exog is larger than 100
+    assert numdiff._loglike_epsilon(params, 4, loglike(x), x) is None
+    assert numdiff._loglike_epsilon(params, 4, loglike(x), None) is None
+
+    exog = x * [1e6, 1]
+    epsilon = numdiff._loglike_epsilon(params, 4, loglike(exog), exog)
+    default = np.finfo(float).eps ** 0.25 * np.array([0.1, 0.3])
+    assert 0 < epsilon[0] < 1e-4 * default[0]
+    assert_allclose(epsilon[1], default[1])

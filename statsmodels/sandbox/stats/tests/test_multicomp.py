@@ -192,7 +192,7 @@ def test_deprecated_table(name):
     assert not hasattr(_multicomp, f"_{name}")
 
 
-@pytest.mark.parametrize("name", ["res", "c", "Tukeythreegene2", "not_a_name"])
+@pytest.mark.parametrize("name", ["Tukeythreegene2", "not_a_name"])
 def test_removed(name):
     with pytest.raises(AttributeError, match=name):
         getattr(mc, name)

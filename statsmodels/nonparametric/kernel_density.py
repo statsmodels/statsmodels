@@ -98,7 +98,16 @@ def _gpke_pairwise(
     return Kval.prod(axis=1) / np.prod(bw[iscontinuous])
 
 
-class KDEMultivariate(GenericKDE):
+class _RestoreLevelCounts:
+    """Set _num_levels in estimators pickled by statsmodels 0.15."""
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if "_num_levels" not in state:
+            self._num_levels = _get_unordered_level_counts(self.data, self.data_type)
+
+
+class KDEMultivariate(_RestoreLevelCounts, GenericKDE):
     """
     Multivariate kernel density estimator
 
@@ -380,8 +389,9 @@ class KDEMultivariate(GenericKDE):
             .. versionchanged:: 0.16.0
 
                 A 2-D array with one row per variable and a different
-                number of columns raises.  It was read with one column per
-                point, unlike one with as many points as variables.
+                number of columns is deprecated and gives a FutureWarning.
+                It is read with one column per point, until statsmodels 0.18
+                is released.
 
         Returns
         -------
@@ -431,8 +441,9 @@ class KDEMultivariate(GenericKDE):
             .. versionchanged:: 0.16.0
 
                 A 2-D array with one row per variable and a different
-                number of columns raises.  It was read with one column per
-                point, unlike one with as many points as variables.
+                number of columns is deprecated and gives a FutureWarning.
+                It is read with one column per point, until statsmodels 0.18
+                is released.
 
         Returns
         -------
@@ -621,7 +632,7 @@ class KDEMultivariate(GenericKDE):
         return class_type, class_vars
 
 
-class KDEMultivariateConditional(GenericKDE):
+class KDEMultivariateConditional(_RestoreLevelCounts, GenericKDE):
     """
     Conditional multivariate kernel density estimator
 
@@ -887,8 +898,9 @@ class KDEMultivariateConditional(GenericKDE):
             .. versionchanged:: 0.16.0
 
                 A 2-D array with one row per variable and a different
-                number of columns raises.  It was read with one column per
-                point, unlike one with as many points as variables.
+                number of columns is deprecated and gives a FutureWarning.
+                It is read with one column per point, until statsmodels 0.18
+                is released.
 
         Returns
         -------
@@ -958,8 +970,9 @@ class KDEMultivariateConditional(GenericKDE):
             .. versionchanged:: 0.16.0
 
                 A 2-D array with one row per variable and a different
-                number of columns raises.  It was read with one column per
-                point, unlike one with as many points as variables.
+                number of columns is deprecated and gives a FutureWarning.
+                It is read with one column per point, until statsmodels 0.18
+                is released.
 
         Returns
         -------

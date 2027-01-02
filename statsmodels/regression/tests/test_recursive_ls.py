@@ -126,8 +126,8 @@ def test_ols():
     assert_allclose(res.mse_total, res_ols.mse_total)
 
     # Hypothesis tests
-    actual = res.t_test("m1 = 0")
-    desired = res_ols.t_test("m1 = 0")
+    actual = res.t_test("m1 = 0", future_shape=True)
+    desired = res_ols.t_test("m1 = 0", future_shape=True)
     assert_allclose(actual.statistic, desired.statistic)
     assert_allclose(actual.pvalue, desired.pvalue, atol=1e-15)
 
@@ -238,8 +238,8 @@ def test_glm(constraints):
             res.forecast(10, design=design)
 
     # Hypothesis tests
-    actual = res.t_test("m1 = 0")
-    desired = res_glm.t_test("m1 = 0")
+    actual = res.t_test("m1 = 0", future_shape=True)
+    desired = res_glm.t_test("m1 = 0", future_shape=True)
     assert_allclose(actual.statistic, desired.statistic)
     assert_allclose(actual.pvalue, desired.pvalue, atol=1e-15)
 
@@ -632,6 +632,34 @@ def test_from_formula():
     mod_ols = OLS.from_formula("cpi ~ m1", data=dta)
     res_ols = mod_ols.fit()
     assert_allclose(res.params, res_ols.params)
+
+
+def test_missing_drop_deprecated():
+    # missing="drop" is ignored: a nan in endog is a missing observation
+    y = dta["cpi"].copy()
+    y.iloc[[10, 50]] = np.nan
+    x = add_constant(dta["m1"])
+
+    with pytest.warns(FutureWarning, match="missing='drop' has no effect"):
+        res = RecursiveLS(y, x, missing="drop").fit()
+    expected = RecursiveLS(y, x).fit()
+
+    assert res.nobs == expected.nobs
+    assert_allclose(res.params, expected.params, rtol=1e-8)
+    assert_allclose(res.llf, expected.llf, rtol=1e-8)
+    keep = y.notna()
+    assert_allclose(res.params, OLS(y[keep], x[keep]).fit().params)
+
+
+@pytest.mark.filterwarnings("error::FutureWarning")
+def test_from_formula_missing():
+    # from_formula drops the rows with missing values itself, without a warning
+    data = dta[["cpi", "m1"]].copy()
+    data.iloc[[10, 50], 0] = np.nan
+
+    mod = RecursiveLS.from_formula("cpi ~ m1", data=data)
+
+    assert mod.nobs == len(data) - 2
 
 
 def test_resid_recursive():
@@ -1391,6 +1419,39 @@ def test_constraint_residual_in_diffuse_period():
     assert_allclose(res.scale, ols.scale)
     assert_allclose(res.ssr, ols.ssr)
     assert_allclose(res.mse_resid, ols.mse_resid)
+
+
+@pytest.mark.parametrize("units", [1, 1000])
+def test_constraint_redundant_observations(units):
+    # fit filters with the variances multiplied by the scale, and rounding
+    # errors of the constraint rows then passed for further observations, which
+    # were counted in ssr and added to llf. It depended on the units of endog
+    from statsmodels.datasets import copper
+
+    data = copper.load_pandas().data
+    endog = data["WORLDCONSUMPTION"] * units
+    exog = add_constant(
+        data[["COPPERPRICE", "INCOMEINDEX", "ALUMPRICE", "INVENTORYINDEX"]]
+    )
+    mod = RecursiveLS(endog, exog, constraints="COPPERPRICE = ALUMPRICE")
+    res = mod.fit()
+
+    # restricted least squares by substitution
+    reduced = exog[["const", "INCOMEINDEX", "INVENTORYINDEX"]].assign(
+        price=exog["COPPERPRICE"] + exog["ALUMPRICE"]
+    )
+    res_ols = OLS(endog, reduced).fit()
+    assert_allclose(res.ssr, res_ols.ssr, rtol=1e-7)
+    assert_allclose(res.mse_resid, res_ols.mse_resid, rtol=1e-7)
+    assert_allclose(res.rsquared, res_ols.rsquared, rtol=1e-7)
+
+    # the exact diffuse loglikelihood of the reduced model, and the constant of
+    # the diffuse observation that the constraint is
+    llf = RecursiveLS(endog, reduced).fit().llf - 0.5 * np.log(2 * np.pi)
+    assert_allclose(res.llf, llf, rtol=1e-8)
+    assert_allclose(res.llf_obs[mod.loglikelihood_burn :].sum(), llf, rtol=1e-8)
+    assert_allclose(res.llf, mod.smooth().llf, rtol=1e-12)
+    assert_allclose(res.aic, mod.smooth().aic, rtol=1e-12)
 
 
 @pytest.mark.parametrize("use_pandas", [False, True])

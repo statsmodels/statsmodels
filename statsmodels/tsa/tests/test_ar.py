@@ -239,7 +239,7 @@ def test_f_test_ols_autoreg(ols_autoreg_result):
 def test_other_tests_autoreg(ols_autoreg_result):
     a, _ = ols_autoreg_result
     r = np.ones_like(a.params)
-    a.t_test(r)
+    a.t_test(r, future_shape=True)
     r = np.eye(a.params.shape[0])
     a.wald_test(r, scalar=True)
 
@@ -1781,11 +1781,10 @@ def test_autoreg_lags_0d_array(lags):
 @pytest.mark.parametrize(
     "lags, exception, match",
     [
-        (np.array(True), TypeError, "lags must be integer_like"),
         (np.array(2.5), TypeError, "lags must be integer_like"),
         (np.array(-1), ValueError, "lags must be a non-negative scalar"),
     ],
-    ids=["0d-bool", "0d-non-integral", "0d-negative"],
+    ids=["0d-non-integral", "0d-negative"],
 )
 def test_autoreg_lags_0d_array_invalid(lags, exception, match):
     # A 0-d array is checked as the number it holds

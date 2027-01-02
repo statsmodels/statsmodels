@@ -494,7 +494,7 @@ def adfuller(
         http://ideas.repec.org/p/qed/wpaper/1227.html
     """
     x = array_like(x, "x", ndim=1)
-    maxlag = int_like(maxlag, "maxlag", optional=True)
+    maxlag = int_like(maxlag, "maxlag", optional=True, bool_deprecated="numpy")
     regression = string_like(regression, "regression", options=("c", "ct", "ctt", "n"))
     autolag = string_like(
         autolag, "autolag", optional=True, options=("aic", "bic", "t-stat")
@@ -678,7 +678,7 @@ def acovf(x, adjusted=False, demean=True, fft=True, missing="none", nlag=None):
     missing = string_like(
         missing, "missing", options=("none", "raise", "conservative", "drop")
     )
-    nlag = int_like(nlag, "nlag", optional=True)
+    nlag = int_like(nlag, "nlag", optional=True, bool_deprecated="numpy")
 
     x = array_like(x, "x", ndim=1)
 
@@ -1024,6 +1024,19 @@ def _rescale_for_correlation(x):
     return x
 
 
+def _float_not_bool(value, name, optional=False):
+    """
+    float_like for arguments that have never accepted a bool
+
+    A bool read as 0 or 1 would give, for example, intervals of infinite width
+    for alpha=False.
+    """
+    if isinstance(value, (bool, np.bool_)):
+        extra = " or None" if optional else ""
+        raise TypeError(f"{name} must be float_like (float or np.inexact){extra}")
+    return float_like(value, name, optional=optional)
+
+
 def acf(
     x,
     adjusted=False,
@@ -1059,6 +1072,13 @@ def acf(
            as observations, so it could give more lags, or raise because
            the default was not smaller than the number of non-missing
            observations.
+
+        .. deprecated:: 0.16.0
+
+           nlags that is not smaller than the number of observations emits a
+           ``FutureWarning``, and only the lags that can be computed are
+           returned, as before. It will raise a ``ValueError`` in statsmodels
+           0.18.
     qstat : bool, optional
         If True, returns the Ljung-Box q statistic for each autocorrelation
         coefficient.  See q_stat for more information.
@@ -1069,6 +1089,17 @@ def acf(
         returned. For instance if alpha=.05, 95 % confidence intervals are
         returned where the standard deviation is computed according to
         Bartlett's formula.
+
+        .. versionchanged:: 0.16.0
+
+           The intervals are finite for ``alpha`` below about 1e-16. Their
+           width was infinite.
+
+        .. deprecated:: 0.16.0
+
+           alpha=1, which gives intervals of zero width, emits a
+           ``FutureWarning`` and will raise a ``ValueError`` in statsmodels
+           0.18.
     bartlett_confint : bool, optional
         Confidence intervals for ACF values are generally placed at 2
         standard errors around r_k. The formula used for standard error
@@ -1186,10 +1217,10 @@ def acf(
         Plot autocorrelations and confidence intervals.
     """
     adjusted = bool_like(adjusted, "adjusted")
-    nlags = int_like(nlags, "nlags", optional=True)
+    nlags = int_like(nlags, "nlags", optional=True, bool_deprecated="numpy")
     qstat = bool_like(qstat, "qstat")
     fft = bool_like(fft, "fft", optional=False)
-    alpha = float_like(alpha, "alpha", optional=True)
+    alpha = _float_not_bool(alpha, "alpha", optional=True)
     result_object = bool_like(result_object, "result_object", optional=True)
     missing = string_like(
         missing, "missing", options=("none", "raise", "conservative", "drop")
@@ -1208,9 +1239,14 @@ def acf(
     if nlags < 0:
         raise ValueError(f"nlags must be non-negative, got {nlags}")
     if nlags >= nobs:
-        raise ValueError(
+        # the slice of avf below keeps the lags that exist
+        warnings.warn(
             "nlags must be smaller than the number of observations "
-            f"({nobs}), got {nlags}"
+            f"({nobs}), got {nlags}. Only the lags that can be computed are "
+            "returned for now. This will raise a ValueError in statsmodels "
+            "0.18, use for example nlags=min(nlags, len(x) - 1).",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
         )
 
     x = _rescale_for_correlation(x)
@@ -1221,7 +1257,15 @@ def acf(
         acf[0] = 1.0
 
     confint = None
-    if alpha is not None and not 0 < alpha < 1:
+    if alpha == 1:
+        warnings.warn(
+            "alpha=1 is deprecated and will raise a ValueError in statsmodels "
+            "0.18. The confidence intervals have zero width for now. Pass "
+            "alpha in (0, 1).",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+    elif alpha is not None and not 0 < alpha < 1:
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
     if alpha is not None:
@@ -1232,7 +1276,7 @@ def acf(
             varacf[2:] *= 1 + 2 * np.cumsum(acf[1:-1] ** 2)
         else:
             varacf = 1.0 / nobs
-        interval = stats.norm.ppf(1 - alpha / 2.0) * np.sqrt(varacf)
+        interval = stats.norm.isf(alpha / 2.0) * np.sqrt(varacf)
         confint = np.array(lzip(acf - interval, acf + interval))
 
     qstat_vals = pvalue = None
@@ -1374,7 +1418,7 @@ def pacf_yw(
     definite.
     """
     x = array_like(x, "x")
-    nlags = int_like(nlags, "nlags", optional=True)
+    nlags = int_like(nlags, "nlags", optional=True, bool_deprecated="numpy")
     nobs = x.shape[0]
     if nlags is None:
         nlags = max(min(int(10 * np.log10(nobs)), nobs - 1), 1)
@@ -1619,7 +1663,7 @@ def pacf_ols(
        Time series analysis: forecasting and control. John Wiley & Sons, p. 66
     """
     x = array_like(x, "x")
-    nlags = int_like(nlags, "nlags", optional=True)
+    nlags = int_like(nlags, "nlags", optional=True, bool_deprecated="numpy")
     efficient = bool_like(efficient, "efficient")
     adjusted = bool_like(adjusted, "adjusted")
     nobs = x.shape[0]
@@ -1743,6 +1787,11 @@ def pacf(
         returned. For instance if alpha=.05, 95 % confidence intervals are
         returned where the standard deviation is computed according to
         1/sqrt(len(x)).
+
+        .. versionchanged:: 0.16.0
+
+           The intervals are finite for ``alpha`` below about 1e-16. Their
+           width was infinite.
     result_object : bool, optional
         Flag controlling whether a :class:`PacfResult` is returned. When
         ``alpha`` is not None a :class:`PacfResult` is always returned; it
@@ -1798,7 +1847,7 @@ def pacf(
        constant.
     """
     result_object = bool_like(result_object, "result_object", optional=True)
-    nlags = int_like(nlags, "nlags", optional=True)
+    nlags = int_like(nlags, "nlags", optional=True, bool_deprecated="numpy")
     methods = (
         "ols",
         "ols-inefficient",
@@ -1821,7 +1870,7 @@ def pacf(
     )
     x = array_like(x, "x", maxdim=2)
     method = string_like(method, "method", options=methods)
-    alpha = float_like(alpha, "alpha", optional=True)
+    alpha = _float_not_bool(alpha, "alpha", optional=True)
 
     nobs = x.shape[0]
     if nlags is None:
@@ -1862,7 +1911,7 @@ def pacf(
 
     if alpha is not None:
         varacf = 1.0 / len(x)  # for all lags >=1
-        interval = stats.norm.ppf(1.0 - alpha / 2.0) * np.sqrt(varacf)
+        interval = stats.norm.isf(alpha / 2.0) * np.sqrt(varacf)
         confint = np.array(lzip(ret - interval, ret + interval))
         confint[0] = ret[0]  # fix confidence interval for lag 0 to varpacf=0
 
@@ -1995,11 +2044,22 @@ def ccf(
     nlags : int, optional
         Number of lags to return cross-correlations for. If not provided,
         the number of lags equals len(x).
+
+        .. deprecated:: 0.16.0
+
+           nlags larger than len(x) emits a ``FutureWarning``, and only the
+           len(x) lags that exist are returned, as before. It will raise a
+           ``ValueError`` in statsmodels 0.18.
     alpha : float, optional
         If a number is given, the confidence intervals for the given level are
         returned. For instance if alpha=.05, 95 % confidence intervals are
         returned where the standard deviation is computed according to
         1/sqrt(len(x)).
+
+        .. versionchanged:: 0.16.0
+
+           The intervals are finite for ``alpha`` below about 1e-16. Their
+           width was infinite.
     result_object : bool, optional
         Flag controlling whether a :class:`CcfResult` is returned. When
         ``alpha`` is not None a :class:`CcfResult` is always returned; it
@@ -2075,10 +2135,15 @@ def ccf(
         if nlags < 0:
             raise ValueError(f"nlags must be non-negative, got {nlags}")
         if nlags > len(x):
-            raise ValueError(
+            warnings.warn(
                 "nlags must be smaller than the number of observations in x "
-                f"({len(x)}), got {nlags}"
+                f"({len(x)}), got {nlags}. Only the lags that can be computed "
+                "are returned for now. This will raise a ValueError in "
+                "statsmodels 0.18, use for example nlags=min(nlags, len(x)).",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
+            nlags = len(x)
 
     confint = None
     if alpha is not None and not 0 < alpha < 1:
@@ -2106,7 +2171,7 @@ def ccf(
     ret = ret[:nlags]
 
     if alpha is not None:
-        interval = stats.norm.ppf(1.0 - alpha / 2.0) / np.sqrt(len(x))
+        interval = stats.norm.isf(alpha / 2.0) / np.sqrt(len(x))
         confint = ret.reshape(-1, 1) + interval * np.array([-1, 1])
 
     # CcfResult is always used when alpha is not None.  When alpha is
@@ -2315,6 +2380,11 @@ def pccf(
         given level are returned. For instance if alpha=.05,
         95 % confidence intervals are returned where the standard
         deviation is 1/sqrt(n).
+
+        .. versionchanged:: 0.16.0
+
+           The intervals are finite for ``alpha`` below about 1e-16. Their
+           width was infinite.
     result_object : bool, optional
         Flag controlling whether a :class:`PccfResult` is returned. When
         ``alpha`` is not None a :class:`PccfResult` is always returned;
@@ -2447,7 +2517,7 @@ def pccf(
     (y,) = _match_to_first(x, y, names=["x", "y"], func="pccf").arrays
     x = array_like(x, "x", ndim=1)
     y = array_like(y, "y", ndim=1)
-    nlags = int_like(nlags, "nlags", optional=True)
+    nlags = int_like(nlags, "nlags", optional=True, bool_deprecated="numpy")
     methods = (
         "ols",
         "yw",
@@ -2459,7 +2529,7 @@ def pccf(
         "yw_mle",
     )
     method = string_like(method, "method", options=methods)
-    alpha = float_like(alpha, "alpha", optional=True)
+    alpha = _float_not_bool(alpha, "alpha", optional=True)
     result_object = bool_like(result_object, "result_object", optional=True)
 
     nobs = len(x)
@@ -2491,7 +2561,7 @@ def pccf(
         raise ValueError(f"alpha must be in the range (0, 1), got {alpha}")
 
     if alpha is not None:
-        interval = stats.norm.ppf(1.0 - alpha / 2.0) / np.sqrt(nobs)
+        interval = stats.norm.isf(alpha / 2.0) / np.sqrt(nobs)
         confint = ret.reshape(-1, 1) + interval * np.array([-1, 1])
 
     # PccfResult is always used when alpha is not None.  When alpha is
@@ -2585,7 +2655,7 @@ def levinson_durbin(s, nlags=10, isacov=False):
     (biased, no fft).
     """
     s = array_like(s, "s", ndim=1)
-    nlags = int_like(nlags, "nlags")
+    nlags = int_like(nlags, "nlags", bool_deprecated="numpy")
     isacov = bool_like(isacov, "isacov")
 
     if nlags < 1:
@@ -2672,7 +2742,7 @@ def levinson_durbin_pacf(pacf, nlags=None):
         and forecasting. Springer.
     """
     pacf = array_like(pacf, "pacf")
-    nlags = int_like(nlags, "nlags", optional=True)
+    nlags = int_like(nlags, "nlags", optional=True, bool_deprecated="numpy")
     pacf = np.squeeze(np.asarray(pacf))
 
     if pacf[0] != 1:
@@ -2822,7 +2892,7 @@ def breakvar_heteroskedasticity_test(
     squared_resid = array_like(resid, "resid", mindim=2) ** 2
     nobs = len(resid)
 
-    length = float_like(subset_length, "subset_length")
+    length = _float_not_bool(subset_length, "subset_length")
     if 0 < length < 1:
         h = int(np.round(nobs * length))
     elif length >= 1 and length.is_integer():
@@ -2996,7 +3066,7 @@ def grangercausalitytests(x, maxlag, addconst=True):
     # np.array([3]), to an int, so only a scalar is treated as an int
     if np.ndim(maxlag) == 0:
         try:
-            maxlag = int_like(maxlag, "maxlag")
+            maxlag = int_like(maxlag, "maxlag", bool_deprecated="numpy")
             is_int = True
         except TypeError:
             pass
@@ -3257,7 +3327,7 @@ def coint(
     y1 = array_like(y1, "y1", ndim=2)
     trend = string_like(trend, "trend", options=("c", "n", "ct", "ctt"))
     string_like(method, "method", options=("aeg",))
-    maxlag = int_like(maxlag, "maxlag", optional=True)
+    maxlag = int_like(maxlag, "maxlag", optional=True, bool_deprecated="numpy")
     autolag = string_like(
         autolag, "autolag", optional=True, options=("aic", "bic", "t-stat")
     )
@@ -3695,10 +3765,10 @@ def diebold_mariano_test(
     y = array_like(y, "y", ndim=1, dtype=float)
     forecast_a = array_like(forecast_a, "forecast_a", ndim=1, dtype=float)
     forecast_b = array_like(forecast_b, "forecast_b", ndim=1, dtype=float)
-    lags = int_like(lags, "lags", optional=True)
+    lags = int_like(lags, "lags", optional=True, bool_deprecated="numpy")
     harvey_adj = bool_like(harvey_adj, "harvey_adj")
     power = float_like(power, "power", optional=True)
-    horizon = int_like(horizon, "horizon")
+    horizon = int_like(horizon, "horizon", bool_deprecated="numpy")
     alternative = string_like(
         alternative, "alternative", options=("two-sided", "larger", "smaller")
     )
@@ -4283,7 +4353,7 @@ def kpss(
         nlags = _kpss_autolag(resids, nobs)
         nlags = min(nlags, nobs - 1)
     else:
-        nlags = int_like(nlags, "nlags", optional=False)
+        nlags = int_like(nlags, "nlags", optional=False, bool_deprecated="numpy")
 
         if nlags < 0:
             raise ValueError(f"nlags must be non-negative, got {nlags}")
@@ -5267,7 +5337,7 @@ class ZivotAndrewsUnitRoot:
         """
         x = array_like(x, "x", dtype=np.double, ndim=1)
         trim = float_like(trim, "trim")
-        maxlag = int_like(maxlag, "maxlag", optional=True)
+        maxlag = int_like(maxlag, "maxlag", optional=True, bool_deprecated="numpy")
         regression = string_like(regression, "regression", options=("c", "t", "ct"))
         autolag = string_like(
             autolag, "autolag", options=("aic", "bic", "t-stat"), optional=True

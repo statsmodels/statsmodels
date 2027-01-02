@@ -1,0 +1,5 @@
+- ``cov_struct.Equivalence(return_cov=True)`` in ``GEE`` includes the variance
+  function of the family in the working covariance, so the estimates and
+  standard errors of families such as Poisson and Binomial change. The naive
+  standard errors no longer multiply the estimated covariance by the scale a
+  second time. :pr:`12742`

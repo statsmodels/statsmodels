@@ -1,0 +1,4 @@
+- ``llf``, ``llf_obs``, ``aic`` and ``bic`` of ``RecursiveLS.fit`` with
+  ``constraints`` could include terms that rounding errors added for the
+  constraints, depending on the units of the data. They are now those of
+  ``filter`` and ``smooth``, so that they change for some fits. :pr:`12839`

@@ -5,4 +5,7 @@
   that estimates, standard errors and forecasts could be wrong. They change
   for such data, and very little for data of moderate size. Pass
   ``initial_variance=1e6`` for the old value (``1e10`` for ``SARIMAX`` with
-  the regression coefficients in the state vector). :pr:`12822`
+  the regression coefficients in the state vector). With
+  ``loglikelihood_burn=0`` the loglikelihood and the information criteria
+  include the initial variance, so that they change also for data of moderate
+  size. :pr:`12822`

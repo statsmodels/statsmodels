@@ -42,6 +42,7 @@ from statsmodels.stats.weightstats import (
     ztest,
     ztost,
 )
+from statsmodels.tools._testing import is_python_float
 from statsmodels.tools.sm_exceptions import LabelMatchingWarning
 from statsmodels.tools.testing import Holder
 
@@ -344,6 +345,143 @@ class TestWeightstats:
         # test for from_data method
         cm2 = CompareMeans.from_data(x1_2d, x2_2d)
         assert_(str(cm1.summary()) == str(cm2.summary()))
+
+
+def _comparemeans_direct(x1, x2, use_t, usevar, value, alpha=0.05):
+    """Independent closed-form oracle for a CompareMeans summary row."""
+    n1, n2 = x1.shape[0], x2.shape[0]
+    mean1 = np.mean(x1, axis=0)
+    mean2 = np.mean(x2, axis=0)
+    var1 = np.var(x1, axis=0, ddof=1)
+    var2 = np.var(x2, axis=0, ddof=1)
+    if usevar == "pooled":
+        pooled_var = ((n1 - 1) * var1 + (n2 - 1) * var2) / (n1 + n2 - 2)
+        std_err = np.sqrt(pooled_var * (1 / n1 + 1 / n2))
+        df = n1 + n2 - 2
+    else:
+        var_mean1 = var1 / n1
+        var_mean2 = var2 / n2
+        std_err = np.sqrt(var_mean1 + var_mean2)
+        df = std_err**4 / (var_mean1**2 / (n1 - 1) + var_mean2**2 / (n2 - 1))
+
+    effect = mean1 - mean2 - value
+    statistic = effect / std_err
+    dist = stats.t(df) if use_t else stats.norm
+    pvalue = 2 * dist.sf(np.abs(statistic))
+    crit = dist.ppf(1 - alpha / 2)
+    conf_int = np.column_stack((effect - crit * std_err, effect + crit * std_err))
+    expected = np.column_stack((effect, std_err, statistic, pvalue, conf_int))
+    return np.atleast_2d(expected)
+
+
+@pytest.mark.parametrize("use_t", [True, False])
+@pytest.mark.parametrize("usevar", ["pooled", "unequal"])
+@pytest.mark.parametrize("value", [0, 2])
+@pytest.mark.parametrize("multivariate", [False, True])
+def test_comparemeans_summary_value_direct_formula(use_t, usevar, value, multivariate):
+    if multivariate:
+        x1 = np.column_stack((np.arange(15.0), 2 * np.arange(15.0) + 3))
+        x2 = np.column_stack((np.arange(15.0) - 1, 2 * np.arange(15.0) + 1))
+    else:
+        x1 = np.arange(15.0)
+        x2 = x1 - 1
+
+    cm = CompareMeans(DescrStatsW(x1), DescrStatsW(x2))
+    smry = cm.summary(use_t=use_t, usevar=usevar, value=value)
+    actual = np.array([[float(cell) for cell in row[1:]] for row in smry.data[1:]])
+    expected = _comparemeans_direct(x1, x2, use_t, usevar, value)
+
+    # The table prints coefficients to 4 decimals, and the standard error,
+    # statistic, p-value, and CI limits to 3 decimals.
+    assert_allclose(actual[:, 0], expected[:, 0], rtol=0, atol=5e-5)
+    assert_allclose(actual[:, 1:], expected[:, 1:], rtol=0, atol=5e-4)
+
+
+def _summary_numeric(smry):
+    """Numeric cells of the summary table: coef, std err, stat, p, low, high."""
+    return np.array([[float(cell) for cell in row[1:]] for row in smry.data[1:]])
+
+
+@pytest.mark.parametrize("seed", [11260, 11401])
+@pytest.mark.parametrize("k", [2, 3])
+@pytest.mark.parametrize(
+    "value_kind", ["scalar", "ndarray", "list", "series", "zero-scalar", "zero-array"]
+)
+@pytest.mark.parametrize("use_t", [True, False])
+@pytest.mark.parametrize("usevar", ["pooled", "unequal"])
+def test_comparemeans_summary_array_value_closed_form(
+    seed, k, value_kind, use_t, usevar
+):
+    # n1 != n2 and unequal variances so pooled and unequal differ.
+    rng = np.random.default_rng(seed)
+    n1, n2 = 23, 17
+    x1 = rng.normal(loc=1.5, scale=1.4, size=(n1, k))
+    x2 = rng.normal(loc=0.2, scale=0.7, size=(n2, k))
+
+    if value_kind.startswith("zero"):
+        nulls = np.zeros(k)
+    else:
+        nulls = np.linspace(-0.75, 0.5, k)
+    expected_value = nulls
+    if value_kind == "scalar":
+        value = float(nulls[0])
+        expected_value = np.full(k, value)
+    elif value_kind == "ndarray":
+        value = nulls
+    elif value_kind == "list":
+        value = nulls.tolist()
+    elif value_kind == "series":
+        value = pd.Series(nulls)
+    elif value_kind == "zero-scalar":
+        value = 0.0
+    else:
+        value = nulls
+
+    cm = CompareMeans(DescrStatsW(x1), DescrStatsW(x2))
+    smry = cm.summary(use_t=use_t, usevar=usevar, value=value)
+    actual = _summary_numeric(smry)
+    expected = _comparemeans_direct(x1, x2, use_t, usevar, expected_value)
+    assert actual.shape == expected.shape
+    # Displayed coef has 4 decimals, the remaining cells have 3 decimals.
+    assert_allclose(actual[:, 0], expected[:, 0], rtol=0, atol=5e-5)
+    assert_allclose(actual[:, 1:], expected[:, 1:], rtol=0, atol=5e-4)
+
+
+def test_comparemeans_summary_pooled_and_unequal_differ():
+    rng = np.random.default_rng(11260)
+    x1 = rng.normal(loc=1.5, scale=1.6, size=(29, 3))
+    x2 = rng.normal(loc=0.2, scale=0.6, size=(17, 3))
+    value = np.array([-0.5, 0.0, 0.5])
+    cm = CompareMeans(DescrStatsW(x1), DescrStatsW(x2))
+    pooled = _summary_numeric(cm.summary(usevar="pooled", value=value))
+    unequal = _summary_numeric(cm.summary(usevar="unequal", value=value))
+    assert not np.allclose(pooled, unequal, rtol=0, atol=5e-4)
+
+
+def test_comparemeans_summary_value_wrong_length():
+    x = np.arange(30.0).reshape(10, 3) ** 2
+    cm = CompareMeans(DescrStatsW(x), DescrStatsW(x + 1))
+    with pytest.raises(ValueError, match="value must be a scalar or have one"):
+        cm.summary(value=[0.0, 1.0])
+    with pytest.raises(ValueError, match="value"):
+        cm.summary(value=np.zeros((3, 1)))
+
+
+def test_comparemeans_summary_default_output_unchanged():
+    x1 = np.arange(15.0)
+    x2 = x1 - 1
+    smry = CompareMeans(DescrStatsW(x1), DescrStatsW(x2)).summary()
+    expected = "\n".join(
+        [
+            "Test for equality of means".center(78),
+            "=" * 78,
+            "                 coef    std err          t      P>|t|      [0.025      0.975]",
+            "-" * 78,
+            "subset #1      1.0000      1.633      0.612      0.545      -2.345       4.345",
+            "=" * 78,
+        ]
+    )
+    assert str(smry) == expected
 
 
 class CheckWeightstats1dMixin:
@@ -1762,10 +1900,10 @@ def test_scalar_statistics_are_float():
     for data in (x, x[:, None]):
         d = DescrStatsW(data)
         for name in ("sum_weights", "nobs"):
-            assert type(getattr(d, name)) is float, name
+            assert is_python_float(getattr(d, name)), name
     d = DescrStatsW(x)
     for name in ("sum", "mean", "var", "std", "std_mean", "sumsquares"):
-        assert type(getattr(d, name)) is float, name
+        assert is_python_float(getattr(d, name)), name
 
 
 class TestCompareMeansSummaryNames:
@@ -1872,3 +2010,22 @@ class TestCompareMeansSummaryNames:
         ser1, ser2 = self.df1["Age"].rename("log_age"), self.df2["Age"].rename("log_age")
         latex = CompareMeans.from_data(ser1, ser2).summary().as_latex_tabular()
         assert r"log\_age" in latex
+
+
+@pytest.mark.parametrize("return_pandas", [True, False])
+def test_quantile_probs_rounding_below_zero_deprecated(return_pandas):
+    d = DescrStatsW([3.0, 1.0, 2.0], weights=[1.0, 2.0, 1.0])
+    prob = 1 - np.sum([0.1] * 10) - 2e-16
+    assert prob < 0
+    with pytest.warns(FutureWarning, match="probs below 0"):
+        res = d.quantile([prob, 0.5], return_pandas=return_pandas)
+    expected = d.quantile([0, 0.5], return_pandas=return_pandas)
+    assert_allclose(res, expected, rtol=1e-15)
+    with pytest.raises(ValueError, match="probs must be in the range"):
+        d.quantile(-1e-8)
+    # a zero weight on the smallest value: the quantile of 0 is 1.5, not 1
+    d = DescrStatsW([1.0, 2.0, 3.0], weights=[0, 1, 1])
+    with pytest.warns(FutureWarning, match="probs below 0"):
+        res = d.quantile(-1e-10, return_pandas=return_pandas)
+    assert_allclose(res, d.quantile(0, return_pandas=return_pandas), rtol=1e-15)
+    assert_allclose(res, [1.5], rtol=1e-15)

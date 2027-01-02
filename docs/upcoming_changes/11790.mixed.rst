@@ -1,7 +1,9 @@
 - ``BinomialBayesMixedGLM`` and ``PoissonBayesMixedGLM`` raise a
   ``ValueError`` that says that ``exog_vc`` or ``ident`` is required when it
-  is None, and a ``ValueError`` for a one-dimensional sparse ``exog_vc``,
-  which raised an ``IndexError``. ``BinomialBayesMixedGLM`` with an ``endog``
+  is None, and a ``ValueError`` for a one-dimensional sparse ``exog_vc``
+  with several labels in ``ident``, which raised an ``IndexError``. With one
+  label it is used as one column, with a ``FutureWarning``, and will raise in
+  0.18. ``BinomialBayesMixedGLM`` with an ``endog``
   with three or more distinct values raises "endog values must be 0 and 1"
   instead of a NumPy broadcast error. ``fit_map`` and ``fit_vb`` with
   ``scale_fe=True`` restore the model's ``exog`` when the fit raises; before,

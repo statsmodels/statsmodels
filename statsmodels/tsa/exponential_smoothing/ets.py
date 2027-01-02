@@ -2303,9 +2303,11 @@ class ETSResults(base.StateSpaceMLEResults):
             data.cov_names = cov_names
 
     @Appender(base.StateSpaceMLEResults.t_test.__doc__)
-    def t_test(self, r_matrix, cov_p=None, use_t=None):
+    def t_test(self, r_matrix, cov_p=None, use_t=None, *, future_shape=None):
         with self._constraint_names():
-            return super().t_test(r_matrix, cov_p=cov_p, use_t=use_t)
+            return super().t_test(
+                r_matrix, cov_p=cov_p, use_t=use_t, future_shape=future_shape
+            )
 
     @Appender(base.StateSpaceMLEResults.wald_test.__doc__)
     def wald_test(
@@ -2316,6 +2318,8 @@ class ETSResults(base.StateSpaceMLEResults):
         use_f=None,
         df_constraints=None,
         scalar=True,
+        *,
+        future_shape=None,
     ):
         with self._constraint_names():
             return super().wald_test(
@@ -2325,6 +2329,7 @@ class ETSResults(base.StateSpaceMLEResults):
                 use_f=use_f,
                 df_constraints=df_constraints,
                 scalar=scalar,
+                future_shape=future_shape,
             )
 
     def _get_prediction_params(self, start_idx):
@@ -2794,11 +2799,22 @@ class ETSResults(base.StateSpaceMLEResults):
             else:
                 dynamic = end + 1 - start
         if check_dynamic and dynamic < 0:
-            raise ValueError(
-                "Dynamic prediction cannot begin before start: dynamic must be "
-                "a non-negative offset relative to start, or a date not "
-                "before start."
+            # end is the last observation if start is after the sample. The
+            # forecasts do not depend on a dynamic that is also after it
+            if start + dynamic <= end:
+                raise ValueError(
+                    "Dynamic prediction cannot begin before start: dynamic must "
+                    "be a non-negative offset relative to start, or a date not "
+                    "before start."
+                )
+            warnings.warn(
+                "A dynamic before start is deprecated and will raise a "
+                "ValueError in statsmodels 0.18. Since it is after the sample, "
+                "it does not change the forecasts. Do not pass dynamic.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
             )
+            dynamic = 0
 
         # start : index of first predicted value
         # dynamic : offset to first dynamically predicted value
@@ -2871,6 +2887,13 @@ class ETSResults(base.StateSpaceMLEResults):
                date, raises a ValueError that says so. With numpy data, it
                gave more predictions than the periods from `start` to `end`,
                and pandas data raised a ValueError about their number.
+
+            .. deprecated:: 0.16.0
+
+               If `start` and the `dynamic` observation are after the sample,
+               so that `dynamic` does not change the forecasts, a `dynamic`
+               before `start` is accepted with a FutureWarning. It will raise
+               a ValueError in statsmodels 0.18.
         index : pd.Index, optional
             Optionally an index to associate the predicted results to. If None,
             an attempt is made to create an index for the predicted results
@@ -2964,6 +2987,13 @@ class ETSResults(base.StateSpaceMLEResults):
                date, raises a ValueError that says so. With numpy data, it
                gave more predictions than the periods from `start` to `end`,
                and pandas data raised a ValueError about their number.
+
+            .. deprecated:: 0.16.0
+
+               If `start` and the `dynamic` observation are after the sample,
+               so that `dynamic` does not change the forecasts, a `dynamic`
+               before `start` is accepted with a FutureWarning. It will raise
+               a ValueError in statsmodels 0.18.
         index : pd.Index, optional
             Optionally an index to associate the predicted results to. If None,
             an attempt is made to create an index for the predicted results

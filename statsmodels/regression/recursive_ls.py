@@ -28,6 +28,7 @@ from statsmodels.tsa.statespace.mlemodel import (
     MLEResultsWrapper,
     PredictionResults,
     PredictionResultsWrapper,
+    _warn_missing_drop,
 )
 from statsmodels.tsa.statespace.tools import concat
 
@@ -69,6 +70,12 @@ class RecursiveLS(MLEModel):
         Keyword arguments may be used to provide default values for state
         space matrices or for Kalman filtering options. See
         `Representation`, and `KalmanFilter` for more details.
+
+        .. deprecated:: 0.16.0
+
+           ``missing="drop"`` has no effect and gives a FutureWarning. It will
+           raise a ValueError after statsmodels 0.18 is released. A nan in
+           `endog` is treated as a missing observation.
 
     Notes
     -----
@@ -155,6 +162,10 @@ class RecursiveLS(MLEModel):
 
         # Handle coefficient initialization
         kwargs.setdefault("initialization", "diffuse")
+
+        # from_formula passes missing="drop" and drops the rows itself
+        if kwargs.get("missing") == "drop" and "formula" not in kwargs:
+            _warn_missing_drop()
 
         # Remove some formula-specific kwargs
         formula_kwargs = ["missing", "missing_idx", "formula", "model_spec"]
@@ -275,11 +286,28 @@ class RecursiveLS(MLEModel):
         RecursiveLSResults
             The fitted results object.
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           With constraints, ``llf``, ``llf_obs`` and the information criteria
+           are those of ``filter`` and ``smooth``. Rounding errors could add
+           terms for the constraints to them, which depended on the units of
+           the data.
+
         """
         smoother_results = self.smooth(return_ssm=True)
 
         with self.ssm.fixed_scale(smoother_results.scale):
             res = self.smooth()
+
+        # With the variances multiplied by the scale, rounding errors in the
+        # variances of the constraints can exceed the tolerance of the filter,
+        # which then takes the constraints for further observations. The
+        # likelihood and the number of residuals are those of the first pass,
+        # from which the scale is computed
+        for name in ["llf", "llf_obs", "_nobs_diffuse_finite"]:
+            setattr(res.filter_results, name, getattr(smoother_results, name))
 
         return res
 

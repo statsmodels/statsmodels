@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from statsmodels.compat.pandas import is_numeric_dtype
 
+import datetime as dt
 from typing import TYPE_CHECKING
 import warnings
 
@@ -10,6 +11,7 @@ import pandas as pd
 from pandas.api.types import is_extension_array_dtype, is_integer_dtype
 from scipy import stats
 
+from statsmodels._deprecated_names import VERSION_FLAG, deprecated_getattr
 from statsmodels.iolib.table import SimpleTable
 from statsmodels.stats.stattools import jarque_bera
 from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
@@ -180,6 +182,13 @@ def sign_test(samp, mu0=0):
 
            2d data with more than one column raises ValueError instead of
            pooling all values into one sample.
+
+        .. deprecated:: 0.16.0
+
+           A 2d array with a single row is used as a 1d array, and datetime64
+           or timedelta64 data with a `mu0` of the same kind are compared with
+           `mu0`. Both give a ``FutureWarning`` and will raise in statsmodels
+           0.18.
     mu0 : float, optional
         The median under the null hypothesis. mu0 is 0 by default. Setting
         it to the sample median is not useful for data without ties, because
@@ -224,9 +233,39 @@ def sign_test(samp, mu0=0):
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
     """
-    samp = array_like(samp, "samp", dtype=np.floating, allow_complex=False)
+    raw = np.asarray(samp)
+    if raw.dtype.kind in "mM" and (
+        isinstance(mu0, (dt.date, dt.timedelta)) or np.asarray(mu0).dtype.kind in "mM"
+    ):
+        # dates and durations cannot be converted to double
+        warnings.warn(
+            "datetime64 and timedelta64 samp are deprecated and will raise a "
+            "TypeError in statsmodels 0.18. The values are compared with mu0. "
+            "Pass the numeric differences from mu0 instead, such as "
+            "(samp - mu0) / np.timedelta64(1, 's').",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        samp = raw
+    else:
+        samp = array_like(samp, "samp", dtype=np.floating, allow_complex=False)
     if samp.ndim == 2 and samp.shape[1] == 1:
         samp = samp[:, 0]
+    elif (
+        samp.ndim == 2
+        and samp.shape[0] == 1
+        and np.shape(mu0) in [(), samp.shape, samp.shape[1:]]
+    ):
+        warnings.warn(
+            "samp with a single row is deprecated and will raise a ValueError "
+            "in statsmodels 0.18. It is used as a 1d sample. Pass "
+            "samp.ravel() instead.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        samp = samp[0]
+        if np.ndim(mu0):
+            mu0 = np.ravel(mu0)
     elif samp.ndim > 1:
         raise ValueError(
             "samp must be 1d or a 2d array with a single column, but has shape "
@@ -461,7 +500,7 @@ class Description:
             if undef:
                 raise ValueError(f"{', '.join(undef)} are not known statistics")
         self._stats = list(DEFAULT_STATISTICS) if stats is None else list(stats)
-        self._ntop = int_like(ntop, "ntop")
+        self._ntop = int_like(ntop, "ntop", bool_deprecated="numpy")
         self._compute_top = "top" in self._stats
         self._compute_freq = "freq" in self._stats
         if self._compute_top and self._ntop <= 0 < sum(self._is_cat_like):
@@ -799,6 +838,22 @@ def describe(
 _DEPRECATED_CONSTANTS = {"MISSING": _MISSING, "QUANTILES": _QUANTILES}
 
 
+# Names that statsmodels 0.15 had, deprecated until 0.18
+_removed_name = deprecated_getattr(
+    __name__,
+    {
+        "PD_LT_2": (
+            "statsmodels.compat.pandas:_PD_LT_2",
+            VERSION_FLAG,
+        ),
+        "SP_LT_19": (
+            "statsmodels.compat.scipy:_SP_LT_19",
+            VERSION_FLAG,
+        ),
+    },
+)
+
+
 def __getattr__(name):
     # MISSING and QUANTILES are deprecated and warn when they are used
     if name in _DEPRECATED_CONSTANTS:
@@ -808,4 +863,4 @@ def __getattr__(name):
             stacklevel=_stacklevel_outside_statsmodels(),
         )
         return _DEPRECATED_CONSTANTS[name]
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return _removed_name(name)

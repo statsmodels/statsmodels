@@ -2,4 +2,6 @@
   models is deprecated: it gives a FutureWarning, is treated as None, the
   table without a robust covariance, and will raise a TypeError after
   statsmodels 0.18 is released. A ``robust`` that is not a string raises
-  TypeError, and an unknown string ValueError, for every table type. :pr:`12248`
+  TypeError, and an unknown string ValueError, for every table type, except
+  that ``robust="nonrobust"`` with a Type I table or a comparison of models
+  gives a FutureWarning and will raise in statsmodels 0.18. :pr:`12248`

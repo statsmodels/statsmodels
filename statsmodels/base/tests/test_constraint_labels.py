@@ -8,6 +8,7 @@ the option ``future.match_labels`` off, they are used by position, with a
 ``LabelMatchingWarning`` where matching changes the result.
 """
 
+from functools import partial
 import warnings
 
 import numpy as np
@@ -67,7 +68,7 @@ def _ols(data):
 
 
 TESTS = {
-    "t_test": lambda res, r: _contrast_value(res.t_test(r)),
+    "t_test": lambda res, r: _contrast_value(res.t_test(r, future_shape=True)),
     "f_test": lambda res, r: _contrast_value(res.f_test(r)),
     "wald_test": lambda res, r: _contrast_value(res.wald_test(r, scalar=True)),
 }
@@ -196,14 +197,15 @@ def test_shuffled_default_rows(data, option):
 def test_series_one_restriction(data, option):
     res = _ols(data)
     row = R.iloc[0]
-    positional = res.t_test(row[REORDERED].to_numpy()).tvalue
-    matched = res.t_test(row.to_numpy()).tvalue
+    t_test = partial(res.t_test, future_shape=True)
+    positional = t_test(row[REORDERED].to_numpy()).tvalue
+    matched = t_test(row.to_numpy()).tvalue
     with option_context("future.match_labels", option):
         if option:
-            value = _call_quietly(res.t_test, row[REORDERED]).tvalue
+            value = _call_quietly(t_test, row[REORDERED]).tvalue
             assert_allclose(value, matched, rtol=1e-12)
         else:
-            value, msg = _expect_warning(res.t_test, row[REORDERED])
+            value, msg = _expect_warning(t_test, row[REORDERED])
             assert_allclose(value.tvalue, positional, rtol=1e-12)
             assert "r_matrix.index has the labels of the parameter names" in msg
 

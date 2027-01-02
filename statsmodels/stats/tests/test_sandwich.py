@@ -825,3 +825,18 @@ def test_demeaned_regression_matches_dummy_regression(cov_type):
     assert res.df_resid == res_dummy.df_resid
     assert_allclose(res.params, res_dummy.params[:2], rtol=1e-10)
     assert_allclose(res.bse, res_dummy.bse[:2], rtol=1e-10)
+
+
+@pytest.mark.parametrize("nlags", [True, False])
+def test_cov_hac_bool_nlags_deprecated(nlags):
+    rng = np.random.default_rng(101)
+    exog = add_constant(rng.standard_normal(50))
+    res = OLS(exog.sum(1) + rng.standard_normal(50), exog).fit()
+    for func, arg in ((sw.cov_hac, res), (sw.S_hac_simple, res.resid[:, None])):
+        with pytest.warns(FutureWarning, match="nlags"):
+            cov = func(arg, nlags=nlags)
+        assert_allclose(cov, func(arg, nlags=int(nlags)), rtol=1e-13)
+    with pytest.warns(FutureWarning, match="nlags"):
+        res_hac = res.model.fit(cov_type="HAC", cov_kwds={"maxlags": nlags})
+    expected = res.model.fit(cov_type="HAC", cov_kwds={"maxlags": int(nlags)})
+    assert_allclose(res_hac.bse, expected.bse, rtol=1e-13)

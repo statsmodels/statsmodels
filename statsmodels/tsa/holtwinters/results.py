@@ -246,7 +246,7 @@ class HoltWintersResults(Results):
             past the sample if `endog` is a pandas object, otherwise an
             ndarray.
         """
-        steps = int_like(steps, "steps")
+        steps = int_like(steps, "steps", bool_deprecated=True)
         freq = getattr(self.model._index, "freq", 1)
         if not is_int_like(freq) and isinstance(
             self.model._index, (pd.DatetimeIndex, pd.PeriodIndex)
@@ -295,7 +295,8 @@ class HoltWintersResults(Results):
             None: "None",
         }
         transform = self.params["use_boxcox"]
-        box_cox_transform = bool(transform)
+        # lamda is None without a transformation and can be 0.0 with one
+        box_cox_transform = self.params["lamda"] is not None
         box_cox_coeff = (
             transform if isinstance(transform, str) else self.params["lamda"]
         )
@@ -556,6 +557,12 @@ class HoltWintersResults(Results):
            :math:`\beta` in the equations above was ``smoothing_trend``, so
            simulated paths of models with a trend were too wide.
 
+        .. versionchanged:: 0.16.0
+
+           With ``use_boxcox=0.0`` the paths are on the scale of the data.
+           They were on the log scale, with an error variance computed from
+           the log data and the unlogged fitted values.
+
         References
         ----------
         .. [1] Hyndman, R.J., & Athanasopoulos, G. (2018) *Forecasting:
@@ -586,7 +593,6 @@ class HoltWintersResults(Results):
         trend = self.model.trend
         damped = self.model.damped_trend
         seasonal = self.model.seasonal
-        use_boxcox = self.params["use_boxcox"]
         lamda = self.params["lamda"]
         alpha = self.params["smoothing_level"]
         beta = self.params["smoothing_trend"]
@@ -655,7 +661,8 @@ class HoltWintersResults(Results):
             phi = 1
 
         # calculate residuals for error covariance estimation
-        if use_boxcox:
+        # lamda is None without a transformation. use_boxcox=0.0 is the log
+        if lamda is not None:
             fitted = boxcox(self.fittedvalues, lamda)
         else:
             fitted = self.fittedvalues
@@ -726,7 +733,7 @@ class HoltWintersResults(Results):
             b[t, :] = b0 + alpha * beta * (mul_error * b0 + kappa_b) * eps[t, :]
             s[t, :] = s0 + gamma * (mul_error * s0 + kappa_s) * eps[t, :]
 
-        if use_boxcox:
+        if lamda is not None:
             y = inv_boxcox(y, lamda)
 
         sim = np.atleast_1d(np.squeeze(y))

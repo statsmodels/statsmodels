@@ -439,7 +439,7 @@ def test_MI_t_test_rubin(hypothesis):
     # It returned one p-value for the degrees of freedom of each parameter.
     expected = results_barnard_rubin.contrasts[hypothesis]
     r = _mi_imputed_datasets(sm.OLS).fit(use_t=True)
-    t = r.t_test(hypothesis)
+    t = r.t_test(hypothesis, future_shape=True)
     assert t.distribution == "t"
     assert_allclose(t.effect, [expected["effect"]], rtol=1e-10)
     assert_allclose(t.sd, [expected["sd"]], rtol=1e-10)
@@ -471,7 +471,7 @@ def test_MI_tests_normal():
     res = results_barnard_rubin
     expected = res.contrasts["Intercept - x1 = 1"]
     r = _mi_imputed_datasets(sm.OLS).fit(use_t=False)
-    t = r.t_test("Intercept - x1 = 1")
+    t = r.t_test("Intercept - x1 = 1", future_shape=True)
     z = expected["tvalue"]
     assert t.distribution == "norm"
     assert_allclose(t.effect, [expected["effect"]], rtol=1e-10)

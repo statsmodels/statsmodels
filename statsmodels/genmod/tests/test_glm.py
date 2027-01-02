@@ -2,6 +2,7 @@
 Test functions for models.GLM
 """
 import copy
+from decimal import Decimal
 import itertools
 from pathlib import Path
 import re
@@ -20,6 +21,7 @@ from pandas.testing import assert_index_equal, assert_series_equal
 import pytest
 from scipy import special, stats
 
+from statsmodels._options import option_context
 import statsmodels.api as sm
 from statsmodels.datasets import cpunish, longley
 from statsmodels.discrete import discrete_model as discrete
@@ -269,6 +271,7 @@ class CheckModelResultsMixin:
             warnings.simplefilter("ignore", DomainWarning)
             self.res1.summary2()
 
+    @option_context("future.pandas_predict", True)
     def test_get_distribution(self):
         res1 = self.res1
         if not hasattr(res1.model.family, "get_distribution"):
@@ -3677,8 +3680,9 @@ def test_elastic_net_start_params_outside_domain():
     model = _elastic_net_case("invgauss-inverse", 1)
     start = np.array([0.0, -0.01, -0.02])
     assert np.any(model.predict(start) < 0)
+    # a small L1 penalty, a large one brings the estimates into the domain
     with pytest.warns(ConvergenceWarning, match="did not converge"):
-        res = model.fit_regularized(alpha=0.1, start_params=start)
+        res = model.fit_regularized(alpha=0.5, L1_wt=0.1, start_params=start)
     assert np.any(model.predict(res.params) < 0)
     assert not res.converged
 
@@ -5244,12 +5248,47 @@ def test_glm_predict_nonpositive_exposure_raises():
 
     with pytest.raises(ValueError, match="exposure must be positive"):
         res.predict(x, exposure=-np.ones(60))
+    # the linear predictor of a zero exposure is -inf
     with pytest.raises(ValueError, match="exposure must be positive"):
-        res.predict(x, exposure=np.zeros(60))
+        res.predict(x, exposure=np.zeros(60), which="linear")
 
     # positive exposure keeps working
     pred = res.predict(x, exposure=np.full(60, 2.0))
     assert np.all(np.isfinite(pred))
+
+
+@pytest.mark.parametrize("which", ["mean", "var_unscaled"])
+def test_glm_predict_zero_exposure_deprecated(which):
+    rng = np.random.default_rng(2027010104)
+    x = add_constant(rng.standard_normal(60))
+    y = rng.poisson(2, size=60)
+    res = GLM(y, x, family=sm.families.Poisson()).fit()
+    exposure = np.full(60, 2.0)
+    exposure[:3] = 0
+    with pytest.warns(FutureWarning, match="An exposure of 0 is deprecated"):
+        pred = res.predict(x, exposure=exposure, which=which)
+    assert_equal(pred[:3], 0)
+    expected = res.predict(x[3:], exposure=exposure[3:], which=which)
+    assert_allclose(pred[3:], expected, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
+    "family",
+    [sm.families.Poisson(), sm.families.Gamma(link=sm.families.links.Log())],
+    ids=["Poisson", "Gamma"],
+)
+def test_glm_get_distribution_zero_exposure_raises(family):
+    # predict is deprecated for an exposure of 0, get_distribution still raises
+    rng = np.random.default_rng(2027010106)
+    x = add_constant(rng.standard_normal(60))
+    y = rng.gamma(2.0, size=60).round() + 1
+    model = GLM(y, x, family=family)
+    res = model.fit()
+    exposure = [1.5, 0, 2]
+    with pytest.raises(ValueError, match="exposure must be positive"):
+        res.get_distribution(x[:3], exposure=exposure)
+    with pytest.raises(ValueError, match="exposure must be positive"):
+        model.get_distribution(res.params, res.scale, x[:3], exposure=exposure)
 
 
 def test_glm_predict_exposure_needs_log_link():
@@ -5498,6 +5537,7 @@ def test_get_prediction_one_of_offset_exposure_keeps_other():
         assert_allclose(pred_x.predicted, res.predict(exog=x, **kwds), rtol=1e-10)
 
 
+@option_context("future.pandas_predict", True)
 def test_get_prediction_default_offset_formula_pandas():
     rng = np.random.default_rng(2468)
     nobs = 100
@@ -6130,6 +6170,18 @@ def test_glm_fixed_scale_not_a_number(scale):
         GLM(endog, exog).fit(scale=scale)
 
 
+@pytest.mark.parametrize("scale", [Decimal("2.0"), b"2.0"], ids=["Decimal", "bytes"])
+def test_glm_fixed_scale_converted_deprecated(scale):
+    rng = np.random.default_rng(2027010105)
+    exog = add_constant(rng.standard_normal((80, 2)))
+    endog = exog @ [1.0, 0.5, -0.5] + rng.standard_normal(80)
+    expected = GLM(endog, exog).fit(scale=2.0)
+    with pytest.warns(FutureWarning, match="Passing scale of type"):
+        res = GLM(endog, exog).fit(scale=scale)
+    assert res.scale == 2.0
+    assert_allclose(res.bse, expected.bse, rtol=1e-12)
+
+
 # Gamma data like the example of GH 1932, where the mean increases with x, so
 # that the inverse power link needs a mean close to zero. The reference is
 # R 4.6.2, glm(y ~ x1 + x2, family=Gamma(link="inverse"), start=c(1 / mean(y),
@@ -6369,6 +6421,56 @@ def test_pred_table_invalid_threshold(threshold):
     res = GLM(data.endog, exog, family=sm.families.Binomial()).fit()
     with pytest.raises((TypeError, ValueError)):
         res.pred_table(threshold)
+
+
+@pytest.mark.parametrize("mean, alpha", [(0.05, 0.12), (0.02, 0.06)])
+def test_elastic_net_line_search_penalty(mean, alpha):
+    # The line search left out the L1 penalty, and from the unpenalized
+    # estimate the fit returned it, with converged True
+    nobs = 1000
+    endog = np.zeros(nobs)
+    endog[: int(mean * nobs)] = 1
+    model = GLM(endog, np.ones((nobs, 1)), family=sm.families.Poisson())
+    res = model.fit_regularized(
+        alpha=alpha, L1_wt=1.0, start_params=[np.log(mean)]
+    )
+    assert res.converged
+    # exp(b) - mean - alpha = 0 is the minimum for a negative coefficient b,
+    # the tolerance is that of the coordinate descent
+    assert_allclose(res.params, [np.log(mean + alpha)], rtol=1e-7)
+
+
+@pytest.mark.parametrize(
+    "family, nobs, share, coefs, alpha",
+    [
+        (sm.families.Poisson(), 1000, 0.2, [3, -4, 0.3], 0.3),
+        (sm.families.Binomial(), 500, 0.1, [-1, 4, 0.3], 0.01),
+    ],
+)
+def test_elastic_net_warm_start(family, nobs, share, coefs, alpha):
+    # a dummy of a group with a large effect, from the unpenalized estimates
+    rng = np.random.default_rng(20261231)
+    dummy = (rng.uniform(size=nobs) < share).astype(float)
+    exog = np.column_stack((np.ones(nobs), dummy, rng.normal(size=nobs)))
+    mean = family.link.inverse(exog @ coefs)
+    if isinstance(family, sm.families.Poisson):
+        endog = rng.poisson(mean)
+    else:
+        endog = (rng.uniform(size=nobs) < mean).astype(float)
+    model = GLM(endog, exog, family=family)
+    res = model.fit_regularized(
+        alpha=alpha, L1_wt=1.0, start_params=model.fit().params
+    )
+    assert res.converged
+
+    # the optimality conditions of -loglike / nobs + alpha * sum(abs(params))
+    grad = -model.score(res.params, scale=1) / nobs
+    nonzero = res.params != 0
+    # the tolerance of the coordinate descent
+    assert_allclose(
+        grad[nonzero], -alpha * np.sign(res.params[nonzero]), rtol=0, atol=1e-6
+    )
+    assert np.all(np.abs(grad[~nonzero]) <= alpha + 1e-6)
 
 
 def test_pred_table_threshold_bounds():

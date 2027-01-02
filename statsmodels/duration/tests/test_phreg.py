@@ -11,6 +11,7 @@ from pandas.testing import assert_frame_equal, assert_index_equal, assert_series
 import pytest
 from scipy.special import logsumexp
 
+from statsmodels._options import option_context
 from statsmodels.discrete.conditional_models import ConditionalLogit
 from statsmodels.duration.hazard_regression import PHReg, PHRegResults
 from statsmodels.formula._manager import FormulaManager
@@ -215,6 +216,7 @@ class TestPHReg:
         )
         assert_equal(model1.exog.shape, [9, 8])
 
+    @option_context("future.pandas_predict", True)
     def test_predict_formula(self):
 
         n = 100
@@ -1043,6 +1045,89 @@ def test_predict_arguments():
         res.predict(exog=exog, endog=time, pred_type="surv")
 
 
+@pytest.mark.parametrize("pred_type", ["lhr", "hr"])
+@pytest.mark.parametrize("use_exog", [False, True])
+def test_predict_params_columns_deprecated(pred_type, use_exog):
+    # Each column of a 2-d params is one parameter vector
+    time, status, exog, _, _, _ = _baseline_hazard_data()
+    mod = PHReg(time, exog, status)
+    params = np.array([[0.1, 0.2, -0.3], [0.3, 0.4, 0.5]])
+    kwds = {"pred_type": pred_type, "exog": exog if use_exog else None}
+    with pytest.warns(FutureWarning, match="2-d params is deprecated") as record:
+        pred = mod.predict(params, **kwds).predicted_values
+    assert record[0].filename == __file__
+    expected = [mod.predict(col, **kwds).predicted_values for col in params.T]
+    assert_allclose(pred, np.column_stack(expected), rtol=1e-12)
+
+
+@pytest.mark.parametrize("use_model_offset", [False, True])
+def test_predict_params_columns_offset_raises(use_model_offset):
+    # With an offset the values were added along the parameter vectors and
+    # not along the rows: as many vectors as rows gave wrong results
+    time, status, exog, _, _, offset = _baseline_hazard_data()
+    params = np.ones((2, len(time)))
+    if use_model_offset:
+        mod, kwds = PHReg(time, exog, status, offset=offset), {}
+    else:
+        mod, kwds = PHReg(time, exog, status), {"offset": offset}
+    with pytest.raises(ValueError, match="params is required to have ndim 1"):
+        mod.predict(params, **kwds)
+
+
+@pytest.mark.parametrize("pred_type", ["hr", "surv", "cumhaz"])
+def test_predict_cov_params_3d_deprecated(pred_type):
+    # cov_params is only used for the standard errors of lhr
+    time, status, exog, _, _, _ = _baseline_hazard_data()
+    mod = PHReg(time, exog, status)
+    params = [0.1, 0.2]
+    with pytest.warns(FutureWarning, match="cov_params with more than 2"):
+        pred = mod.predict(params, cov_params=np.eye(2)[None], pred_type=pred_type)
+    expected = mod.predict(params, pred_type=pred_type)
+    assert_allclose(pred.predicted_values, expected.predicted_values, rtol=1e-12)
+    assert pred.standard_errors is None
+
+
+@pytest.mark.parametrize("name", ["endog", "strata"])
+@pytest.mark.parametrize("pred_type", ["lhr", "hr"])
+def test_predict_unused_two_columns_deprecated(name, pred_type):
+    # endog and strata are not used for lhr and hr
+    time, status, exog, _, strata, _ = _baseline_hazard_data()
+    mod = PHReg(time, exog, status, strata=strata)
+    params = [0.1, 0.2]
+    value = time if name == "endog" else strata
+    with pytest.warns(FutureWarning, match=f"{name} with more than one column"):
+        pred = mod.predict(
+            params, exog=exog, pred_type=pred_type, **{name: np.c_[value, value]}
+        )
+    expected = mod.predict(params, exog=exog, pred_type=pred_type)
+    assert_allclose(pred.predicted_values, expected.predicted_values, rtol=1e-12)
+
+
+@pytest.mark.parametrize("pred_type", ["surv", "cumhaz"])
+def test_predict_strata_row_deprecated(pred_type):
+    time, status, exog, _, strata, _ = _baseline_hazard_data()
+    mod = PHReg(time, exog, status, strata=strata)
+    params = [0.1, 0.2]
+    with pytest.warns(FutureWarning, match="strata with one row"):
+        pred = mod.predict(params, strata=strata[None, :], pred_type=pred_type)
+    expected = mod.predict(params, strata=strata, pred_type=pred_type)
+    assert_allclose(pred.predicted_values, expected.predicted_values, rtol=1e-12)
+    # a row without a value for each observation gave nan
+    with pytest.raises(ValueError, match="strata is required to have ndim 1"):
+        mod.predict(params, strata=strata[None, :-1], pred_type=pred_type)
+    with pytest.raises(ValueError, match="strata is required to have ndim 1"):
+        mod.predict(params, strata=np.c_[strata, strata], pred_type=pred_type)
+    # more endog values than rows gave nan
+    with pytest.raises(ValueError, match="strata is required to have ndim 1"):
+        mod.predict(
+            params,
+            exog=exog[:7],
+            endog=time[:9],
+            strata=strata[None, :7],
+            pred_type=pred_type,
+        )
+
+
 def test_get_distribution_exog():
     time, status, exog, _, strata, _ = _baseline_hazard_data()
     res = PHReg(time, exog, status, strata=strata).fit(disp=0)
@@ -1288,8 +1373,9 @@ def test_predict_invalid_arguments():
     # pred_type is not case sensitive
     pred = res.predict(pred_type="LHR").predicted_values
     assert_allclose(pred, exog @ res.params, rtol=1e-12)
+    # several parameter vectors have no meaning for the survival function
     with pytest.raises(ValueError, match="params"):
-        mod.predict(np.ones((2, 2)))
+        mod.predict(np.ones((2, 2)), pred_type="surv")
     with pytest.raises(ValueError, match="cov_params"):
         mod.predict(res.params, cov_params=np.ones((2, 2, 2)))
     with pytest.raises(ValueError, match="endog"):

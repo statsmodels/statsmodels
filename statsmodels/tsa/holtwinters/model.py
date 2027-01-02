@@ -28,6 +28,7 @@ from scipy.optimize import basinhopping, least_squares, minimize
 from scipy.special import inv_boxcox
 from scipy.stats import boxcox
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.optimizer import _basinhopping_rng
 from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
@@ -85,6 +86,18 @@ _DEPRECATED = {
 }
 
 
+# Names that statsmodels 0.15 had, deprecated until 0.18
+_removed_name = deprecated_getattr(
+    __name__,
+    {
+        "py_smoothers": (
+            "statsmodels.tsa.holtwinters._smoothers",
+            "It is internal to statsmodels and has no public replacement.",
+        ),
+    },
+)
+
+
 def __getattr__(name):
     if name in _DEPRECATED:
         warnings.warn(
@@ -96,16 +109,25 @@ def __getattr__(name):
             stacklevel=_stacklevel_outside_statsmodels(),
         )
         return _DEPRECATED[name]
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return _removed_name(name)
 
 
-def opt_wrapper(func):
+def opt_wrapper(func, upper=None):
     def f(*args, **kwargs):
         # The smoothers return the array of residuals
         err = func(*args, **kwargs)
-        # The sum is inf where the parameters make a multiplicative trend explode
-        with np.errstate(over="ignore"):
-            return err.T @ err
+        # The sum is inf or nan where the parameters make a multiplicative
+        # trend explode
+        with np.errstate(over="ignore", invalid="ignore"):
+            value = err.T @ err
+            # A comparison with nan is False
+            if upper is None or value <= upper:
+                return value
+            # Increase with the log of the sum above `upper`, since an optimizer
+            # can stop at a constant
+            largest = np.finfo(float).max
+            value = min(largest, value)
+            return upper * (1 + np.log(value / upper))
 
     return f
 
@@ -279,6 +301,9 @@ class ExponentialSmoothing(TimeSeriesModel):
     .. [1] Hyndman, Rob J., and George Athanasopoulos. Forecasting: principles
         and practice. OTexts, 2014.
     """
+
+    # the value for models pickled by statsmodels 0.15, which lack it
+    _restrict_trend = True
 
     def __init__(
         self,
@@ -1047,6 +1072,18 @@ class ExponentialSmoothing(TimeSeriesModel):
         initial_p = scaled[sel]
         # Ensure parameters are transformed internally
         hw_args.transform = True
+        # A multiplicative trend explodes at some trial points. The line search
+        # of the optimizer stops at a sum of squares that is nan, and takes a
+        # tiny step after a huge one, so use the log of a sum that is a large
+        # multiple of that of the start and of the data. SLSQP takes a shorter
+        # step after nan itself, and can stop at a limited value
+        sum_squares = opt_wrapper(func)
+        upper = None
+        if str(method).upper() != "SLSQP":
+            start = sum_squares(initial_p, hw_args)
+            upper = float(hw_args.y @ hw_args.y)
+            upper = 1e4 * (max(upper, start) if np.isfinite(start) else upper)
+        obj = opt_wrapper(func, upper)
         if method in ("least_squares", "ls"):
             # Least squares uses a different format for bounds
             ls_bounds = lb, ub
@@ -1077,11 +1114,9 @@ class ExponentialSmoothing(TimeSeriesModel):
             default_kwargs[BASINHOPPING_RNG] = _basinhopping_rng(
                 default_kwargs.pop("seed", None), default_kwargs.pop("rng", None)
             )
-            obj = opt_wrapper(func)
             res = basinhopping(obj, initial_p, **default_kwargs)
             success = res.lowest_optimization_result.success
         else:
-            obj = opt_wrapper(func)
             self._check_blocked_keywords(kwargs, ("args", "bounds", "method"))
             res = minimize(
                 obj,
@@ -1092,9 +1127,11 @@ class ExponentialSmoothing(TimeSeriesModel):
                 **kwargs,
             )
             success = res.success
-        # The optimizer can report nan, from its last trial point, for valid
-        # parameters
-        data.sse = opt_wrapper(func)(res.x, hw_args) * scale**2
+        # The optimizer can report the value of its last trial point, or nan
+        sse = sum_squares(res.x, hw_args)
+        data.sse = sse * scale**2
+        if method not in ("least_squares", "ls"):
+            res.fun = sse
         # finally transform to restricted space
         scaled[sel] = res.x
         scaled[:3] = to_restricted(scaled, sel, hw_args.bounds, self._restrict_trend)
@@ -1173,6 +1210,12 @@ class ExponentialSmoothing(TimeSeriesModel):
         smoothing_level : float, optional
             The alpha value of the simple exponential smoothing, if the value
             is set then this value will be used as the value.
+
+            .. deprecated:: 0.16.0
+
+               For a model without trend and seasonal components, a value
+               between 1 and 2 is accepted with a FutureWarning. It will raise
+               a ValueError in statsmodels 0.18.
         smoothing_trend : float, optional
             The beta value of the Holt's trend method, if the value is
             set then this value will be used as the value.
@@ -1269,6 +1312,12 @@ class ExponentialSmoothing(TimeSeriesModel):
            the estimates depended on the units of the data, and fits of data
            with large values often stopped far from the minimum.
 
+        .. versionchanged:: 0.16.0
+
+           The optimizer does not stop at parameters for which a multiplicative
+           trend or season makes the sum of squared errors nan or huge, and
+           ``mle_retvals.fun`` is the sum at the returned parameters.
+
         References
         ----------
         .. [1] Hyndman, Rob J., and George Athanasopoulos. Forecasting: principles
@@ -1291,7 +1340,18 @@ class ExponentialSmoothing(TimeSeriesModel):
             # choices, so the admissible interval is [0, 1]
             if value is None or np.isnan(value):
                 continue
-            if not 0 <= value <= 1:
+            # Without trend and seasonal components, the recursion is stable
+            # for a level below 2
+            simple = not (self.has_trend or self.has_seasonal)
+            if name == "smoothing_level" and simple and 1 < value < 2:
+                warnings.warn(
+                    "A smoothing_level above 1 is deprecated and will raise a "
+                    "ValueError in statsmodels 0.18. It is used as given. Pass "
+                    "a value in [0, 1].",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+            elif not 0 <= value <= 1:
                 raise ValueError(f"{name} must be in [0, 1], got {value}")
         if not optimized:
             required = (
@@ -1815,6 +1875,11 @@ class SimpleExpSmoothing(ExponentialSmoothing):
         smoothing_level : float, optional
             The smoothing_level value of the simple exponential smoothing, if
             the value is set then this value will be used as the value.
+
+            .. deprecated:: 0.16.0
+
+               A value between 1 and 2 is accepted with a FutureWarning. It
+               will raise a ValueError in statsmodels 0.18.
         optimized : bool, optional
             Estimate model parameters by maximizing the log-likelihood.
         start_params : array_like, optional

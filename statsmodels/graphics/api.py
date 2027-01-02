@@ -1,6 +1,6 @@
 from . import tsaplots as tsa
 from .agreement import mean_diff_plot
-from .boxplots import beanplot, violinplot
+from .boxplots import adjusted_boxplot, beanplot, violinplot
 from .correlation import plot_corr, plot_corr_grid
 from .factorplots import interaction_plot
 from .functional import fboxplot, hdrboxplot, rainbowplot
@@ -29,6 +29,7 @@ __all__ = [
     "add_ellipse",
     "add_lowess",
     "added_variable_resids",
+    "adjusted_boxplot",
     "beanplot",
     "ceres_resids",
     "create_mpl_ax",

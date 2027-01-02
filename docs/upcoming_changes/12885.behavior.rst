@@ -1,0 +1,9 @@
+- The ``fit`` methods of the discrete models finish a fit with ``"bfgs"``,
+  ``"lbfgs"``, ``"cg"`` or ``"ncg"`` that did not converge, or whose
+  log-likelihood can still increase by more than about 0.05, with up to 20
+  Newton steps. Such fits could stop far below the maximum and report
+  convergence if the values of a regressor are large, so their estimates
+  change. ``mle_retvals["converged"]`` is False, and a ``ConvergenceWarning``
+  is issued, if the estimate is still short. ``polish=False`` turns this off,
+  and a fit that stops at a ``maxiter`` other than the default is left alone.
+  :pr:`12885`

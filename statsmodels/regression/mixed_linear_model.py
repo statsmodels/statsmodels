@@ -161,6 +161,7 @@ from scipy import sparse
 from scipy.optimize import minimize
 from scipy.stats.distributions import norm
 
+from statsmodels._deprecated_names import VERSION_FLAG, deprecated_getattr
 from statsmodels.base._penalties import Penalty
 from statsmodels.base.elastic_net import _match_alpha
 import statsmodels.base.model as base
@@ -699,6 +700,11 @@ class MixedLM(base.LikelihoodModel):
            DataFrame were its column names. Other 2-d input raises a
            ValueError.
 
+        .. deprecated:: 0.16.0
+
+           A list of tuples warns, with each distinct tuple as a group. It
+           will raise a ValueError in statsmodels 0.18.
+
         .. versionchanged:: 0.16.0
 
            ``groups`` must have one entry per observation, otherwise a
@@ -804,6 +810,12 @@ class MixedLM(base.LikelihoodModel):
 
     # inputs with one row for each observation, see Model._row_inputs
     _row_inputs = ("groups", "exog_re")
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if not hasattr(self.data, "variance_param_names"):
+            # Pickled by statsmodels 0.15, which labels bse_re with them now
+            self.data.variance_param_names = self.data.param_names[self.k_fe :]
 
     def __init__(
         self,
@@ -1014,7 +1026,8 @@ class MixedLM(base.LikelihoodModel):
         Return groups as a 1-d array or Series
 
         A column vector or a DataFrame with one column is raveled, as endog
-        is. Other 2-d input raises.
+        is. A list of tuples is deprecated and becomes a 1-d array of tuples.
+        Other 2-d input raises.
         """
         if isinstance(groups, pd.DataFrame):
             shape = groups.shape
@@ -1025,6 +1038,19 @@ class MixedLM(base.LikelihoodModel):
         if len(shape) < 2:
             return groups
         if len(shape) > 2 or shape[1] != 1:
+            # statsmodels 0.15 used each distinct tuple of a list as a group
+            if isinstance(groups, (list, tuple)) and all(
+                isinstance(group, tuple) and not any(map(pd.isna, group))
+                for group in groups
+            ):
+                warnings.warn(
+                    "A list of tuples as groups is deprecated and will raise a "
+                    "ValueError in statsmodels 0.18. Each distinct tuple is a "
+                    "group. Pass pandas.Series(groups) instead.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
+                return np.fromiter(groups, dtype=object, count=len(groups))
             raise ValueError(
                 "groups must be 1-dimensional or a single column, it has "
                 f"shape {shape}"
@@ -3525,6 +3551,10 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
 
     """
 
+    # the values for results pickled by statsmodels 0.15, which lack them
+    _fe_nonzero = None
+    _llf_fe_fixed = None
+
     def __init__(self, model, params, cov_params):
 
         super().__init__(model, params, normalized_cov_params=cov_params)
@@ -3802,7 +3832,7 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         r_matrix = np.pad(r_matrix, ((0, 0), (0, self.k_re2 + self.k_vc)))
         return (r_matrix, q_matrix) if is_tuple else r_matrix
 
-    def t_test(self, r_matrix, use_t=None):
+    def t_test(self, r_matrix, use_t=None, *, future_shape=None):
         """
         Compute a t-test for each linear hypothesis of the form Rb = q
 
@@ -3826,6 +3856,15 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             distribution.
             If use_t is False, then the p-values are based on the normal
             distribution.
+        future_shape : bool, optional
+            The shapes of ``sd``, ``tvalue``, ``statistic`` and ``pvalue`` for
+            a single restriction. If True, they are 1-d arrays of shape (1,),
+            as ``effect``. If False, ``sd``, ``tvalue`` and ``statistic`` have
+            shape (1, 1) and ``pvalue`` is a 0-d array. None, the default,
+            gives the same shapes as False with a ``FutureWarning``. With
+            several restrictions, `future_shape` has no effect.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -3879,7 +3918,7 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         z0 = np.zeros((r_matrix.shape[0], d))
         r_matrix = np.concatenate((r_matrix, z0), axis=1)
         constraints = r_matrix if q_matrix is None else (r_matrix, q_matrix)
-        return super().t_test(constraints, use_t=use_t)
+        return super().t_test(constraints, use_t=use_t, future_shape=future_shape)
 
     def f_test(self, r_matrix, cov_p=None, invcov=None):
         """
@@ -3926,6 +3965,8 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         use_f=None,
         df_constraints=None,
         scalar=True,
+        *,
+        future_shape=None,
     ):
         """
         Compute a Wald-test for a joint linear hypothesis
@@ -3960,8 +4001,17 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             constraints is determined from r_matrix.
         scalar : bool, optional
             Flag indicating whether the Wald test statistic and its p-value
-            should be returned as floats (the default) or as arrays of shape
-            (1,).
+            should be returned as floats (the default) or as arrays, see
+            `future_shape`.
+        future_shape : bool, optional
+            The shapes of the statistic and the p-value with ``scalar=False``.
+            If True, they are 1-d arrays of shape (1,). If False, the
+            statistic has shape (1, 1) and the p-value is a 0-d array. None,
+            the default, gives the same shapes as False with a
+            ``FutureWarning``. With ``scalar=True``, `future_shape` has no
+            effect.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -3991,6 +4041,7 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             use_f=use_f,
             df_constraints=df_constraints,
             scalar=scalar,
+            future_shape=future_shape,
         )
 
     def summary(self, yname=None, xname_fe=None, xname_re=None, title=None, alpha=0.05):
@@ -4413,3 +4464,15 @@ def _handle_missing(data, groups, formula, re_formula, vc_formula):
     ii = pd.notna(data).all(axis=1) & pd.notna(groups)
 
     return data.loc[ii, :], groups[np.asarray(ii)]
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "SP_LT_2": (
+            "statsmodels.compat.scipy:SP_LT_2",
+            VERSION_FLAG,
+        ),
+    },
+)

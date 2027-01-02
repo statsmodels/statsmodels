@@ -1,0 +1,4 @@
+- ``predict`` of ``OrdinalGEE`` with one covariate read a 1-dim row of the
+  design with ``ncut`` rows per observation, which ``predict`` of 0.15 took, as
+  ``ncut + 1`` observations without a warning. It returns the value of the row
+  again, with a ``FutureWarning``. :pr:`12883`

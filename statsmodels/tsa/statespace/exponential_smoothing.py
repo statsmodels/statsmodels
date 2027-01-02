@@ -427,6 +427,68 @@ class ExponentialSmoothing(MLEModel):
 
         return np.array(start_params)
 
+    def fit(
+        self, start_params=None, transformed=True, includes_fixed=False, *args, **kwargs
+    ):
+        """
+        Fit the model by maximum likelihood via Kalman filter
+
+        Parameters
+        ----------
+        start_params : array_like, optional
+            Initial guess of the solution for the loglikelihood maximization.
+            If None, `ExponentialSmoothing.start_params` is used, and seasonal
+            models are also fit from a second start.
+        transformed : bool, optional
+            Whether or not `start_params` is already transformed. Default is
+            True.
+        includes_fixed : bool, optional
+            Whether or not `start_params` includes the parameters that were
+            fixed with `fix_params`. Default is False.
+        *args
+            Positional arguments passed to `MLEModel.fit`.
+        **kwargs
+            Keyword arguments passed to `MLEModel.fit`.
+
+        Returns
+        -------
+        MLEResults or ndarray
+            See `MLEModel.fit`.
+
+        Notes
+        -----
+        The loglikelihood of a seasonal model can have several local maxima,
+        and from the default start the optimizer can stop with the seasonal
+        smoothing parameter at its lower bound far below the highest one. If
+        `start_params` is None, a seasonal model is therefore fit twice, from
+        `start_params` and from the same values with a seasonal smoothing
+        parameter of 0.3, and the fit with the higher loglikelihood is
+        returned.
+
+        .. versionchanged:: 0.16.0
+
+           The second start of seasonal models was added.
+        """
+        if start_params is not None or not self.seasonal:
+            return super().fit(
+                start_params, transformed, includes_fixed, *args, **kwargs
+            )
+
+        low, high = self.bounds[2]
+        second = self.start_params
+        second[1 + self.trend] = np.clip(0.3, low + 1e-3, high - 1e-3)
+        fits = [
+            super(ExponentialSmoothing, self).fit(start, True, True, *args, **kwargs)
+            for start in (self.start_params, second)
+        ]
+        # The fits are results instances, or parameters with return_params
+        return max(
+            fits,
+            key=lambda res: self.loglike(
+                getattr(res, "params", res), includes_fixed=True
+            ),
+        )
+
     @property
     def k_params(self):
         k_params = (

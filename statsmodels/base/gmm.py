@@ -634,14 +634,18 @@ class GMM(Model):
         # copy, fprime is added below
         optim_args = {} if optim_args is None else dict(optim_args)
 
+        def score_cu(params, weights_method, wargs):
+            # the optimizers pass args positionally, after params
+            return self.score_cu(params, weights_method=weights_method, wargs=wargs)
+
         if optim_method == "nm":
             optimizer = optimize.fmin
         elif optim_method == "bfgs":
             optimizer = optimize.fmin_bfgs
-            optim_args["fprime"] = self.score_cu
+            optim_args["fprime"] = score_cu
         elif optim_method == "ncg":
             optimizer = optimize.fmin_ncg
-            optim_args["fprime"] = self.score_cu
+            optim_args["fprime"] = score_cu
         elif optim_method == "cg":
             optimizer = optimize.fmin_cg
         else:
@@ -653,9 +657,7 @@ class GMM(Model):
         res = optimizer(self.gmmobjective_cu, start, args=args, **kwds)
         params = res[0]
         flag = res[_OPTIM_FLAG_INDEX[optim_method]]
-        _warn_not_converged(
-            flag, params, optim_method, optim_args, self.score_cu, args
-        )
+        _warn_not_converged(flag, params, optim_method, optim_args, score_cu, args)
         return params
 
     def start_weights(self, inv=True):
@@ -1033,7 +1035,7 @@ class GMM(Model):
         return deriv.ravel()
 
     def score_cu(
-        self, params, weights_method="cov", wargs=(), epsilon=None, centered=True
+        self, params, epsilon=None, centered=True, weights_method="cov", wargs=()
     ):
         """
         Numerical derivative of the continuously updating GMM objective
@@ -1042,14 +1044,14 @@ class GMM(Model):
         ----------
         params : ndarray
             parameter values at which the derivative is evaluated
-        weights_method : str, optional
-            The method for the weight matrix, see `calc_weightmatrix`.
-        wargs : dict, optional
-            The options of `weights_method`, see `calc_weightmatrix`.
         epsilon : float, optional
             The step size of the finite differences.
         centered : bool, optional
             Whether to use central (the default) or forward differences.
+        weights_method : str, optional
+            The method for the weight matrix, see `calc_weightmatrix`.
+        wargs : dict, optional
+            The options of `weights_method`, see `calc_weightmatrix`.
 
         Returns
         -------
@@ -1060,8 +1062,7 @@ class GMM(Model):
         -----
         .. versionchanged:: 0.16.0
 
-           `weights_method` and `wargs` were added as the second and third
-           parameters.
+           `weights_method` and `wargs` were added, after `centered`.
 
         .. versionchanged:: 0.16.0
 

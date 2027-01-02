@@ -27,6 +27,7 @@ from statsmodels.stats.rates import (  # test_poisson, # cannot import functions
     power_poisson_ratio_2indep,
     tolerance_int_poisson,
 )
+from statsmodels.tools._testing import is_python_float
 from statsmodels.tools.sm_exceptions import LabelMatchingWarning
 
 methods = [
@@ -160,6 +161,35 @@ def test_confint_poisson_midp_zero_count(nobs, alpha):
     ci = confint_poisson(0, nobs, alpha=alpha, method="midp-c")
     assert_equal(ci[0], 0)
     assert_allclose(ci[1], -np.log(alpha) / nobs, rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "method, count, alpha",
+    [
+        ("midp-c", 0, 0.6),
+        ("midp-c", 0, 0.9),
+        ("waldccv", 0, 0.6),
+        ("sqrt-a", 0, 0.6),
+        ("sqrt-cent", 0, 0.6),
+        ("sqrt-centcc", 0, 0.9),
+        ("wald", 1, 0.9),
+    ],
+)
+def test_confint_poisson_upper_limit_not_negative(method, count, alpha):
+    # With alpha above 0.5 the one-sided upper limit of these methods is below
+    # 0, and it was returned. For "midp-c" and count 0 the p-value of rate 0 is
+    # 0.5 < alpha, so that no rate is left and the limit is the boundary 0.
+    low, upp = confint_poisson(
+        count, 10, method=method, alpha=alpha, alternative="larger"
+    )
+    assert_equal(low, 0)
+    assert_equal(upp, 0)
+    # each element of an array, next to one with a positive limit
+    upp = confint_poisson(
+        count, 10, method=method, alpha=[alpha, 0.05], alternative="larger"
+    )[1]
+    assert_equal(upp[0], 0)
+    assert upp[1] > 0
 
 
 @pytest.mark.parametrize("nobs", [1, 2.5, 400])
@@ -540,6 +570,21 @@ def test_confint_poisson_sequence_alpha(container, alternative):
 def test_confint_poisson_sequence_alpha_invalid(alpha):
     with pytest.raises(ValueError, match="alpha must be in the range"):
         confint_poisson([0, 2], [1.0, 2.0], method="exact-c", alpha=alpha)
+
+
+@pytest.mark.parametrize("alternative", ["larger", "smaller"])
+@pytest.mark.parametrize("alpha", [0.5, 0.6])
+@pytest.mark.parametrize("count", [5, [0, 5]])
+def test_confint_poisson_midp_one_sided_large_alpha(count, alpha, alternative):
+    # the message names the alpha of the call, not twice its value
+    msg = f"alpha must be smaller than 0.5 for a one-sided.*got {alpha}"
+    with pytest.raises(ValueError, match=msg):
+        confint_poisson(
+            count, 10.0, method="midp-c", alpha=alpha, alternative=alternative
+        )
+    # a zero count needs no root search
+    ci = confint_poisson(0, 10.0, method="midp-c", alpha=alpha, alternative=alternative)
+    assert ci[0] == 0
 
 
 cases_tolint = [
@@ -1207,14 +1252,61 @@ def test_poisson_2indep_log_methods_zero_count_raises(method, counts):
     )
     with pytest.raises(ValueError, match=match):
         smr.test_poisson_2indep(count1, 10, count2, 10, method=method)
-    # arrays are checked elementwise
-    with pytest.raises(ValueError, match=match):
-        smr.test_poisson_2indep(
-            np.array([5, count1]), 10, np.array([6, count2]), 10, method=method
-        )
     # the equivalence test uses test_poisson_2indep
     with pytest.raises(ValueError, match=match):
         smr.tost_poisson_2indep(count1, 10, count2, 10, 0.5, 2, method=method)
+
+
+def _zero_count_arrays(counts, container):
+    # two elements with positive counts around one with a zero count
+    count1, count2 = counts
+    return container([5, count1, 12]), container([6, count2, 4])
+
+
+@pytest.mark.parametrize("container", [list, np.array, pd.Series])
+@pytest.mark.parametrize("method", ["score-log", "wald-log"])
+@pytest.mark.parametrize("counts", [(0, 4), (3, 0), (0, 0)])
+def test_poisson_2indep_log_methods_zero_count_in_array(counts, method, container):
+    # only the elements with a zero count are nan, the others are the results
+    # of scalar counts
+    count1, count2 = _zero_count_arrays(counts, container)
+    scalar = [
+        smr.test_poisson_2indep(c1, 10, c2, 20, method=method)
+        for c1, c2 in ((5, 6), (12, 4))
+    ]
+    expected = np.array([scalar[0].pvalue, np.nan, scalar[1].pvalue])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        res = smr.test_poisson_2indep(count1, 10, count2, 20, method=method)
+        tost = smr.tost_poisson_2indep(count1, 10, count2, 20, 0.5, 2, method=method)
+        noneq = smr.nonequivalence_poisson_2indep(
+            count1, 10, count2, 20, 0.5, 2, method=method
+        )
+    assert_allclose(res.pvalue, expected, rtol=1e-13)
+    assert_allclose(
+        res.statistic, [scalar[0].statistic, np.nan, scalar[1].statistic], rtol=1e-13
+    )
+    for result in (tost, noneq):
+        assert_array_equal(np.isnan(result.pvalue), [False, True, False])
+        assert_array_equal(np.isnan(result.statistic), [False, True, False])
+
+
+@pytest.mark.parametrize("container", [list, np.array, pd.Series])
+@pytest.mark.parametrize("method", ["score-log", "wald-log"])
+@pytest.mark.parametrize("counts", [(0, 4), (3, 0), (0, 0)])
+def test_confint_poisson_2indep_log_methods_zero_count_in_array(
+    counts, method, container
+):
+    count1, count2 = _zero_count_arrays(counts, container)
+    scalar = [
+        confint_poisson_2indep(c1, 10, c2, 20, method=method)
+        for c1, c2 in ((5, 6), (12, 4))
+    ]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        low, upp = confint_poisson_2indep(count1, 10, count2, 20, method=method)
+    assert_allclose(low, [scalar[0][0], np.nan, scalar[1][0]], rtol=1e-13)
+    assert_allclose(upp, [scalar[0][1], np.nan, scalar[1][1]], rtol=1e-13)
 
 
 @pytest.mark.parametrize(
@@ -2270,11 +2362,6 @@ def test_confint_poisson_2indep_wald_log_zero_count_raises(count1, count2, conve
         confint_poisson_2indep(
             convert(count1), 20, convert(count2), 30, method="wald-log"
         )
-    # arrays are checked elementwise
-    with pytest.raises(ValueError, match=match):
-        confint_poisson_2indep(
-            np.array([4, count1]), 20, np.array([6, count2]), 30, method="wald-log"
-        )
 
 
 def test_confint_poisson_2indep_wald_log_closed_form():
@@ -2574,7 +2661,7 @@ def test_test_poisson_result_types(method):
     res = smr.test_poisson(10, 2, 4.0, method=method)
     assert res.nobs == 2
     assert type(res.nobs) is int
-    assert type(res.rate) is float
+    assert is_python_float(res.rate)
     assert_allclose(res.rate, 5.0, rtol=1e-14)
 
     index = pd.Index(["a", "b", "c"], name="group")
@@ -4797,3 +4884,55 @@ def test_confint_poisson_2indep_r(compare, method, ci_05, ci_10):
             60, 51477.5, 30, 54308.7, method=method, compare=compare, alpha=alpha
         )
         assert_allclose(ci, ci_r, rtol=1e-9)
+
+
+@pytest.mark.parametrize("alternative", ["two-sided", "larger", "smaller"])
+@pytest.mark.parametrize(
+    "func, rates",
+    [
+        (power_poisson_ratio_2indep, (0.5, 0.6)),
+        (power_poisson_diff_2indep, (0.6, 0.5)),
+        (power_negbin_ratio_2indep, (0.5, 0.6)),
+    ],
+)
+def test_power_2indep_nobs1_zero_deprecated(func, rates, alternative):
+    # without observations the power is alpha with method_var="alt"
+    kwds = {"alpha": 0.1, "alternative": alternative, "method_var": "alt"}
+    kwds["return_results"] = False
+    match = "nobs1 of 0 with method_var"
+    with pytest.warns(FutureWarning, match=match):
+        assert_allclose(func(*rates, 0, **kwds), 0.1, rtol=1e-12)
+    with pytest.warns(FutureWarning, match=match):
+        power = func(*rates, np.array([0, 50]), **kwds)
+    assert_allclose(power, [0.1, func(*rates, 50, **kwds)], rtol=1e-12)
+    # the other variances do not give alpha, and a power can be nan
+    others = ["score"]
+    if func is power_negbin_ratio_2indep:
+        others.append("ftotal")
+    for method_var in others:
+        kwds["method_var"] = method_var
+        for nobs1 in [0, np.array([0, 50])]:
+            with pytest.raises(ValueError, match="nobs1 must be positive"):
+                func(*rates, nobs1, **kwds)
+    kwds["method_var"] = "alt"
+    with (
+        np.errstate(invalid="ignore"),
+        pytest.raises(ValueError, match="nobs1 must be positive"),
+    ):
+        func(np.inf, 0.3, 0, **kwds)
+
+
+@pytest.mark.parametrize("method_var", ["Score", "SCORE"])
+def test_power_poisson_diff_method_var_case_deprecated(method_var):
+    args = (0.6, 0.5, 100)
+    with pytest.warns(FutureWarning, match="It is used as 'score'"):
+        power = power_poisson_diff_2indep(
+            *args, method_var=method_var, return_results=False
+        )
+    expected = power_poisson_diff_2indep(
+        *args, method_var="score", return_results=False
+    )
+    assert_equal(power, expected)
+    # "Alt" was used as "score", not as "alt"
+    with pytest.raises(ValueError, match="method_var must be one of"):
+        power_poisson_diff_2indep(*args, method_var="Alt")

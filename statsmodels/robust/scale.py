@@ -114,6 +114,11 @@ def iqr(a, c=GAUSSIAN_IQR, axis=0):
         The default is 0. Can also be None, which uses the flattened array, or
         a tuple of ints, which uses all of these axes.
 
+        .. deprecated:: 0.16.0
+
+           A bool axis warns and is used as 0 or 1. It will raise a
+           ``TypeError`` in statsmodels 0.18.
+
     Returns
     -------
     float or ndarray
@@ -139,10 +144,11 @@ def iqr(a, c=GAUSSIAN_IQR, axis=0):
     c = float_like(c, "c")
     if axis is not None:
         if is_int_like(axis, strict=True):
-            axis = int_like(axis, "axis", strict=True)
+            axis = int_like(axis, "axis", strict=True, bool_deprecated=True)
         else:
             axis = tuple(
-                int_like(ax, "axis", strict=True) for ax in np.atleast_1d(axis)
+                int_like(ax, "axis", strict=True, bool_deprecated=True)
+                for ax in np.atleast_1d(axis)
             )
 
     if a.ndim == 0:

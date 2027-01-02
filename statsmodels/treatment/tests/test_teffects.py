@@ -11,6 +11,7 @@ from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
 
+from statsmodels._options import option_context
 from statsmodels.discrete.discrete_model import Logit, Probit
 from statsmodels.regression.linear_model import OLS
 from statsmodels.treatment.treatment_effects import (
@@ -57,6 +58,7 @@ class TestTEffects:
         tind = np.asarray(dta_cat["mbsmoke_"])
         cls.teff = TreatmentEffect(mod, tind, results_select=res_probit)
 
+    @option_context("future.pandas_predict", True)
     def test_aux(self):
         prob = res_probit.predict()
         assert prob.shape == (4642,)
@@ -155,6 +157,7 @@ class TestTEffects:
 
     @pytest.mark.parametrize("meth", ["aipw", "aipw_wls"])
     @pytest.mark.parametrize("effect_group", [1, 0])
+    @option_context("future.pandas_predict", True)
     def test_aipw_effect_group(self, meth, effect_group):
         # no Stata reference values, check against direct computation
         teff = self.teff
@@ -295,6 +298,7 @@ def test_aipw_effect_group_doubleml(meth, effect_group):
 
 
 @pytest.mark.parametrize("meth", ["ipw", "ra", "aipw", "aipw_wls", "ipw_ra"])
+@option_context("future.pandas_predict", True)
 def test_effect_untreated_swapped_groups(meth):
     # Stata has no reference values for the effects on the untreated.
     # Swapping treated and controls turns them into the effects on the
@@ -549,6 +553,7 @@ def test_select_params_not_six(meth):
 
 @pytest.mark.parametrize("meth", ["ipw", "aipw", "aipw_wls", "ipw_ra"])
 @pytest.mark.parametrize("effect_group", ["all", 1, 0])
+@option_context("future.pandas_predict", True)
 def test_ps_bounds_gmm(meth, effect_group):
     # The moment conditions of the GMM have to clip the propensity score at
     # the same bounds as the point estimates. The estimates solve the exactly
@@ -595,18 +600,19 @@ def test_treatment_array_like(kind, meth):
                     rtol=1e-13)
 
 
-@pytest.mark.parametrize("coding", ["one_two", "minus_one_one", "missing"])
+@pytest.mark.parametrize("coding", ["one_two", "one_zero_two", "missing"])
 def test_treatment_not_binary(coding):
     # Only a 0/1 (or boolean) treatment is valid. A treatment coded 1 for the
     # treated and 2 for the controls was accepted, and ipw, aipw and aipw_wls
-    # used the codes in their weights and gave wrong estimates; -1/1 likewise.
+    # used the codes in their weights and gave wrong estimates.
     formula_outcome = "bweight ~ prenatal1_ + mmarried_ + mage + fbaby_"
     mod = OLS.from_formula(formula_outcome, dta_cat)
     tind = np.asarray(dta_cat["mbsmoke_"], dtype=float)
     if coding == "one_two":
         treatment = np.where(tind == 1, 1.0, 2.0)
-    elif coding == "minus_one_one":
-        treatment = 2 * tind - 1
+    elif coding == "one_zero_two":
+        treatment = tind.copy()
+        treatment[10] = 2
     else:
         treatment = tind.copy()
         treatment[10] = np.nan
@@ -614,6 +620,36 @@ def test_treatment_not_binary(coding):
         TreatmentEffect(mod, treatment, results_select=res_probit)
     with pytest.raises(ValueError, match="treatment must be coded 1"):
         TreatmentEffect(mod, treatment)
+
+
+def test_treatment_minus_one_one_deprecated():
+    # 1 is the larger code, so that it is the treated group. ra for all
+    # observations and ipw_ra only use which observations are treated.
+    formula_outcome = "bweight ~ prenatal1_ + mmarried_ + mage + fbaby_"
+    mod = OLS.from_formula(formula_outcome, dta_cat)
+    tind = np.asarray(dta_cat["mbsmoke_"])
+    with pytest.warns(FutureWarning, match="A treatment coded -1 and 1") as rec:
+        teff = TreatmentEffect(mod, 2 * tind - 1, results_select=res_probit)
+    assert rec[0].filename == __file__
+    ref = TreatmentEffect(mod, tind, results_select=res_probit)
+
+    assert_allclose(teff.ra(return_results=False),
+                    ref.ra(return_results=False), rtol=1e-13)
+    assert_allclose(teff.ra().results_gmm.bse, ref.ra().results_gmm.bse,
+                    rtol=1e-13)
+    for effect_group in ["all", 1, 0]:
+        assert_allclose(
+            teff.ipw_ra(effect_group=effect_group, return_results=False),
+            ref.ipw_ra(effect_group=effect_group, return_results=False),
+            rtol=1e-13)
+
+    # estimators that used the codes, and were wrong
+    for meth in [teff.ipw, teff.aipw, teff.aipw_wls]:
+        with pytest.raises(ValueError, match="treatment must be coded 1"):
+            meth(return_results=False)
+    for effect_group in [1, "treated", 0, "control"]:
+        with pytest.raises(ValueError, match="treatment must be coded 1"):
+            teff.ra(effect_group=effect_group, return_results=False)
 
 
 @pytest.mark.parametrize(

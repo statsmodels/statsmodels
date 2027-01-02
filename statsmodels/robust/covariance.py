@@ -29,7 +29,7 @@ from typing import NamedTuple
 import warnings
 
 import numpy as np
-from scipy import linalg, stats
+from scipy import linalg, sparse, stats
 from scipy.linalg.lapack import get_lapack_funcs
 
 import statsmodels.robust.norms as rnorms
@@ -380,6 +380,11 @@ def mahalanobis(data, cov=None, cov_inv=None, sqrt=False):
     cov_inv : array_like, optional
         Inverse covariance matrix used in computing distance.
         One of cov and cov_inv needs to be provided.
+
+        .. deprecated:: 0.16.0
+
+           A SciPy sparse `cov_inv` warns and is converted to a dense array.
+           It will raise a ``ValueError`` in statsmodels 0.18.
     sqrt : bool, optional
         If False, then the squared distance is returned.
         If True, then the square root is returned.
@@ -409,6 +414,15 @@ def mahalanobis(data, cov=None, cov_inv=None, sqrt=False):
     # another option would be to allow also cov^{-0.5) as keyword
     x = array_like(data, "data", dtype=np.floating, mindim=0)
     if cov_inv is not None:
+        if sparse.issparse(cov_inv):
+            warnings.warn(
+                "A sparse cov_inv is deprecated and will raise a ValueError in "
+                "statsmodels 0.18. It is converted to a dense array. Pass "
+                "cov_inv.toarray() instead.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            cov_inv = cov_inv.toarray()
         cov_inv = array_like(cov_inv, "cov_inv", dtype=np.floating, mindim=0)
         # einsum might be a bit faster
         d = (x * cov_inv.dot(x.T).T).sum(1)
@@ -786,6 +800,13 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
         ``k_vars / (x_i' shape^{-1} x_i)`` are not defined for an
         observation at the origin, the assumed center of the data.
 
+        .. deprecated:: 0.16.0
+
+           With ``maxiter=0``, which does not use the weights, rows of zeros
+           warn and the normalized starting matrix is returned, except for
+           ``normalize="normal"`` or ``"weights"``. This will raise a
+           ``ValueError`` in statsmodels 0.18.
+
     Notes
     -----
     .. versionchanged:: 0.16.0
@@ -835,7 +856,7 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
             options=("trace", "det", "normal", "weights"),
             lower=False,
         )
-    maxiter = int_like(maxiter, "maxiter")
+    maxiter = int_like(maxiter, "maxiter", bool_deprecated=True)
     if maxiter < 0:
         warnings.warn(
             f"maxiter must be non-negative, got {maxiter}. A negative maxiter "
@@ -847,11 +868,28 @@ def cov_tyler(data, start_cov=None, normalize=False, maxiter=100, eps=1e-13):
     eps = float_like(eps, "eps")
     zero_rows = np.flatnonzero(~np.any(x, axis=1))
     if zero_rows.size > 0:
-        raise ValueError(
-            f"data has {zero_rows.size} row(s) of zeros, the first at index "
-            f"{zero_rows[0]}. Tyler's weights are not defined for an "
-            "observation at the origin, the assumed center of the data."
-        )
+        # without iterations the weights are not used, unless the
+        # normalization needs the distances; a start from the data is
+        # singular if the mad of a variable is zero
+        if (
+            maxiter <= 0
+            and normalize not in ("normal", "weights")
+            and (start_cov is not None or np.all(mad(x, center=0) > 0))
+        ):
+            warnings.warn(
+                "Rows of zeros in data with maxiter=0 are deprecated and will "
+                "raise a ValueError in statsmodels 0.18. The normalized "
+                "starting matrix is returned, which does not use Tyler's "
+                "weights. Remove the rows of zeros from data.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+        else:
+            raise ValueError(
+                f"data has {zero_rows.size} row(s) of zeros, the first at index "
+                f"{zero_rows[0]}. Tyler's weights are not defined for an "
+                "observation at the origin, the assumed center of the data."
+            )
     # kn = k_vars * 1. / nobs
     if start_cov is not None:
         # a copy, the normalizations below work in place
@@ -954,6 +992,11 @@ def cov_tyler_regularized(
         Shrinkage for the scatter estimate. If it is zero, then no shrinkage
         is performed. If it is None, then the shrinkage factor will be
         determined by a plugin estimator.
+
+        .. deprecated:: 0.16.0
+
+           A bool warns and is used as 0 or 1. It will raise a ``TypeError``
+           in statsmodels 0.18.
     maxiter : int, optional
         Maximum number of iterations to find the solution.
     eps : float, optional
@@ -996,7 +1039,7 @@ def cov_tyler_regularized(
         start_cov, "start_cov", optional=True, shape=(k_vars, k_vars)
     )
     shrinkage_factor = float_like(shrinkage_factor, "shrinkage_factor", optional=True)
-    maxiter = int_like(maxiter, "maxiter")
+    maxiter = int_like(maxiter, "maxiter", bool_deprecated=True)
     eps = float_like(eps, "eps")
     kn = k_vars * 1.0 / nobs
 
@@ -2056,6 +2099,12 @@ class CovM:
         start_mean : array_like, optional
             Starting value for mean, center, 1-D with length k_vars.
             If None, then median is used.
+
+            .. deprecated:: 0.16.0
+
+               With more than one variable, a finite real scalar, used for
+               every variable, or a single row of shape (1, k_vars) warns. It
+               will raise a ``ValueError`` in statsmodels 0.18.
         start_shape : array_like, optional
             Starting value of shape matrix, i.e., scatter matrix normalized
             to det(scatter) = 1, 2-D with shape (k_vars, k_vars).
@@ -2114,6 +2163,23 @@ class CovM:
            other errors.
         """
         k_vars = self.k_vars
+        mean = np.asarray(start_mean)
+        # statsmodels 0.15 broadcast a scalar or one row with the data, which
+        # are already valid for one variable
+        if (
+            k_vars > 1
+            and mean.shape in ((), (1, k_vars))
+            and mean.dtype.kind in "biuf"
+            and np.isfinite(mean).all()
+        ):
+            warnings.warn(
+                f"start_mean with shape {mean.shape} is deprecated and will "
+                "raise a ValueError in statsmodels 0.18. It is broadcast to one "
+                f"value for each variable. Pass a 1-d array with {k_vars} values.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            start_mean = np.broadcast_to(mean, (1, k_vars))[0]
         start_mean = array_like(
             start_mean, "start_mean", optional=True, ndim=1, shape=(k_vars,)
         )
@@ -2125,7 +2191,8 @@ class CovM:
             shape=(k_vars, k_vars),
         )
         start_scale = float_like(start_scale, "start_scale", optional=True)
-        maxiter = int_like(maxiter, "maxiter")
+        # only True worked in statsmodels 0.15, False and np.bool_ raised
+        maxiter = int_like(maxiter, "maxiter", bool_deprecated=maxiter is True)
         update_scale = bool_like(update_scale, "update_scale")
         if maxiter < 0:
             raise ValueError(f"maxiter must be non-negative, got {maxiter}")
@@ -2625,6 +2692,20 @@ def _tuning_s_biweight(k_vars, breakdown_point):
         ) from exc
 
 
+def _default_breakdown_point(breakdown_point):
+    # statsmodels 0.15 ignored the argument, so that None gave the default
+    if breakdown_point is None:
+        warnings.warn(
+            "breakdown_point=None is deprecated and will raise a TypeError in "
+            "statsmodels 0.18. The default, 0.5, is used. Omit breakdown_point "
+            "or pass 0.5.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return 0.5
+    return breakdown_point
+
+
 class CovDetS:
     """
     S-estimator for mean and covariance with deterministic starts
@@ -2649,6 +2730,11 @@ class CovDetS:
         (0, 0.5]. The tuning parameter of the norm is chosen such that the
         expected rho under the multivariate normal model equals
         ``breakdown_point`` times the maximum of rho.
+
+        .. deprecated:: 0.16.0
+
+           None warns and gives the default, 0.5. It will raise a
+           ``TypeError`` in statsmodels 0.18.
 
     Raises
     ------
@@ -2690,6 +2776,7 @@ class CovDetS:
         self.nobs, k_vars = self.data.shape
         self.k_vars = k_vars
 
+        breakdown_point = _default_breakdown_point(breakdown_point)
         # self.scale_bias = scale_bias
         if norm is None:
             norm = rnorms.TukeyBiweight()
@@ -2914,6 +3001,11 @@ class CovDetMM:
         (0, 0.5]. The tuning parameter of the norm of the first stage is
         chosen such that the expected rho under the multivariate normal model
         equals ``breakdown_point`` times the maximum of rho.
+
+        .. deprecated:: 0.16.0
+
+           None warns and gives the default, 0.5. It will raise a
+           ``TypeError`` in statsmodels 0.18.
     efficiency : float, optional
         Asymptotic efficiency of second stage M estimator.
 
@@ -2967,6 +3059,7 @@ class CovDetMM:
         self.data = array_like(data, "data", dtype=np.floating, allow_complex=False)
         self.nobs, k_vars = self.data.shape
         self.k_vars = k_vars
+        breakdown_point = _default_breakdown_point(breakdown_point)
         self.breakdown_point = breakdown_point
         # fail early, the first stage is only created in fit
         _tuning_s_biweight(k_vars, breakdown_point)

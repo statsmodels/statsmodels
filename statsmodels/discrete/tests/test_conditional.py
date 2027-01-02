@@ -2055,7 +2055,7 @@ def test_t_test(model_class):
         assert_allclose(test.statistic, res.tvalues)
         assert_allclose(test.pvalue, res.pvalues)
         assert_allclose(test.conf_int(), res.conf_int())
-    test = res.t_test("x1 = x2")
+    test = res.t_test("x1 = x2", future_shape=True)
     wald = res.wald_test("x1 = x2", scalar=True)
     assert_allclose(test.statistic**2, wald.statistic)
     assert_allclose(test.pvalue, wald.pvalue)
@@ -2104,18 +2104,19 @@ def test_conditional_mnlogit_inference_logit(k_exog):
     # these raised for all hypotheses
     r_matrix = np.eye(2 * k_exog)[:2]
     for hypothesis in (r_matrix, r_matrix[:1] - r_matrix[1:]):
-        tt = res.t_test(hypothesis)
-        tt_logit = res_logit.t_test(hypothesis)
+        tt = res.t_test(hypothesis, future_shape=True)
+        tt_logit = res_logit.t_test(hypothesis, future_shape=True)
         for name in ("effect", "sd", "tvalue", "pvalue"):
             assert_allclose(getattr(tt, name), getattr(tt_logit, name), **tol)
         for use_f in (False, True):
             wt = res.wald_test(hypothesis, use_f=use_f)
             wt_logit = res_logit.wald_test(hypothesis, use_f=use_f)
             assert_allclose(wt.statistic, wt_logit.statistic, **tol)
-    by_name = res.t_test("y2_x1 = y1_x1")
+    by_name = res.t_test("y2_x1 = y1_x1", future_shape=True)
     contrast = np.zeros(2 * k_exog)
     contrast[[0, k_exog]] = -1, 1
-    assert_allclose(by_name.tvalue, res.t_test(contrast).tvalue, rtol=1e-12)
+    by_array = res.t_test(contrast, future_shape=True)
+    assert_allclose(by_name.tvalue, by_array.tvalue, rtol=1e-12)
 
 
 def test_conditional_mnlogit_labels():
@@ -2135,7 +2136,7 @@ def test_conditional_mnlogit_labels():
     assert list(conf_int.columns) == ["lower", "upper"]
     assert_allclose(conf_int, res_logit.conf_int(), rtol=1e-5, atol=1e-8)
     assert list(res.fittedvalues.columns) == [1, 2]
-    effect = res.t_test("y2_a = 0").effect
+    effect = res.t_test("y2_a = 0", future_shape=True).effect
     assert_allclose(effect, res.params.loc["a"].iloc[1], rtol=1e-12)
 
 
@@ -2285,3 +2286,50 @@ def test_conditional_elastic_net_r(r_conditional, name, l1_wt):
     # the lasso sets the last coefficient to zero, the elastic net does not
     assert_allclose(params == 0, [False, False, l1_wt == 1])
     assert_allclose(params, expected, rtol=1e-6)
+
+
+@pytest.mark.parametrize("cov_type", [None, "NonRobust", "NONROBUST"])
+@pytest.mark.parametrize(
+    "model_class", [ConditionalLogit, ConditionalPoisson, ConditionalMNLogit]
+)
+def test_conditional_cov_type_nonrobust_spellings_deprecated(model_class, cov_type):
+    rng = np.random.default_rng(6843)
+    groups = np.repeat(np.arange(40), 3)
+    exog = rng.standard_normal((120, 2))
+    kwds = {}
+    if model_class is ConditionalMNLogit:
+        endog = rng.integers(0, 3, 120)
+        # the default starting values are random
+        kwds["start_params"] = np.zeros(4)
+    else:
+        endog = rng.integers(0, 2, 120)
+    model = model_class(endog, exog, groups=groups)
+    expected = model.fit(**kwds)
+    with pytest.warns(FutureWarning, match="cov_type=.* is deprecated"):
+        res = model.fit(cov_type=cov_type, **kwds)
+    assert_allclose(res.params, expected.params, rtol=1e-10)
+    assert_allclose(res.bse, expected.bse, rtol=1e-10)
+
+
+def _logit_model(**kwds):
+    rng = np.random.default_rng(6843)
+    groups = np.repeat(np.arange(30), 4)
+    exog = rng.standard_normal((120, 2))
+    endog = rng.integers(0, 2, 120)
+    return ConditionalLogit(endog, exog, groups=groups, **kwds)
+
+
+def test_conditional_logit_loglike_columns_deprecated():
+    model = _logit_model()
+    params = np.array([[0.1, 0.5, -1.0], [0.2, 0.5, 0.3]])
+    expected = [model.loglike(col) for col in params.T]
+    with pytest.warns(FutureWarning, match="one vector in each column"):
+        llf = model.loglike(params)
+    assert_allclose(llf, expected, rtol=1e-12)
+
+
+def test_conditional_logit_loglike_columns_offset_raises():
+    # 0.15.0 added the offset to the columns of the linear predictor
+    model = _logit_model(offset=np.linspace(-1, 1, 120))
+    with pytest.raises(ValueError, match="params is required to have ndim 1"):
+        model.loglike(np.array([[0.1, 0.5], [0.2, 0.5]]))

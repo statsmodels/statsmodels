@@ -1,0 +1,4 @@
+- A set, a dict or the keys or values of a dict as ``regressor_order`` or
+  ``fixed_effects`` of ``summary_col`` are deprecated. They give a
+  ``FutureWarning`` and will raise a ``TypeError`` in statsmodels 0.18. Pass a
+  list. :pr:`12889`

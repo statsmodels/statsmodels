@@ -41,6 +41,7 @@ from scipy import optimize, stats
 from scipy.linalg import cho_solve, cholesky, toeplitz
 from scipy.linalg.lapack import get_lapack_funcs
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.elastic_net import _match_alpha
 import statsmodels.base.model as base
 import statsmodels.base.wrapper as wrap
@@ -1017,12 +1018,15 @@ class RegressionModel(base.LikelihoodModel):
         if weights is not None:
             weights = np.asarray(weights, dtype=float)
             if weights.ndim > 1 or (
-                weights.ndim == 1 and weights.shape != np.shape(fit)
+                weights.ndim == 1 and weights.shape != np.shape(fit)[:1]
             ):
                 raise ValueError(
                     "weights must be a scalar or have one element for each "
                     "row of exog"
                 )
+            if weights.ndim == 1:
+                # one column of predicted values for each column of params
+                weights = weights.reshape((-1,) + (1,) * (np.ndim(fit) - 1))
             var = scale / weights
         if dist_class is None:
             from scipy.stats.distributions import norm
@@ -1477,7 +1481,7 @@ class WLS(RegressionModel):
     array([2.91666667, 0.0952381 ])
     >>> results.tvalues
     array([2.0652652 , 0.35684428])
-    >>> print(results.t_test([1, 0]))
+    >>> print(results.t_test([1, 0], future_shape=True))
                                  Test for Constraints
     ==============================================================================
                      coef    std err          t      P>|t|      [0.025      0.975]
@@ -1741,7 +1745,7 @@ class OLS(WLS):
     education    6.892802
     dtype: float64
 
-    >>> print(results.t_test([1, 0]))
+    >>> print(results.t_test([1, 0], future_shape=True))
                                  Test for Constraints
     ==============================================================================
                      coef    std err          t      P>|t|      [0.025      0.975]
@@ -2209,6 +2213,13 @@ class GLSAR(GLS):
            array of bools) raises a ``TypeError``: ``True`` was an order of 1.
            A negative order raises a ``ValueError``; before, NumPy's
            "negative dimensions" error was raised.
+
+        .. deprecated:: 0.16.0
+
+           ``True`` and ``False`` give a ``FutureWarning`` and are the orders
+           1 and 0, and a negative 0-d integer array gives a ``FutureWarning``
+           and is a coefficient. They will raise a ``TypeError`` and a
+           ``ValueError`` in statsmodels 0.18. A NumPy bool raises.
     {base._missing_param_doc + base._extra_param_doc}
 
     Notes
@@ -2264,7 +2275,7 @@ class GLSAR(GLS):
     array([-0.66661205,  1.60850853])
     >>> results.tvalues
     array([-2.10304127, 21.8047269 ])
-    >>> print(results.t_test([1, 0]))
+    >>> print(results.t_test([1, 0], future_shape=True))
                                  Test for Constraints
     ==============================================================================
                      coef    std err          t      P>|t|      [0.025      0.975]
@@ -2286,6 +2297,29 @@ class GLSAR(GLS):
         self, endog, exog=None, rho=1, missing="none", hasconst=None, **kwargs
     ):
         # this looks strange, interpreting rho as order if it is int
+        if isinstance(rho, bool):
+            warnings.warn(
+                "A bool rho is deprecated and will raise a TypeError in "
+                f"statsmodels 0.18. It is the AR order {int(rho)}. Pass the order "
+                "as an int instead.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            rho = int(rho)
+        elif (
+            isinstance(rho, np.ndarray)
+            and rho.ndim == 0
+            and rho.dtype.kind == "i"
+            and rho < 0
+        ):
+            warnings.warn(
+                "A negative 0-d integer array as rho is deprecated and will raise "
+                "a ValueError in statsmodels 0.18. It is used as the AR "
+                "coefficient. Pass a float instead.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            rho = float(rho)
         if np.asarray(rho).dtype.kind == "b":
             raise TypeError(
                 "rho must be an int (the AR order) or the AR coefficients, not a bool"
@@ -2609,7 +2643,7 @@ def yule_walker(x, order=1, method="adjusted", df=None, inv=False, demean=True, 
 
     # TODO: Require??
     x = array_like(x, "x").copy()  # demeaned in place below
-    order = int_like(order, "order", optional=False)
+    order = int_like(order, "order", optional=False, bool_deprecated=True)
     if order < 0:
         # a negative order used to leak a bare IndexError from the
         # autocovariance loop; order 0 stays valid — it yields empty AR
@@ -2689,11 +2723,11 @@ def burg(endog, order=1, demean=True):
 
         .. deprecated:: 0.16.0
 
-           A non-integral float (such as ``2.5``), a str (such as ``"2"``)
-           or a bool order emits a ``FutureWarning`` and is truncated by
-           ``int`` as before. It will raise a ``TypeError`` after statsmodels
-           0.18 is released. An integral float such as ``2.0`` is still
-           accepted.
+           A non-integral float (such as ``2.5``), a str or bytes (such as
+           ``"2"``) or a bool order emits a ``FutureWarning`` and is truncated
+           by ``int`` as before. It will raise a ``TypeError`` after
+           statsmodels 0.18 is released. An integral float such as ``2.0`` is
+           still accepted.
     demean : bool, optional
         Flag indicating to subtract the mean from endog before estimation.
 
@@ -2737,7 +2771,7 @@ def burg(endog, order=1, demean=True):
     endog = np.squeeze(np.asarray(endog))
     if endog.ndim != 1:
         raise ValueError("endog must be 1-d or squeezable to 1-d.")
-    if isinstance(order, str):
+    if isinstance(order, (str, bytes)):
         try:
             int_order = int(order)
         except ValueError:
@@ -2753,7 +2787,7 @@ def burg(endog, order=1, demean=True):
     if int_order is not None:
         warnings.warn(
             f"order must be an integer, got {order!r}, which is converted to "
-            f"{int_order} for now. A non-integral float, str or bool order "
+            f"{int_order} for now. A non-integral float, str, bytes or bool order "
             "will raise a TypeError after statsmodels 0.18 is released.",
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
@@ -2827,6 +2861,10 @@ def _constant_endog(model):
     Observations with a weight of 0 do not enter the fit and are left out.
     """
     endog = model.endog
+    if endog is None:
+        # Removed by remove_data, which keeps the sums of squares that are
+        # stored, such as those of rolling regressions
+        return False
     weights = getattr(model, "weights", None)
     if weights is not None:
         endog = endog[weights != 0]
@@ -4284,7 +4322,7 @@ class RegressionResults(base.LikelihoodModelResults):
             # HCx raises if any kwargs
             _warn_unknown_cov_kwds(kwargs, (*_ROBUST_COV_KWDS, "scale"))
         kwargs = _match_cov_kwds_rows(self.model, kwargs)
-        kwargs = _drop_missing_rows_cov_kwds(self.model, kwargs)
+        kwargs = _drop_missing_rows_cov_kwds(self.model, kwargs, cov_type)
         if "kernel" in kwargs:
             kwargs["weights_func"] = kwargs.pop("kernel")
         if "weights_func" in kwargs and not callable(kwargs["weights_func"]):
@@ -5538,3 +5576,13 @@ class RegressionResultsWrapper(wrap.ResultsWrapper):
 
 
 wrap.populate_wrapper(RegressionResultsWrapper, RegressionResults)
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "ValueWarning": "statsmodels.tools.sm_exceptions:ValueWarning",
+        "pinv_extended": "statsmodels.tools.tools:pinv_extended",
+    },
+)

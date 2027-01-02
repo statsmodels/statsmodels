@@ -1,0 +1,4 @@
+- ``interaction_plot`` has a new argument ``error_func``, which draws an error
+  bar for each cell. It gets the response values of one cell and returns the
+  half-length of the bar, for example ``scipy.stats.sem``. :issue:`788`,
+  :pr:`12895`

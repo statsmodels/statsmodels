@@ -22,6 +22,7 @@ import warnings
 
 import numpy as np
 
+from statsmodels._options import get_option
 from statsmodels.base import model
 from statsmodels.base.covtype import _drop_missing_rows_cov_kwds
 from statsmodels.base.data import PandasData
@@ -98,6 +99,16 @@ _predict_docstring = """
     Types `surv` and `cumhaz` require estimation of the cumulative
     hazard function.
 %(results_notes_doc)s
+    .. deprecated:: 0.16.0
+
+       The following give a ``FutureWarning`` and will raise a ``ValueError``
+       in statsmodels 0.18: a 2-d `params` with one parameter vector in each
+       column, for pred_type 'lhr' or 'hr' without an offset; a `cov_params`
+       with more than 2 dimensions, which is not used unless pred_type is
+       'lhr'; an `endog` or `strata` with more than one column for pred_type
+       'lhr' or 'hr', which does not use them; and a `strata` with one row
+       and one column for each observation.
+
     .. versionchanged:: 0.16.0
 
        `endog`, `strata` and `offset` are used by position. Before, with
@@ -131,15 +142,38 @@ _predict_pred_only_docstring = """
 _predict_labels_docstring = """
     .. versionchanged:: 0.16.0
 
-       With pandas data and no `exog`, `predicted_values` and
-       `standard_errors` are Series with the row labels of the data. They
-       were arrays. Use ``iloc`` to select by position.
+       The option ``future.pandas_predict`` was added. With it, and in
+       statsmodels 0.18, `predicted_values` and `standard_errors` are Series
+       with the row labels of the data if the model has pandas data and no
+       `exog` is given. Without it they are arrays, as before, with a
+       ``FutureWarning``.
 """
 
 _predict_transform_docstring = """
     transform : bool, optional
         If the model was fit via a formula, whether to pass `exog`
         through the formula before forming the prediction."""
+
+
+def _warn_predict_form(what, used, instead):
+    """
+    Warn for a form of an argument of PHReg.predict that is deprecated
+
+    Parameters
+    ----------
+    what : str
+        The deprecated form.
+    used : str
+        What is done with it for now.
+    instead : str
+        What to pass instead.
+    """
+    warnings.warn(
+        f"{what} is deprecated and will raise a ValueError in statsmodels "
+        f"0.18. {used}. {instead}.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
 
 
 def _tie_terms(xp0, xp1, xp0d, xp1d, ndeath, wdeath, efron):
@@ -435,6 +469,12 @@ def _exact_terms(linpred, exog, ndeath, order):
 
 
 class PHSurvivalTime:
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if "weights_s" not in state:
+            # pickled by statsmodels 0.15, which had no case weights
+            self.weights_s = [np.ones(len(time)) for time in self.time_s]
 
     def __init__(
         self, time, status, exog, strata=None, entry=None, offset=None, weights=None
@@ -747,6 +787,8 @@ class PHReg(model.LikelihoodModel):
 
     # inputs with one row for each observation, see Model._row_inputs
     _row_inputs = ("status", "entry", "strata", "offset", "weights")
+    # the value for models pickled by statsmodels 0.15, which lack it
+    weights = None
 
     def __init__(
         self,
@@ -2168,11 +2210,64 @@ class PHReg(model.LikelihoodModel):
         pred_type = string_like(
             pred_type, "pred_type", options=("lhr", "hr", "surv", "cumhaz")
         )
-        params = array_like(params, "params", ndim=1)
+        # Forms that gave a right result before 0.16.0 are deprecated. Several
+        # parameter vectors are the columns of params. With an offset they
+        # gave wrong results, and so raise.
+        params_ndim = 1
+        if (
+            pred_type in ("lhr", "hr")
+            and np.ndim(params) == 2
+            and np.shape(params)[1] > 1
+            and offset is None
+            and (exog is not None or self.offset is None)
+        ):
+            _warn_predict_form(
+                "A 2-d params",
+                "Each column is used as one parameter vector",
+                "Predict with one parameter vector at a time",
+            )
+            params_ndim = 2
+        params = array_like(params, "params", ndim=params_ndim)
+        if (
+            pred_type != "lhr"
+            and np.ndim(cov_params) > 2
+            and any(size != 1 for size in np.shape(cov_params)[2:])
+        ):
+            _warn_predict_form(
+                "cov_params with more than 2 dimensions",
+                "It is not used",
+                "cov_params is only used if pred_type is 'lhr'",
+            )
+            cov_params = None
         cov_params = array_like(cov_params, "cov_params", ndim=2, optional=True)
         pred_only = bool_like(pred_only, "pred_only")
         # pandas inputs are used by position, not by their index
+        if pred_type in ("lhr", "hr") and any(s > 1 for s in np.shape(endog)[1:]):
+            _warn_predict_form(
+                "An endog with more than one column",
+                "It is not used",
+                "endog is only used if pred_type is 'surv' or 'cumhaz'",
+            )
+            endog = None
         endog = array_like(endog, "endog", ndim=1, optional=True)
+        if any(size > 1 for size in np.shape(strata)[1:]):
+            if pred_type in ("lhr", "hr"):
+                _warn_predict_form(
+                    "A strata with more than one column",
+                    "It is not used",
+                    "strata is only used if pred_type is 'surv' or 'cumhaz'",
+                )
+                strata = None
+            elif np.shape(strata) == (
+                1,
+                len(self.exog if exog is None else exog),
+            ) and (endog is None or len(endog) == np.shape(strata)[1]):
+                _warn_predict_form(
+                    "A strata with one row and several columns",
+                    "It is used as a 1-d array",
+                    "Pass a 1-d strata",
+                )
+                strata = np.ravel(strata)
         strata = array_like(strata, "strata", dtype=None, ndim=1, optional=True)
         offset = array_like(offset, "offset", ndim=1, optional=True)
         exog = array_like(exog, "exog", optional=True)
@@ -2498,8 +2593,21 @@ class PHRegResults(base.LikelihoodModelResults):
         if exog is None:
             # the predictions for the data of the model have its row labels
             label = self.model.data.attach_in_sample
-            predicted.predicted_values = label(predicted.predicted_values)
-            predicted.standard_errors = label(predicted.standard_errors)
+            values = label(predicted.predicted_values)
+            if get_option("future.pandas_predict"):
+                predicted.predicted_values = values
+                predicted.standard_errors = label(predicted.standard_errors)
+            elif values is not predicted.predicted_values:
+                warnings.warn(
+                    "predict without exog returns arrays for a model with "
+                    "pandas data. In statsmodels 0.18, predicted_values and "
+                    "standard_errors will be Series with the index of the "
+                    "data. Set the option future.pandas_predict to True, for "
+                    'example with statsmodels.set_option("future.pandas_predict"'
+                    ", True), to get that now.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
         return predicted
 
     def _group_stats(self, groups):
@@ -2621,6 +2729,12 @@ class PHRegResults(base.LikelihoodModelResults):
         case weights, the cumulative hazard uses the weighted risk sets, the
         residuals are not multiplied by the case weights, and their sum
         weighted by the case weights is 0.
+
+        .. versionchanged:: 0.16.0
+
+           The cumulative hazard of an observation includes the increment at
+           its own time and accounts for delayed entry. The residuals of a
+           stratum did not add up to 0 before.
         """
         return self.model._martingale_residuals(self.params)
 

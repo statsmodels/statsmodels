@@ -463,6 +463,28 @@ def test_anova_lm_robust_false_type1(robust, typ):
     np.testing.assert_allclose(table["Pr(>F)"].values, [np.nan, 0.5567479], rtol=1e-6)
 
 
+@pytest.mark.parametrize("robust", ["nonrobust", "NonRobust"])
+def test_anova_lm_robust_nonrobust_type1(robust):
+    # the non-robust table is what "nonrobust" asks for
+    small = ols("np.log(Days+1) ~ C(Duration) + C(Weight)", kidney_table).fit()
+    large = ols("np.log(Days+1) ~ C(Duration) * C(Weight)", kidney_table).fit()
+    match = "will raise a ValueError in statsmodels 0.18"
+    with pytest.warns(FutureWarning, match=match) as record:
+        table = anova_lm(large, robust=robust)
+    assert record[0].filename == __file__
+    pd.testing.assert_frame_equal(table, anova_lm(large))
+    with pytest.warns(FutureWarning, match=match):
+        table = anova_lm(small, large, robust=robust)
+    pd.testing.assert_frame_equal(table, anova_lm(small, large))
+
+
+@pytest.mark.parametrize("typ", [2, 3])
+def test_anova_lm_robust_nonrobust_typ23_raises(typ):
+    res = ols("np.log(Days+1) ~ C(Duration) * C(Weight)", kidney_table).fit()
+    with pytest.raises(ValueError, match="robust must be one of"):
+        anova_lm(res, typ=typ, robust="nonrobust")
+
+
 class TestAnova3(TestAnovaLM):
     # drop some observations to make an unbalanced, disproportionate panel
     # to make sure things are okay

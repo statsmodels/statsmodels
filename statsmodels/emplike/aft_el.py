@@ -667,6 +667,12 @@ class AFTResults(OptAFT):
                ``param_nums`` must hold distinct integer positions of the
                parameters, or a ``TypeError`` or ``ValueError`` is raised.
                An empty ``param_nums`` returned a p-value of nan.
+
+            .. deprecated:: 0.16.0
+
+               A bool mask that selects every parameter gives a
+               ``FutureWarning`` and will raise a ``TypeError`` in
+               statsmodels 0.18.
         ftol : float, optional
             The function tolerance for the EM optimization.  Must be less
             than inf.  Default is ``10**-5``
@@ -800,6 +806,16 @@ class AFTResults(OptAFT):
             _legacy_row,
             "a 1-d array",
         )
+        mask = np.asarray(param_nums)
+        if mask.dtype.kind == "b" and mask.shape == (self.model.nvar,) and mask.all():
+            warnings.warn(
+                "A bool mask as param_nums is deprecated and will raise a "
+                "TypeError in statsmodels 0.18. The mask selects every "
+                "parameter. Pass their positions instead.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+            param_nums = np.arange(self.model.nvar)
         b0_vals, param_nums = _check_test_values(
             b0_vals, param_nums, self.model.nvar, broadcast=True
         )

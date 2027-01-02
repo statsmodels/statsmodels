@@ -482,6 +482,19 @@ def test_stderr_kurt_invalid():
         res.uniq_stderr(np.ones(3))
 
 
+def test_stderr_kurt_row_deprecated():
+    load, uniq = _stderr_structure(1)
+    corr = load @ load.T + np.diag(uniq)
+    res = Factor(corr=corr, n_factor=1, method="ml", nobs=100).fit(start=(load, uniq))
+    kurt = np.linspace(-1, 4, load.shape[0])
+    with pytest.warns(FutureWarning, match="A row of kurt") as record:
+        se = res.uniq_stderr(kurt[None, :])
+    assert record[0].filename == __file__
+    assert_allclose(se, res.uniq_stderr(kurt), rtol=1e-12)
+    with pytest.raises(ValueError, match="kurt"):
+        res.uniq_stderr(kurt[:, None])
+
+
 def test_em():
     rs = np.random.RandomState(3427)
     n_factor = 1

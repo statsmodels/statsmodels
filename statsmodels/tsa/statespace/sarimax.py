@@ -29,7 +29,7 @@ from statsmodels.tsa.arima.specification import SARIMAXSpecification
 from statsmodels.tsa.tsatools import lagmat
 
 from .initialization import Initialization
-from .mlemodel import MLEModel, MLEResults, MLEResultsWrapper
+from .mlemodel import MLEModel, MLEResults, MLEResultsWrapper, _warn_missing_drop
 from .tools import (
     companion_matrix,
     constrain_stationary_univariate,
@@ -100,6 +100,12 @@ class SARIMAX(MLEModel):
         iterable defining the non-zero polynomial exponents to include, in
         increasing order. For example, `[1,1,0,1]` denotes
         :math:`a + bt + ct^3`. Default is to not include a trend component.
+
+        .. deprecated:: 0.16.0
+
+           A list with one column, such as ``[[1], [1]]``, and a list of
+           Fraction or Decimal values emit a ``FutureWarning`` and will raise a
+           ``ValueError`` in statsmodels 0.18.
     measurement_error : bool, optional
         Whether or not to assume the endogenous observations `endog` were
         measured with error. Default is False.
@@ -213,8 +219,14 @@ class SARIMAX(MLEModel):
 
            `freq` is used by the model. Before, it was ignored.
     missing : {'none', 'drop', 'raise'}, optional
-        If 'none', no nan checking is done. If 'drop', any observations with
-        nans are dropped. If 'raise', an error is raised. Default is 'none'.
+        If 'none', no nan checking is done: a nan in `endog` is treated as a
+        missing observation and a nan in `exog` raises an error. If 'raise',
+        a nan in either raises an error. Default is 'none'.
+
+        .. deprecated:: 0.16.0
+
+           'drop' has no effect and gives a FutureWarning. It will raise a
+           ValueError after statsmodels 0.18 is released.
     validate_specification : bool, optional
         Whether or not to validate the model specification. Default is True.
     validate_exog : bool, optional
@@ -452,6 +464,13 @@ class SARIMAX(MLEModel):
     # Set by `fit` while it runs, see `transform_params`
     _trend_shift = None
 
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        if "_measurement_variance_param" not in state:
+            # Pickled by statsmodels 0.15, where the measurement error
+            # variance was a parameter whenever there was measurement error
+            self._measurement_variance_param = self.measurement_error
+
     def __init__(self, endog, exog=None, order=(1, 0, 0),
                  seasonal_order=(0, 0, 0, 0), trend=None,
                  measurement_error=False, time_varying_regression=False,
@@ -461,6 +480,12 @@ class SARIMAX(MLEModel):
                  trend_offset=1, use_exact_diffuse=False, dates=None,
                  freq=None, missing="none", validate_specification=True,
                  validate_exog=True, **kwargs):
+
+        if missing == "drop":
+            _warn_missing_drop()
+            # The specification would drop the rows from its copy of the data,
+            # which the model does not do
+            missing = "none"
 
         self._spec = SARIMAXSpecification(
             endog, exog=exog, order=order, seasonal_order=seasonal_order,

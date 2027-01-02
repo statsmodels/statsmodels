@@ -16,6 +16,7 @@ import warnings
 import numpy as np
 import pandas as pd
 
+from statsmodels._deprecated_names import deprecated_getattr
 from statsmodels.base.covtype import (
     _stacklevel_outside_statsmodels,
     _warn_unknown_cov_kwds,
@@ -121,6 +122,19 @@ def _check_index(desired_index, dta, title="data"):
                 " that extends the index of the"
                 " model."
             )
+
+
+def _warn_missing_drop():
+    # The state space models that accept missing="drop" ignore it: dropping
+    # rows would change the spacing of the series
+    warnings.warn(
+        "missing='drop' has no effect on a state space model and will raise a "
+        "ValueError after statsmodels 0.18 is released. nan in endog is treated "
+        "as a missing observation and nan in exog raises an error. Leave out "
+        "missing.",
+        FutureWarning,
+        stacklevel=_stacklevel_outside_statsmodels(),
+    )
 
 
 # The increase of the loglikelihood beyond an estimate that `fit` warns about
@@ -6122,10 +6136,18 @@ class MLEResults(_MLEResultsBase):
         See Also
         --------
         statsmodels.iolib.summary.Summary
+
+        Notes
+        -----
+        The Ljung-Box test of a variable with missing observations uses the
+        standardized forecast errors of the other observations, as if these
+        were consecutive. ``test_serial_correlation`` returns nan for such a
+        variable.
         """
         from statsmodels.iolib.summary import Summary
         from statsmodels.iolib.table import SimpleTable
         from statsmodels.iolib.tableformatting import fmt_params
+        from statsmodels.stats.diagnostic import acorr_ljungbox
 
         # Model specification results
         model = self.model
@@ -6227,6 +6249,13 @@ class MLEResults(_MLEResultsBase):
                 het = np.zeros((self.model.k_endog, 2)) * np.nan
             try:
                 lb = self.test_serial_correlation(method="ljungbox", lags=[1])
+                # nan with missing values: use the observed errors
+                d, _ = self._diagnostic_burn()
+                for i, resid in enumerate(self._diagnostic_resid()[:, d:]):
+                    observed = ~np.isnan(resid)
+                    if not observed.all():
+                        res = acorr_ljungbox(resid[observed], lags=[1])
+                        lb[i] = np.asarray(res)[:, :2].T
             except Exception:  # FIXME: catch something specific
                 lb = np.zeros((self.model.k_endog, 2, 1)) * np.nan
             try:
@@ -6545,3 +6574,21 @@ class PredictionResultsWrapper(wrap.ResultsWrapper):
 
 
 wrap.populate_wrapper(PredictionResultsWrapper, PredictionResults)
+
+
+# statsmodels 0.15 had these, deprecated until 0.18
+__getattr__ = deprecated_getattr(
+    __name__,
+    {
+        "PrecisionWarning": "statsmodels.tools.sm_exceptions:PrecisionWarning",
+        "aic": "statsmodels.tools.eval_measures:aic",
+        "aicc": "statsmodels.tools.eval_measures:aicc",
+        "approx_hess_cs": "statsmodels.tools.numdiff:approx_hess_cs",
+        "bic": "statsmodels.tools.eval_measures:bic",
+        "breakvar_heteroskedasticity_test": (
+            "statsmodels.tsa.stattools:breakvar_heteroskedasticity_test"
+        ),
+        "hqic": "statsmodels.tools.eval_measures:hqic",
+        "pinv_extended": "statsmodels.tools.tools:pinv_extended",
+    },
+)

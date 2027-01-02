@@ -3634,7 +3634,12 @@ def test_t_test_wald_test_constraints(use_pandas):
     expected = 2 * scipy.stats.t.sf(np.abs(diff / (2 * sd)), res.df_resid)
     assert_allclose(t_test.pvalue, expected, rtol=1e-10)
     wald_test = res.wald_test(
-        constraint, cov_p=4 * cov, use_f=True, df_constraints=4, scalar=False
+        constraint,
+        cov_p=4 * cov,
+        use_f=True,
+        df_constraints=4,
+        scalar=False,
+        future_shape=True,
     )
     assert np.shape(wald_test.fvalue) == np.shape(wald_test.pvalue) == (1,)
     assert_allclose(wald_test.fvalue, wald / 16, rtol=1e-10)
@@ -3934,6 +3939,31 @@ def test_dynamic_date_before_start():
     predict = res.predict(start=45, end=50, dynamic=False)
     assert_allclose(predict, forecast.iloc[5:], rtol=1e-13)
     pd.testing.assert_index_equal(predict.index, forecast.index[5:])
+
+
+@pytest.mark.parametrize("use_pandas", [False, True])
+@pytest.mark.parametrize(
+    "start, dynamic",
+    # The dynamic observations are 40, the first after the sample, and 41
+    [(42, -2), (42, -1), (45, "2003-05-01")],
+    ids=["first", "second", "date"],
+)
+def test_dynamic_before_start_after_sample_deprecated(use_pandas, start, dynamic):
+    # The forecasts after the sample do not depend on a dynamic observation
+    # that is also after the sample
+    if isinstance(dynamic, str) and not use_pandas:
+        pytest.skip("a date needs a date index")
+    res = _dynamic_results(use_pandas)
+    expected = res.forecast(50 - 40)[start - 40 : 48 - 40]
+    match = "A dynamic before start is deprecated"
+    with pytest.warns(FutureWarning, match=match):
+        pred = res.predict(start=start, end=47, dynamic=dynamic)
+    assert_allclose(pred, expected, rtol=1e-13)
+    with pytest.warns(FutureWarning, match=match):
+        predicted_mean = res.get_prediction(
+            start=start, end=47, dynamic=dynamic
+        ).predicted_mean
+    assert_allclose(predicted_mean, expected, rtol=1e-13)
 
 
 @pytest.mark.parametrize("how", ["fix_params", "fit_constrained"])
@@ -4821,3 +4851,13 @@ def test_fit_data_units_optimizer_output(noisy_seasonal):
     assert_allclose(
         res.mle_retvals["gopt"][2], -model.score(res.params)[2] / model.nobs, rtol=1e-3
     )
+
+
+def test_state_names(austourists):
+    res = ETSModel(austourists, trend="add", seasonal="add", seasonal_periods=4).fit(
+        disp=False
+    )
+
+    assert res.level.name == "level"
+    assert res.slope.name == "trend"
+    assert res.season.name == "seasonal"

@@ -1,9 +1,12 @@
 from statsmodels.compat.pandas import deprecate_kwarg
 
+import warnings
+
 import numpy as np
 
 from statsmodels.tools._validation.validation import _check_complex
 from statsmodels.tools.rng_qrng import check_random_state
+from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 
 
 def _make_index(prob, size, rng=None):
@@ -377,6 +380,12 @@ def mv_mixture_rvs(prob, size, dist, nvars, rng=None, **kwargs):
        from the same sequence of standard random numbers and the draws of
        different components were not independent.
 
+    .. deprecated:: 0.16.0
+
+       If `rng` is None and an ``rvs`` method raises an ``AttributeError``
+       for the new ``Generator``, it is called with None and gives a
+       ``FutureWarning``. The error will be raised in statsmodels 0.18.
+
     Examples
     --------
     Say we want 2000 random variables from mixture of normals with two
@@ -402,6 +411,7 @@ def mv_mixture_rvs(prob, size, dist, nvars, rng=None, **kwargs):
     # if kwargs is None:
     #     kwargs = ({},) * len(prob)
 
+    default_rng = rng is None
     rng = check_random_state(rng)
     idx = _make_index(prob, size, rng)
     sample = np.empty((size, nvars))
@@ -413,7 +423,27 @@ def mv_mixture_rvs(prob, size, dist, nvars, rng=None, **kwargs):
         # args = kwargs[i].get('args',())
         # use int to avoid numpy bug with np.random.multivariate_normal
         try:
-            sample[sample_idx] = dist[i].rvs(size=int(sample_size), rng=rng)
-        except TypeError:
-            sample[sample_idx] = dist[i].rvs(size=int(sample_size), random_state=rng)
+            sample[sample_idx] = _component_rvs(dist[i], int(sample_size), rng)
+        except AttributeError as err:
+            # the rvs of dist[i] does not work with the new Generator
+            if not (default_rng and err.obj is rng):
+                raise
+            sample[sample_idx] = _component_rvs(dist[i], int(sample_size), None)
+            warnings.warn(
+                "An rvs method of dist that only works with None or a "
+                "RandomState is deprecated and will raise an AttributeError "
+                "in statsmodels 0.18 when rng is None. It was called with None. "
+                "Make it accept a numpy.random.Generator, or pass a "
+                "RandomState as rng.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
     return sample
+
+
+def _component_rvs(dist, size, rng):
+    """Draw size observations from dist with rng, or random_state"""
+    try:
+        return dist.rvs(size=size, rng=rng)
+    except TypeError:
+        return dist.rvs(size=size, random_state=rng)

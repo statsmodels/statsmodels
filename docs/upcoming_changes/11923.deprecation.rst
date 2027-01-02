@@ -8,3 +8,15 @@
   released, 2-D training data will be read with one row per observation. Pass
   an array with one column per variable, for example ``np.column_stack`` of
   the variables. :pr:`11923`
+- 2-D evaluation points with one row per variable and another number of
+  columns are deprecated in
+  :meth:`~statsmodels.nonparametric.kernel_density.KDEMultivariate.pdf`,
+  :meth:`~statsmodels.nonparametric.kernel_density.KDEMultivariate.cdf`, the
+  ``pdf`` and ``cdf`` of
+  :class:`~statsmodels.nonparametric.kernel_density.KDEMultivariateConditional`
+  and :meth:`~statsmodels.nonparametric.kernel_regression.KernelReg.fit`. They
+  give a ``FutureWarning`` and are read as before, with one column per point;
+  after statsmodels 0.18 is released, they will raise. Pass one row per point
+  and one column per variable, as documented. An array with as many rows and
+  columns as there are variables is read with one row per point, as before.
+  :pr:`11923`

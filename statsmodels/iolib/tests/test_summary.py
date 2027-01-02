@@ -1170,3 +1170,50 @@ def test_summary_as_csv_and_as_html():
     assert "OLS Regression Results" in html
     assert "R-squared" in html
     assert html.count("<table") == len(summary.tables)
+
+
+@pytest.mark.parametrize("title", [False, np.False_, 0, 0.0])
+def test_summary_title_false_deprecated(ols_res, title):
+    expected = str(ols_res.summary(title=""))
+    with pytest.warns(FutureWarning, match=r'Pass title=""'):
+        res = str(ols_res.summary(title=title))
+    # the date and time of the two summaries may differ
+    assert len(res.splitlines()) == len(expected.splitlines())
+    assert res.splitlines()[0] == expected.splitlines()[0]
+    assert "Regression Results" not in res
+
+
+@pytest.mark.filterwarnings(_IGNORE_2D_DEPRECATION)
+def test_summary_params_2d_title_false_deprecated():
+    res = _two_by_two_stub()
+    expected = str(summary_params_2d(res, title=""))
+    with pytest.warns(FutureWarning, match=r'Pass title=""'):
+        table = summary_params_2d(res, title=False)
+    assert str(table) == expected
+
+
+@pytest.mark.filterwarnings(_IGNORE_2D_DEPRECATION)
+@pytest.mark.parametrize("view", ["keys", "values"])
+@pytest.mark.parametrize(
+    "name, error", [("endog_names", "ValueError"), ("exog_names", "AttributeError")]
+)
+def test_summary_params_2d_names_view_deprecated(view, name, error):
+    res = _two_by_two_stub()
+    mapping = {"a": 0, "b": 1} if view == "keys" else {0: "a", 1: "b"}
+    expected = str(summary_params_2d(res, **{name: ["a", "b"]}))
+    with pytest.warns(FutureWarning, match=f"as {name} are deprecated.*{error}"):
+        table = summary_params_2d(res, **{name: getattr(mapping, view)()})
+    assert str(table) == expected
+
+
+@pytest.mark.parametrize("view", ["keys", "values"])
+def test_summary_params_2dflat_exog_names_view_deprecated(mnl_res, view):
+    names = ["c", "u", "v"]
+    if view == "keys":
+        given = dict.fromkeys(names).keys()
+    else:
+        given = dict(enumerate(names)).values()
+    _, expected = summary_params_2dflat(mnl_res, exog_names=names)
+    with pytest.warns(FutureWarning, match="as exog_names are deprecated"):
+        _, table = summary_params_2dflat(mnl_res, exog_names=given)
+    assert str(table) == str(expected)

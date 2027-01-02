@@ -1298,3 +1298,131 @@ def test_summary2_integer_df():
     info = _info_table(res)
     assert info["Df Model:"] == "2"
     assert info["Df Residuals:"] == "37"
+
+
+@pytest.mark.parametrize("view", ["keys", "values"])
+def test_summary_params_xname_view_deprecated(ols_res, view):
+    from statsmodels.iolib.summary2 import summary_params
+
+    names = ["a", "b", "c"]
+    if view == "keys":
+        given = dict.fromkeys(names).keys()
+    else:
+        given = dict(enumerate(names)).values()
+    with pytest.warns(FutureWarning, match="as xname are deprecated"):
+        tab = summary_params(ols_res, xname=given)
+    pd.testing.assert_frame_equal(tab, summary_params(ols_res, xname=names))
+
+
+def test_summary_params_xname_tuples_deprecated(ols_res):
+    from statsmodels.iolib.summary2 import summary_params
+
+    names = [("y", "a"), ("y", "b"), ("z", "c")]
+    with pytest.warns(FutureWarning, match="Tuples as xname are deprecated"):
+        tab = summary_params(ols_res, xname=names)
+    assert tab.index.nlevels == 2
+    assert list(tab.index) == names
+    np.testing.assert_allclose(tab["Coef."], ols_res.params, rtol=1e-12)
+
+
+def test_summary_col_model_names_tuples_deprecated(ols_res):
+    names = [("a", "1"), ("a", "2")]
+    expected = summary_col([ols_res] * 2, model_names=["u", "v"]).tables[0]
+    with pytest.warns(FutureWarning, match="Tuples as model_names"):
+        tab = summary_col([ols_res] * 2, model_names=names).tables[0]
+    assert list(tab.columns) == names
+    np.testing.assert_array_equal(tab.to_numpy(), expected.to_numpy())
+    # repeated tuples raised in 0.15.0
+    with pytest.raises(ValueError, match="model_names"):
+        summary_col([ols_res] * 2, model_names=[("a", "1")] * 2)
+
+
+_CONTAINER_MSG = "A set, a dict or the keys or values of a dict as {} are"
+
+
+@pytest.mark.parametrize(
+    "make",
+    [lambda names: (name for name in names), iter],
+    ids=["generator", "iterator"],
+)
+def test_summary_col_regressor_order_iterables(ols_res, make):
+    # the same table as for a list
+    kwargs = {"drop_omitted": True, "include_r2": False}
+    expected = summary_col(ols_res, regressor_order=["x2", "x1"], **kwargs)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        tab = summary_col(ols_res, regressor_order=make(["x2", "x1"]), **kwargs)
+    assert list(tab.tables[0].index)[:4] == ["x2", "", "x1", ""]
+    pd.testing.assert_frame_equal(tab.tables[0], expected.tables[0])
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        dict.fromkeys,
+        lambda names: dict.fromkeys(names).keys(),
+        lambda names: dict(enumerate(names)).values(),
+    ],
+    ids=["dict", "keys", "values"],
+)
+def test_summary_col_regressor_order_dict_deprecated(ols_res, make):
+    # the same table as for a list, as in 0.15.0, with a warning
+    kwargs = {"drop_omitted": True, "include_r2": False}
+    expected = summary_col(ols_res, regressor_order=["x2", "x1"], **kwargs)
+    with pytest.warns(FutureWarning, match=_CONTAINER_MSG.format("regressor_order")):
+        tab = summary_col(ols_res, regressor_order=make(["x2", "x1"]), **kwargs)
+    assert list(tab.tables[0].index)[:4] == ["x2", "", "x1", ""]
+    pd.testing.assert_frame_equal(tab.tables[0], expected.tables[0])
+
+
+@pytest.mark.parametrize("container", [set, frozenset])
+def test_summary_col_regressor_order_set_deprecated(ols_res, container):
+    # a set has no order, but its names are the ones to keep
+    with pytest.warns(FutureWarning, match=_CONTAINER_MSG.format("regressor_order")):
+        tab = summary_col(
+            ols_res,
+            regressor_order=container(["x2", "x1"]),
+            drop_omitted=True,
+            include_r2=False,
+        ).tables[0]
+    assert sorted(label for label in tab.index[:4] if label) == ["x1", "x2"]
+    assert "const" not in tab.index
+
+
+@pytest.fixture(scope="module")
+def fe_res():
+    rng = np.random.default_rng(12345)
+    data = pd.DataFrame(
+        {"y": rng.standard_normal(30), "x": rng.standard_normal(30)}
+    )
+    data["group"] = np.arange(30) % 3
+    return OLS.from_formula("y ~ x + C(group)", data).fit()
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        set,
+        dict.fromkeys,
+        lambda names: dict.fromkeys(names).keys(),
+        lambda names: dict(enumerate(names)).values(),
+    ],
+    ids=["set", "dict", "keys", "values"],
+)
+def test_summary_col_fixed_effects_containers_deprecated(fe_res, make):
+    expected = summary_col(fe_res, fixed_effects=["group"]).tables[0]
+    with pytest.warns(FutureWarning, match=_CONTAINER_MSG.format("fixed_effects")):
+        tab = summary_col(fe_res, fixed_effects=make(["group"])).tables[0]
+    assert "group FE" in tab.index
+    pd.testing.assert_frame_equal(tab, expected)
+
+
+def test_summary_col_fixed_effects_generator(fe_res):
+    expected = summary_col(fe_res, fixed_effects=["group"]).tables[0]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        tab = summary_col(
+            fe_res, fixed_effects=(name for name in ["group"])
+        ).tables[0]
+    assert "group FE" in tab.index
+    pd.testing.assert_frame_equal(tab, expected)
