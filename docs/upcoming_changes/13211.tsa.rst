@@ -1,0 +1,3 @@
+- ``MarkovRegression`` with integer ``params`` truncated the predictions to
+  integers, which changed the log-likelihood and the regime probabilities.
+  :pr:`13211`

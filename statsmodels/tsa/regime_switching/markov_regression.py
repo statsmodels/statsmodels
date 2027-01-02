@@ -230,12 +230,21 @@ class MarkovRegression(markov_switching.MarkovSwitching):
             Array of predictions conditional on the current regime, shaped
             (k_regimes, 1, nobs). The second axis has length one because the
             prediction does not depend on the previous regime.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           With integer `params`, the predictions, and so the log-likelihood
+           and the regime probabilities, are no longer truncated to integers.
         """
         params = np.array(params, ndmin=1)
 
         # Since in the base model the values are the same across columns, we
         # only compute a single column, and then expand it below.
-        predict = np.zeros((self.k_regimes, self.nobs), dtype=params.dtype)
+        # integer params must not truncate the predictions
+        dtype = np.promote_types(np.float64, params.dtype)
+        predict = np.zeros((self.k_regimes, self.nobs), dtype=dtype)
 
         for i in range(self.k_regimes):
             # Predict
