@@ -15,6 +15,7 @@ import pandas as pd
 from scipy import stats
 from scipy.special import ncfdtrinc
 
+from statsmodels.stats._fast_dist import f_sf
 from statsmodels.stats.base import LimitedIterationMixin
 
 # functions that use scipy.special instead of boost based function in stats
@@ -1098,12 +1099,12 @@ def anova_generic(
             + (nobs / nobs_t * variances).sum() ** 2
             - 2 * (nobs / nobs_t * variances**2).sum()
         )
-        pval2 = stats.f.sf(statistic, df_num2, df_denom)
+        pval2 = f_sf(statistic, df_num2, df_denom)
         options["df2"] = (df_num2, df_denom)
         options["df_num2"] = df_num2
         options["pvalue2"] = pval2
 
-    pval = stats.f.sf(statistic, df_num, df_denom)
+    pval = f_sf(statistic, df_num, df_denom)
     res = AnovaResult(
         statistic=statistic,
         pvalue=pval,
