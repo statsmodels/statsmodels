@@ -1,0 +1,7 @@
+- ``GLM.fit`` with ``method="IRLS"``, the default, gives a
+  ``ConvergenceWarning`` if it stops at ``maxiter`` without converging, as the
+  other optimizers do. Only ``converged`` was False. ``warn_convergence=False``
+  turns the warning off, and ``maxiter=0`` does not warn. The results are
+  unchanged. IRLS tests the absolute change of the deviance, so that a fit with
+  a large deviance or an ill-conditioned ``exog`` can warn although it is at
+  the optimum. :pr:`12992`
