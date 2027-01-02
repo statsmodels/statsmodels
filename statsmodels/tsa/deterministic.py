@@ -529,6 +529,12 @@ class FourierDeterministicTerm(DeterministicTerm, ABC):
         for i in range(self._order):
             for j, func in enumerate((np.sin, np.cos)):
                 terms[:, 2 * i + j] = func((i + 1) * locs)
+        # The zeros of sin and cos are computed as values such as 1e-16. These
+        # are set to 0 so that a term that is zero at every observation, the
+        # sine of the highest frequency if 2 * order equals the period, is
+        # recognized as zero
+        scale = max(1.0, self._order * np.max(np.abs(locs), initial=0.0))
+        terms[np.abs(terms) <= 8 * np.finfo(float).eps * scale] = 0.0
         return terms
 
 

@@ -627,6 +627,42 @@ def test_fourier(index):
     assert list(terms.columns) == cols
 
 
+@pytest.mark.parametrize("period", [2, 4, 12])
+def test_fourier_full_basis_drops_zero_sine(period):
+    # If 2 * order equals the period, the last sine is sin(pi * t), which is
+    # zero. It was computed as values of order 1e-14, which were not dropped
+    # and gave coefficients of order 1e12. R forecast::fourier omits it too
+    nobs = 5 * period
+    index = pd.period_range("2000-01", periods=nobs, freq="M")
+    order = period // 2
+    dp = DeterministicProcess(
+        index, constant=True, period=period, fourier=order, drop=True
+    )
+    terms = dp.in_sample()
+    name = f"sin({order},{period})"
+    assert name not in terms.columns
+    assert terms.shape[1] == period
+    assert name not in dp.out_of_sample(period + 1).columns
+    assert (Fourier(period, order).in_sample(index)[name] == 0).all()
+    # The constant and the Fourier terms span the seasonal means
+    y = np.random.default_rng(0).standard_normal(nobs)
+    fitted = terms.to_numpy() @ np.linalg.lstsq(terms.to_numpy(), y, rcond=None)[0]
+    season = np.arange(nobs) % period
+    means = np.array([y[season == i].mean() for i in range(period)])
+    np.testing.assert_allclose(fitted, means[season], rtol=1e-10)
+
+
+def test_calendar_fourier_zero_sine():
+    # Hourly data have two observations in each cycle of the highest frequency
+    index = pd.date_range("2000-01-01", periods=72, freq="h")
+    terms = CalendarFourier("D", 12).in_sample(index)
+    assert (terms["sin(12,freq=D)"] == 0).all()
+    # atol: the values are zero up to the rounding of the argument of sin
+    np.testing.assert_allclose(
+        terms["cos(12,freq=D)"], (-1.0) ** np.arange(72), atol=1e-12
+    )
+
+
 def test_index_like():
     idx = np.empty((100, 2))
     with pytest.raises(TypeError, match="index must be a pandas"):
