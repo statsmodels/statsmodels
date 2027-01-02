@@ -4281,3 +4281,25 @@ def test_optimized_matches_r(name):
     if name[2] != "N":
         actual.append(res.params["smoothing_seasonal"])
     assert_allclose(actual, expected["params"][: len(actual)], rtol=2e-3)
+
+
+@pytest.mark.parametrize("seed, nobs", [(8, 30), (13, 40), (21, 40), (28, 30)])
+def test_exploding_trend_converges(seed, nobs):
+    # The sum of squared errors is nan at a trial point of the optimizer, which
+    # stopped there without convergence
+    rng = np.random.default_rng(seed)
+    log_endog = np.arange(nobs) / 10 + 0.1 * np.cumsum(rng.normal(size=nobs))
+    endog = 100 * np.exp(log_endog)
+    res = ExponentialSmoothing(endog, trend="mul", damped_trend=True).fit()
+    assert res.mle_retvals.success
+    assert_allclose(res.mle_retvals.fun, res.sse, rtol=1e-8)
+
+
+def test_opt_wrapper_upper():
+    # The values above `upper` increase, and are finite also for nan and inf
+    func = hw_model.opt_wrapper(np.array, upper=100.0)
+    values = [func([x]) for x in (3.0, 10.0, 11.0, 1e10, 1e200, np.nan)]
+    assert_allclose(values[:2], [9.0, 100.0], rtol=1e-14)
+    assert np.all(np.diff(values[:5]) > 0)
+    assert_allclose(values[4:], func([np.inf]), rtol=1e-14)
+    assert np.isnan(hw_model.opt_wrapper(np.array)([np.nan]))
