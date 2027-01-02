@@ -300,6 +300,24 @@ def test_confint_poisson_midp_mpmath():
     assert_allclose(ci, (0.0100001658440650, 6.77734404759924), rtol=1e-11)
 
 
+@pytest.mark.parametrize("count, nobs", [(np.nan, 10.0), (3, np.nan)])
+@pytest.mark.parametrize(
+    "func", [confint_poisson, tolerance_int_poisson], ids=["confint", "tolerance"]
+)
+def test_midp_missing_value(func, count, nobs):
+    # a missing value raised "The function value at x=0.0 is NaN" in the root
+    # search; 0.15.0 returned these limits, as "exact-c" does
+    low, upp = func(count, nobs, method="midp-c")
+    assert_array_equal([low, upp], [0, np.nan])
+
+
+def test_confint_poisson_midp_missing_value_in_array():
+    low, upp = confint_poisson(np.array([np.nan, 3]), 10, method="midp-c")
+    expected = confint_poisson(3, 10, method="midp-c")
+    assert_allclose(low, [0, expected[0]], rtol=1e-13)
+    assert_allclose(upp, [np.nan, expected[1]], rtol=1e-13)
+
+
 @pytest.mark.parametrize("count", [0, 2])
 def test_confint_poisson_midp_array_like(count):
     # inputs with a single element are accepted, also if not scalars, and
@@ -4023,6 +4041,40 @@ def test_confint_poisson_2indep_sqrtcc_array_like():
             counts[0], 10, counts[1], 10, method="sqrtcc", compare="ratio", alpha=alpha
         )
         assert_allclose(np.column_stack(ci), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("position", range(4))
+@pytest.mark.parametrize("compare", ["ratio", "diff"])
+def test_confint_poisson_2indep_score_missing_value(compare, position):
+    # a missing value raised "The function value at x=nan is NaN" in the root
+    # search; 0.15.0 returned nan limits
+    args = [3, 10.0, 5, 12.0]
+    args[position] = np.nan
+    ci = confint_poisson_2indep(*args, method="score", compare=compare)
+    assert_array_equal(ci, [np.nan, np.nan])
+
+
+@pytest.mark.parametrize("compare", ["ratio", "diff"])
+def test_confint_poisson_2indep_score_missing_value_in_array(compare):
+    low, upp = confint_poisson_2indep([np.nan, 3], 10, 5, 12, compare=compare)
+    expected = confint_poisson_2indep(3, 10, 5, 12, compare=compare)
+    assert_allclose(low, [np.nan, expected[0]], rtol=1e-13)
+    assert_allclose(upp, [np.nan, expected[1]], rtol=1e-13)
+
+
+@pytest.mark.parametrize("compare", ["ratio", "diff"])
+def test_confint_poisson_2indep_mover_midp_missing_value(compare):
+    # as "score": 0.15.0 returned nan limits
+    ci = confint_poisson_2indep(
+        np.nan, 10, 5, 12, method="mover", method_mover="midp-c", compare=compare
+    )
+    assert_array_equal(ci, [np.nan, np.nan])
+
+
+def test_confint_poisson_2indep_sqrtcc_missing_count2():
+    # the upper limit was inf; 0.15.0 returned nan limits
+    ci = confint_poisson_2indep(3, 10, np.nan, 12, method="sqrtcc", compare="ratio")
+    assert_array_equal(ci, [np.nan, np.nan])
 
 
 # Pandas arguments are used by position, as arrays, and the arrays of the
