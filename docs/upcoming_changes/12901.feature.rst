@@ -1,0 +1,5 @@
+- The results of ``fit_regularized`` of ``OLS``, ``WLS``, ``GLS``, ``GLM``,
+  ``PHReg`` and the conditional models have a ``summary`` method with the
+  coefficients, the number of nonzero coefficients and whether the fit
+  converged, without standard errors. Before, it raised
+  ``NotImplementedError``. :issue:`3670`, :issue:`7937`, :pr:`12901`
