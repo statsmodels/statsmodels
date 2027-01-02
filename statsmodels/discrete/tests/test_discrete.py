@@ -7620,10 +7620,13 @@ def test_summary_mnlogit_ignored_offset(method):
     with pytest.warns(FutureWarning, match="MNLogit does not use an offset"):
         res = MNLogit(endog, exog, offset=log_area).fit(disp=0)
     assert res.model.offset_name is None
-    # the summary fits the null model, which warns again
-    with pytest.warns(FutureWarning, match="MNLogit does not use an offset"):
+    # the summary fits the null model, which does not warn again
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", "MNLogit does not use", FutureWarning)
         summary = getattr(res, method)()
     assert "Offset:" not in str(summary)
+    null = MNLogit(endog, np.ones(len(endog))).fit(disp=0)
+    assert_allclose(res.llnull, null.llf, rtol=1e-6)
 
 
 @pytest.mark.parametrize("method", ["summary", "summary2"])

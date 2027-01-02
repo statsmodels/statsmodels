@@ -4037,6 +4037,9 @@ class MNLogit(MultinomialModel):
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
         super().__init__(endog, exog, check_rank=check_rank, **kwargs)
+        # The offset is ignored, so llnull creates the null model without it
+        # and does not warn about it again
+        self._null_drop_keys = ["offset"]
 
         # Override cov_names since multivariate model
         yname = self.endog_names

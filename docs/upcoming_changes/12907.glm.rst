@@ -1,0 +1,2 @@
+- ``MNLogit`` created with ``offset`` warns once that the offset is ignored.
+  It warned again at ``summary()``. :pr:`12907`

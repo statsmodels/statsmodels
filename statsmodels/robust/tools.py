@@ -3,6 +3,11 @@ Created on Mar. 11, 2024 10:41:37 p.m.
 
 Author: Josef Perktold
 License: BSD-3
+
+.. deprecated:: 0.16.0
+
+   The table ``tukeybiweight_mvmean_eff_km`` is deprecated and will be removed
+   after statsmodels 0.18 is released. Use ``tukeybiweight_mvmean_eff``.
 """
 
 from typing import NamedTuple

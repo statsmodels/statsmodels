@@ -833,6 +833,13 @@ class LikelihoodModel(Model):
             Set to True to have all available output in the Results object's
             mle_retvals attribute. The output is dependent on the solver.
             See LikelihoodModelResults notes section for more information.
+
+            .. deprecated:: 0.15.0
+
+               ``full_output=False`` is deprecated and has no effect; the full
+               output is always computed. The argument will be removed in a
+               future version.
+
         disp : bool, optional
             Set to True to print convergence messages.
         fargs : tuple, optional

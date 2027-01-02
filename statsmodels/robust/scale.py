@@ -1,6 +1,12 @@
 """
 Support and standalone functions for Robust Linear Models
 
+.. deprecated:: 0.16.0
+
+   ``statsmodels.robust.scale.hubers_scale`` and
+   ``statsmodels.robust.hubers_scale`` are deprecated and will be removed
+   after statsmodels 0.18 is released. Use ``HuberScale()``.
+
 References
 ----------
 PJ Huber.  'Robust Statistics' John Wiley and Sons, Inc., New York, 1981.

@@ -148,6 +148,12 @@ class _NaiveLedoitWolfResult(NamedTuple):
     """
     Result of :func:`_naive_ledoit_wolf_shrinkage`.
 
+    .. deprecated:: 0.16.0
+
+       The public name ``statsmodels.robust.covariance.NaiveLedoitWolfResult`` is deprecated
+       and will be removed after statsmodels 0.18 is released. It has no
+       replacement.
+
     Parameters
     ----------
     cov : ndarray
@@ -1404,7 +1410,7 @@ def weights_mvt(distance, df, k_vars):
     """
     warnings.warn(
         "weights_mvt is deprecated and will be removed after statsmodels 0.18 "
-        "is released.",
+        "is released. Use (df + k_vars) / (df + distance) instead.",
         FutureWarning,
         stacklevel=_stacklevel_outside_statsmodels(),
     )
@@ -1455,6 +1461,12 @@ def weights_quantile(distance, frac=0.5, rescale=None):
 class _CovIterResult(NamedTuple):
     """
     Result of :func:`_cov_iter`.
+
+    .. deprecated:: 0.16.0
+
+       The public name ``statsmodels.robust.covariance.CovIterResult`` is deprecated
+       and will be removed after statsmodels 0.18 is released. It has no
+       replacement.
 
     Parameters
     ----------
@@ -1599,6 +1611,12 @@ def _cov_iter(
 class _CovStartingResult(NamedTuple):
     """
     One robust starting covariance estimate from :func:`_cov_starting`.
+
+    .. deprecated:: 0.16.0
+
+       The public name ``statsmodels.robust.covariance.CovStartingResult`` is deprecated
+       and will be removed after statsmodels 0.18 is released. It has no
+       replacement.
 
     Parameters
     ----------
@@ -3138,7 +3156,7 @@ def __getattr__(name):
         warnings.warn(
             f"statsmodels.robust.covariance.{name} is deprecated and will be "
             "removed after statsmodels 0.18 is released. Only private "
-            "functions of statsmodels return it.",
+            "functions of statsmodels return it. It has no replacement.",
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
         )

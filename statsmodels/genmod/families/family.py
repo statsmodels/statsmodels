@@ -44,7 +44,8 @@ class _DeprecatedClassAttribute:
     def __get__(self, obj, objtype=None):
         warnings.warn(
             f"{objtype.__name__}.{self._name} is not used. It is deprecated "
-            "and will be removed after statsmodels 0.18 is released.",
+            "and will be removed after statsmodels 0.18 is released. It has "
+            "no replacement.",
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
         )
