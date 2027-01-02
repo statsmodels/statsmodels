@@ -3,7 +3,8 @@
   data in long format. pandas raised ``IndexingError`` for other labels and for
   a default index next to labelled data. ``groups`` of another length than the
   data raise a ``ValueError`` that names both lengths instead of an
-  ``IndexError``. A Series ``groups`` with more labels than a Series ``data``,
+  ``IndexError``. A Series ``groups`` with more labels than a Series ``data``
+  with a non-default index,
   which ``anova_oneway`` and ``equivalence_oneway`` aligned by label, gives a
   ``FutureWarning`` for now and will raise a ``ValueError`` in statsmodels
   0.18. :pr:`12438`

@@ -1,2 +1,3 @@
 - ``equivalence_oneway_generic`` and ``power_equivalence_oneway`` raise
-  ValueError for ``alpha`` outside (0, 1); they returned nan. :pr:`11764`
+  ValueError for ``alpha`` outside (0, 1); they returned a
+  p-value, or a power of 0, 1 or nan. :pr:`11764`

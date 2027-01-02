@@ -2,6 +2,9 @@
   matrices scaled to a unit diagonal, so that they change for parameters
   in very different units, and for a singular covariance matrix they are
   a different generalized inverse, which does not depend on the units of
-  the parameters. ``apply``, ``append`` and ``extend`` without refitting
-  compute the rank of the covariance matrix they keep in the same way.
-  :pr:`11404`
+  the parameters. This corrects standard errors that were close to zero:
+  for an AR(1) model of data with a standard deviation of 1e4, that of
+  the variance is now about 1e7, and ``summary`` no longer warns that
+  the covariance matrix is singular. ``apply``, ``append`` and
+  ``extend`` without refitting compute the rank of the covariance matrix
+  they keep in the same way. :pr:`11404`

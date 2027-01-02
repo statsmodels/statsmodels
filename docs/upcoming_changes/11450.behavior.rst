@@ -1,4 +1,7 @@
-- ``centered_tss``, ``ess``, ``rsquared``, ``mse_model`` and ``mse_total``
-  of :class:`~statsmodels.regression.recursive_ls.RecursiveLS` change for
-  models with constraints or a constant, and the 10% bounds of
-  ``plot_cusum`` are narrower. :pr:`11450`
+- ``centered_tss``, ``ess``, ``rsquared``, ``mse_model`` and ``mse_total`` of
+  :class:`~statsmodels.regression.recursive_ls.RecursiveLS` change for models
+  with constraints or a constant: with constraints ``centered_tss`` is
+  centered on the mean of ``endog``, and ``mse_model`` and ``mse_total`` do
+  not count the constant. The 10% bounds of ``plot_cusum`` are narrower,
+  because ``plot_cusum(alpha=0.1)`` uses the critical value 0.850.
+  :pr:`11450`

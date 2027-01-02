@@ -1,3 +1,5 @@
 - ``MICEData`` and ``MICEData.set_imputer`` raise ValueError for a
-  ``perturbation_method`` other than "gaussian" or "boot" when it is set.
-  It raised at the first update. :pr:`12348`
+  ``perturbation_method`` other than "gaussian" or "boot" when it is set. It
+  raised at the first update. For a variable without missing values, which is
+  never updated, ``set_imputer`` gives a ``FutureWarning`` and will raise in
+  statsmodels 0.18. :pr:`12348`, :pr:`12875`

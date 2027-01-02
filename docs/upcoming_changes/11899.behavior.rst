@@ -1,4 +1,6 @@
 - Iterated and two-step results of overidentified ``GMM``, ``IVGMM`` and
   ``NonlinearIVGMM`` models with the default centered weights change and agree
   with Stata's ``gmm ..., center``. Exactly identified models and models with
-  a DataFrame ``instrument`` do not change. :pr:`11899`
+  a DataFrame ``instrument`` do not change. The centered weight matrix
+  subtracted the mean of all moment conditions instead of the mean of
+  each. :pr:`11899`

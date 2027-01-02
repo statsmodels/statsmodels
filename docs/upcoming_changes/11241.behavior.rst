@@ -1,5 +1,7 @@
 - Integer arguments validated with ``int_like`` reject ``np.bool_``, 0-d
   boolean arrays and boolean Series or arrays with one element, which were
-  converted to 1 or 0; a ``bool`` was already rejected. Integer scalars of
+  converted to 1 or 0; a ``bool`` was already rejected. Where
+  statsmodels 0.15 used such a value as 1 or 0 and the result is right,
+  it is still used, with a ``FutureWarning`` (see Deprecations). Integer scalars of
   other array libraries (objects that support ``__index__``) are accepted.
   The error message lists what is accepted. :pr:`11241`

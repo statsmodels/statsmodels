@@ -2,8 +2,8 @@
   statsmodels 0.15 used it as 1 or 0. There it gives a ``FutureWarning``, is
   used as before, and will raise a ``TypeError`` in statsmodels 0.18; pass an
   int instead. The next two bullets list these arguments. :pr:`12887`
-- ``True`` and NumPy bools still work, with the warning, for ``order`` of
-  ``yule_walker``; ``axis`` of ``iqr`` and ``omni_normtest``; ``maxiter`` of
+- ``True`` and NumPy bools work, with the warning, for ``order`` of
+  ``yule_walker``; ``axis`` of ``robust.scale.iqr`` and ``omni_normtest``; ``maxiter`` of
   ``QIF.fit``, ``cov_tyler`` and ``cov_tyler_regularized``, and
   ``maxiter=True`` of ``CovM.fit``; ``ncomp`` of ``PCA`` and ``plot_scree`` of
   factor results; ``k_pmm`` of ``MICEData.set_imputer``; ``nar`` and ``nma`` of
@@ -14,14 +14,14 @@
   ``HoltWintersResults.forecast``; ``nobs`` of ``arma_acovf`` and
   ``ArmaProcess.acovf``, ``lags`` of ``ArmaProcess.acf`` and ``nobs=True`` of
   ``ArmaProcess.periodogram``; ``k_bins`` of
-  ``BernsteinDistribution.from_data``; and ``subplots`` of
+  ``BernsteinDistribution.from_data``; and ``subplots=True`` of
   ``seasonal_diagnostic_plot``. :pr:`12887`
 - NumPy bools, such as ``np.True_``, but not ``True``, still work, with the
   warning, for the lags of ``AutoReg`` and ``hold_back`` of ``AutoReg`` and
   ``ardl_select_order``; the lag and order arguments of the functions of
   ``statsmodels.tsa.stattools``, ``statsmodels.tsa.tsatools`` and
   ``arma_order_select_ic``; the deterministic terms; ``ThetaModel``;
-  ``LocalProjections``; ``k_endog_monthly`` of ``DynamicFactorMQ``; ``varsim``;
+  ``LocalProjections``; ``k_endog_monthly`` of ``DynamicFactorMQ``; ``nsimulations`` of ``varsim``;
   ``min_nobs`` and ``reset`` of the rolling regressions; ``max_iter`` and
   ``max_em_iter`` of ``PCA``; ``ntop`` of ``Description``; ``acorr_ljungbox``;
   ``test_heteroskedasticity`` of ``AutoReg`` results; ``anderson_statistic``;
@@ -49,7 +49,8 @@
   ``future.pandas_predict``, set with ``sm.set_option`` or the environment
   variable ``STATSMODELS_FUTURE_PANDAS_PREDICT``, returns the pandas object
   now. The time series models return pandas objects with either value.
-  :pr:`12887`
+  Use ``iloc`` to select by position, or ``np.asarray(results.predict())``
+  for the array. :pr:`12617`, :pr:`12887`
 - ``t_test`` of a single restriction returns the shapes of statsmodels 0.15
   again: ``sd``, ``tvalue`` and ``statistic`` have shape (1, 1) and ``pvalue``
   is a 0-d array. These shapes are deprecated and give a ``FutureWarning``. In
