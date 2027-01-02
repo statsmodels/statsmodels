@@ -1,0 +1,3 @@
+- ``add_trend`` now finds a constant column of booleans. A boolean ndarray
+  raised a ``TypeError``, and a second constant was added to a DataFrame, also
+  with ``has_constant="raise"``. :pr:`13113`
