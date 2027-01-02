@@ -1,0 +1,4 @@
+- ``ArmaProcess.isstationary`` and ``isinvertible``, and the methods
+  ``getisstationary`` and ``getisinvertible`` of ``VarmaPoly``, could report a
+  unit root as stationary or invertible because of rounding, and ``arma_acovf``
+  returned a meaningless autocovariance instead of raising. :pr:`13098`
