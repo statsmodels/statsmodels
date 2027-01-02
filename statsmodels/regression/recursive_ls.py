@@ -1278,8 +1278,8 @@ class RecursiveLSResults(MLEResults):
 
         Parameters
         ----------
-        alpha : float, optional
-            The plotted significance bounds are alpha %.
+        alpha : {0.01, 0.02, 0.05, 0.1, 0.2}, optional
+            The significance level of the plotted bounds. Default is 0.05.
         legend_loc : str, optional
             The location of the legend in the plot. Default is upper left.
         fig : Figure, optional
