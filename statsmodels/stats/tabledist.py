@@ -90,11 +90,15 @@ class TableDist:
         self.alpha = np.asarray(alpha)
         if self.alpha.ndim != 1:
             raise ValueError("alpha is not 1d")
+        if self.alpha.size == 0 or not np.all(np.isfinite(self.alpha)):
+            raise ValueError("alpha must be non-empty and finite")
         elif (np.diff(self.alpha) <= 0).any():
             raise ValueError("alpha is not sorted")
         self.size = np.asarray(size)
         if self.size.ndim != 1:
             raise ValueError("size is not 1d")
+        if self.size.size == 0 or not np.all(np.isfinite(self.size)):
+            raise ValueError("size must be non-empty and finite")
         elif (np.diff(self.size) <= 0).any():
             raise ValueError("size is not sorted")
         self.crit_table = np.asarray(crit_table)
@@ -103,7 +107,10 @@ class TableDist:
                              "(len(size), len(alpha))")
 
         self.n_alpha = len(alpha)
-        self.signcrit = np.sign(np.diff(self.crit_table, 1).mean())
+        if self.n_alpha > 1:
+            self.signcrit = np.sign(np.diff(self.crit_table, 1).mean())
+        else:
+            self.signcrit = 0.0
         self.asymptotic = None
         max_size = self.max_size = max(size)
 
@@ -144,6 +151,13 @@ class TableDist:
 
     @cache_readonly
     def polyrbf(self):
+        if self.size.size == 1 and self.alpha.size == 1:
+            val = float(self.crit_table[0, 0])
+            return lambda n, p: np.full(
+                np.broadcast_shapes(np.asarray(n).shape, np.asarray(p).shape),
+                val,
+                dtype=float,
+            )
         xs, xa = np.meshgrid(self.size.astype(float), self.alpha)
         polyrbf = Rbf(xs.ravel(), xa.ravel(), self.crit_table.T.ravel(),
                       function="linear")
