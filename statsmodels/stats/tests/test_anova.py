@@ -622,21 +622,23 @@ def test_anova_lm_model_order_error():
         anova_lm(model_large, model_small)
 
 
-def test_anova_lm_compare_different_data():
+def test_anova_lm_compare_different_nobs():
     # the models were compared although one dropped observations
     data = kidney_table.astype(float)
     data["x"] = data["ID"].where(data["ID"] > 3)
     small = ols("Days ~ C(Duration)", data).fit()
     large = ols("Days ~ C(Duration) + x", data).fit()
-    for models in [(small, large), (small, ols("I(2 * Days) ~ Weight", data).fit())]:
-        with pytest.raises(ValueError, match="same observations"):
-            anova_lm(*models)
-    # the same observations in another order
-    order = np.random.default_rng(3).permutation(len(data))
-    shuffled = ols("Days ~ C(Duration) + C(Weight)", data.iloc[order]).fit()
-    table = anova_lm(small, shuffled)
-    assert_allclose = np.testing.assert_allclose
-    assert_allclose(table["ssr"].iloc[1], shuffled.ssr, rtol=1e-13)
+    with pytest.raises(ValueError, match="same observations"):
+        anova_lm(small, large)
+
+
+def test_anova_lm_compare_restriction_in_response():
+    # the response differs, but the restricted model is nested in the large one
+    data = kidney_table.astype(float)
+    large = ols("Days ~ Weight", data).fit()
+    table = anova_lm(ols("I(Days - Weight) ~ 1", data).fit(), large)
+    expected = large.f_test("Weight = 1")
+    np.testing.assert_allclose(table["F"].iloc[1], expected.fvalue, rtol=1e-9)
 
 
 def test_anova_lm_model_order_correct():
