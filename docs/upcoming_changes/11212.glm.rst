@@ -1,0 +1,4 @@
+- Count models, including the truncated and zero-inflated models, now accept
+  scalar and zero-dimensional ``offset`` and ``exposure`` values. Previously
+  a scalar raised ``IndexError`` instead of being broadcast to every
+  observation. :pr:`11212`
