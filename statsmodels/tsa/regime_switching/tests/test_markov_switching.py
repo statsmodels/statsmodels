@@ -262,6 +262,15 @@ def test_initialize_known_array_like(convert):
     assert_allclose(mod.initial_probabilities(params), [0.2, 0.3, 0.5], rtol=1e-15)
 
 
+def test_initialize_known_negative_rounding_error():
+    # A probability that is negative by less than tol is accepted
+    mod = markov_switching.MarkovSwitching(np.ones(10), k_regimes=2)
+    mod.initialize_known([1 + 1e-12, -1e-12])
+    assert_allclose(
+        mod.initial_probabilities(np.r_[0.5, 0.5]), [1 + 1e-12, 1e-20], rtol=1e-15
+    )
+
+
 def test_initialize_known_copies_probabilities():
     # Changing the array afterwards does not change the model
     mod = markov_switching.MarkovSwitching(np.ones(10), k_regimes=2)
@@ -296,8 +305,8 @@ def test_initialize_known_wrong_length_raises(probabilities):
 
 @pytest.mark.parametrize(
     "probabilities",
-    [[0.2, 0.2], [0.2, 0.2, 0.6], [[0.2, 0.8]]],
-    ids=["not-summing-to-one", "too-long", "2d"],
+    [[0.2, 0.2], [0.2, 0.2, 0.6], [[0.2, 0.8]], [1.5, -0.5]],
+    ids=["not-summing-to-one", "too-long", "2d", "negative"],
 )
 @pytest.mark.parametrize("previous", ["steady-state", "known"])
 def test_initialize_known_failure_keeps_initialization(probabilities, previous):
@@ -315,6 +324,21 @@ def test_initialize_known_failure_keeps_initialization(probabilities, previous):
     with pytest.raises(ValueError):
         mod.initialize_known(probabilities)
     assert_allclose(mod.initial_probabilities(params), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    "method", ["filter", "smooth", "loglike", "loglikeobs", "predict", "fit"]
+)
+def test_too_many_params_raise(method):
+    mod = markov_regression.MarkovRegression(np.arange(10.0) % 3, k_regimes=2)
+    params = np.r_[0.9, 0.2, 0.0, 1.0, 1.0, 5.0]
+    kwargs = {}
+    if method == "fit":
+        args, kwargs = (), {"start_params": params, "disp": False}
+    else:
+        args = (params,)
+    with pytest.raises(ValueError, match="params must have 5 elements, got 6"):
+        getattr(mod, method)(*args, **kwargs)
 
 
 @pytest.mark.parametrize(

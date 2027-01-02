@@ -553,6 +553,13 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
     This model is new and API stability is not guaranteed, although changes
     will be made in a backwards compatible way if possible.
 
+    .. versionchanged:: 0.16.0
+
+       `filter`, `smooth`, `loglike`, `fit` and the other methods that filter
+       the data raise a ValueError if the parameters have more than
+       `k_params` elements. The extra elements were ignored, and were kept in
+       the parameters of the results.
+
     References
     ----------
     Kim, Chang-Jin, and Charles R. Nelson. 1999.
@@ -654,7 +661,7 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         ----------
         probabilities : array_like
             Array of initial probabilities for each regime, of shape
-            (k_regimes,). Must sum to one.
+            (k_regimes,). Must be non-negative and sum to one.
         tol : float, optional
             The tolerance to use when checking that `probabilities` sums to
             one. Default is 1e-8.
@@ -666,6 +673,11 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
            A call that raises a ValueError keeps the previous initialization.
            It set the initialization to known without probabilities, so that
            the model could no longer compute the initial probabilities.
+
+        .. versionchanged:: 0.16.0
+
+           A negative probability raises a ValueError. It was replaced by
+           1e-20, so that the initial probabilities did not sum to one.
         """
         # copy, so that the model does not share the caller's array
         probabilities = array_like(
@@ -677,6 +689,8 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
             )
         if not np.abs(np.sum(probabilities) - 1) < tol:
             raise ValueError("Initial probabilities vector must sum to one.")
+        if np.any(probabilities.real < -tol):
+            raise ValueError("Initial probabilities must be non-negative.")
         # Set only now, so that a failed call keeps the previous initialization
         self._initialization = "known"
         self._initial_probabilities = probabilities
@@ -976,6 +990,12 @@ class MarkovSwitching(tsbase.TimeSeriesModel):
         raise NotImplementedError
 
     def _filter(self, params):
+        # The parameters are selected by position, extra ones would be ignored
+        if len(params) > self.k_params:
+            raise ValueError(
+                f"params must have {self.k_params} elements, got {len(params)}"
+            )
+
         # Get the regime transition matrix
         regime_transition = self.regime_transition_matrix(params)
         # Get the initial probabilities

@@ -1,0 +1,4 @@
+- Markov switching models raise for ``params`` with too many elements, for a
+  ``switching_variance`` sequence that contains a false value and for negative
+  probabilities in ``initialize_known``. They were silently ignored or changed
+  before. :pr:`13212`
