@@ -707,9 +707,7 @@ class TestHoltWinters:
             initialization_method="estimated",
             use_boxcox=True,
         )
-        # After the brute force search over the smoothing parameters, the
-        # optimizer stops in a local optimum (SSE 48.2 against 44.0)
-        fit1 = mod.fit(use_brute=False)
+        fit1 = mod.fit()
         assert_almost_equal(
             fit1.forecast(8),
             [59.96, 38.63, 47.48, 51.89, 62.81, 41.0, 50.06, 54.57],

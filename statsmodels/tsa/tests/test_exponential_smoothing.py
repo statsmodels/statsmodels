@@ -37,6 +37,7 @@ from statsmodels.tools.sm_exceptions import (
 from statsmodels.tools.testing import warns_or_none
 from statsmodels.tools.tools import Bunch
 from statsmodels.tsa import holtwinters
+from statsmodels.tsa.exponential_smoothing import ets
 from statsmodels.tsa.exponential_smoothing.base import (
     StateSpaceMLEModel,
     StateSpaceMLEResults,
@@ -45,6 +46,7 @@ from statsmodels.tsa.exponential_smoothing.ets import ETSModel, _BoxTransform
 from statsmodels.tsa.exponential_smoothing.initialization import (
     _initialization_heuristic,
     _initialization_simple,
+    _second_start_heuristic,
 )
 import statsmodels.tsa.statespace.exponential_smoothing as statespace
 from statsmodels.tsa.tests._contract import series_forms
@@ -835,6 +837,100 @@ def test_initialization_heuristic_mul_trend_r(endog, expected):
     )
     actual = [model.initial_level, model.initial_trend]
     assert_allclose(actual, expected, rtol=1e-10)
+
+
+def _two_starts_series(kind, seed):
+    # Series with several local optima
+    rng = np.random.default_rng(seed)
+    time = np.arange(1, 41)
+    season = np.tile(rng.standard_normal(4), 10)
+    season -= season[:4].mean()
+    steps, noise = rng.standard_normal((2, 40))
+    if kind == "add":
+        return 100 + 2 * time + 3 * np.cumsum(steps) + 10 * season + 10 * noise
+    log_level = 0.1 * time + 0.03 * np.cumsum(steps)
+    return 100 * np.exp(log_level + 0.1 * season + 0.1 * noise)
+
+
+@pytest.mark.parametrize("model", ["ets", "holtwinters"])
+@pytest.mark.parametrize(
+    "trend, seasonal, seed",
+    [("add", "add", 226), ("mul", "mul", 104), ("mul", "mul", 69), ("mul", None, 242)],
+)
+@pytest.mark.filterwarnings("ignore::statsmodels.tools.sm_exceptions.ConvergenceWarning")
+def test_estimated_two_starts(model, trend, seasonal, seed, monkeypatch):
+    # A default fit is the better of the fits from the two starts. It was the
+    # fit from the second one before 0.16.0
+    endog = _two_starts_series(trend, seed)
+    periods = 4 if seasonal else None
+    args = (trend, seasonal, periods)
+    starts = [
+        _initialization_heuristic(endog, *args)[:2],
+        _second_start_heuristic(endog, *args),
+    ]
+    module = ets if model == "ets" else holtwinters.model
+    cls = module.ETSModel if model == "ets" else module.ExponentialSmoothing
+
+    def fit():
+        mod = cls(endog, trend=trend, seasonal=seasonal, seasonal_periods=periods)
+        res = mod.fit(disp=False) if model == "ets" else mod.fit()
+        return res.llf if model == "ets" else -np.log(res.sse)
+
+    actual = fit()
+    monkeypatch.setattr(module, "_second_start_heuristic", lambda *args: None)
+    single = []
+    for start in starts:
+        heuristic = _initialization_heuristic(endog, *args)
+        monkeypatch.setattr(
+            module,
+            "_initialization_heuristic",
+            lambda *args, value=(*start, heuristic[2]), **kwargs: value,
+        )
+        single.append(fit())
+    assert_allclose(actual, max(single), rtol=1e-6)
+
+
+@pytest.mark.parametrize("model", ["ets", "holtwinters"])
+def test_estimated_two_starts_fixed_states(model, monkeypatch):
+    # The starts only differ in the initial level and trend
+    def raises(*args):
+        raise AssertionError("the second start is not needed")
+
+    module = ets if model == "ets" else holtwinters.model
+    monkeypatch.setattr(module, "_second_start_heuristic", raises)
+    endog = _two_starts_series("add", 226)
+    cls = module.ETSModel if model == "ets" else module.ExponentialSmoothing
+    mod = cls(endog, trend="add", seasonal="add", seasonal_periods=4)
+    with mod.fix_params({"initial_level": 100.0, "initial_trend": 2.0}):
+        res = mod.fit()
+    if model == "ets":
+        assert_allclose([res.initial_level, res.initial_trend], [100, 2])
+    else:
+        assert res.params["initial_level"] == 100
+        assert res.params["initial_trend"] == 2
+
+
+@pytest.mark.parametrize("model", ["ets", "holtwinters"])
+def test_estimated_two_starts_warns_once(model):
+    endog = _two_starts_series("add", 226)
+    kwargs = dict(trend="add", seasonal="add", seasonal_periods=4)
+    if model == "ets":
+        mod = ETSModel(endog, **kwargs)
+        fit_kwargs = dict(maxiter=1, disp=False)
+    else:
+        mod = holtwinters.ExponentialSmoothing(endog, **kwargs)
+        fit_kwargs = dict(minimize_kwargs={"options": {"maxiter": 1}})
+    with pytest.warns(ConvergenceWarning) as record:
+        mod.fit(**fit_kwargs)
+    assert len([w for w in record if w.category is ConvergenceWarning]) == 1
+    if model == "ets":
+        mod = ETSModel(pd.Series(endog), **kwargs)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            params = mod.fit(
+                maxiter=1, disp=False, return_params=True, warn_convergence=False
+            )
+        assert isinstance(params, np.ndarray)
 
 
 def test_initialization_heuristic_mul_trend_seasonal_fallback():

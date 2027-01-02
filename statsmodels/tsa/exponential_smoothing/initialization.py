@@ -86,7 +86,7 @@ def _initialization_simple(endog, trend=False, seasonal=False,
 
 
 def _initialization_heuristic(endog, trend=False, seasonal=False,
-                              seasonal_periods=None):
+                              seasonal_periods=None, intercept=False):
     """
     Compute heuristic initial values for level, trend, and seasonal components
 
@@ -105,6 +105,11 @@ def _initialization_heuristic(endog, trend=False, seasonal=False,
     seasonal_periods : int, optional
         The number of periods in a complete seasonal cycle. Required if
         `seasonal` is 'add' or 'mul'.
+    intercept : bool, optional
+        If True, the level is the intercept of the line described in the
+        notes, one period before its first value, and a multiplicative trend
+        is relative to the intercept. Only used for the second start of
+        "estimated" fits, see `_second_start_heuristic`. Default is False.
 
     Returns
     -------
@@ -212,7 +217,7 @@ def _initialization_heuristic(endog, trend=False, seasonal=False,
 
     # Trend / Level
     # The moving average that replaces seasonal data starts later than the data
-    start = seasonal_periods // 2 if seasonal else 0
+    start = seasonal_periods // 2 if seasonal and not intercept else 0
     exog = np.c_[np.ones(10), np.arange(10) + 1 + start]
     endog = np.atleast_2d(endog).T
     beta = np.squeeze(np.linalg.pinv(exog).dot(endog[:10]))
@@ -221,6 +226,8 @@ def _initialization_heuristic(endog, trend=False, seasonal=False,
     initial_trend = None
     if trend == "add":
         initial_trend = beta[1]
+    elif trend == "mul" and intercept:
+        initial_trend = 1 + beta[1] / beta[0]
     elif trend == "mul":
         # Use the first values of the line: its intercept can be negative
         first = beta[0] + beta[1]
@@ -231,6 +238,43 @@ def _initialization_heuristic(endog, trend=False, seasonal=False,
             initial_level = endog[0, 0] / initial_trend**start
 
     return initial_level, initial_trend, initial_seasonal
+
+
+def _second_start_heuristic(endog, trend=False, seasonal=False,
+                            seasonal_periods=None):
+    """
+    Second start values of the level and trend for "estimated" fits
+
+    Parameters
+    ----------
+    endog : ndarray
+        The observed time-series process :math:`y`.
+    trend : {'add', 'mul'} or None, optional
+        The type of trend component.
+    seasonal : {'add', 'mul'} or None, optional
+        The type of seasonal component.
+    seasonal_periods : int, optional
+        The number of periods in a complete seasonal cycle.
+
+    Returns
+    -------
+    tuple of (float, float or None) or None
+        The level and trend, or None if there is no second start: the values
+        are those of `_initialization_heuristic`, or the series is too short
+        for the heuristic.
+
+    Notes
+    -----
+    The sum of squared errors of these models can have several local minima.
+    The heuristic values and the intercept of the same line, which statsmodels
+    used before 0.16.0, lead to the best one about equally often.
+    """
+    min_obs = 10 + 2 * (seasonal_periods // 2) if seasonal else 10
+    if len(endog) < min_obs or not (seasonal or trend == "mul"):
+        return None
+    return _initialization_heuristic(
+        endog, trend, seasonal, seasonal_periods, intercept=True
+    )[:2]
 
 
 def _data_scale(endog):

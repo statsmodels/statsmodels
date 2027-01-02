@@ -171,7 +171,10 @@ from statsmodels.tools._validation import (
 from statsmodels.tools.docstring_helpers import Appender
 from statsmodels.tools.numdiff import approx_fprime, approx_hess
 from statsmodels.tools.rng_qrng import check_random_state
-from statsmodels.tools.sm_exceptions import HessianInversionWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    HessianInversionWarning,
+)
 from statsmodels.tools.tools import Bunch, _pinv_extended_scaled
 import statsmodels.tsa.base.tsa_model as tsbase
 from statsmodels.tsa.exponential_smoothing import base
@@ -180,6 +183,7 @@ from statsmodels.tsa.exponential_smoothing.initialization import (
     _data_scale,
     _initialization_heuristic,
     _initialization_simple,
+    _second_start_heuristic,
 )
 from statsmodels.tsa.statespace.tools import (
     _COV_NOT_PSD_MESSAGE,
@@ -1138,6 +1142,27 @@ class ETSModel(base.StateSpaceMLEModel):
         total = self.seasonal_periods if self.seasonal == "mul" else 0
         return total - np.sum(initial_seasonal)
 
+    @property
+    def _second_start_params(self):
+        """
+        Second default start params, or None if there is only one start
+        """
+        names = [
+            name for name in ("initial_level", "initial_trend") if name in self.param_names
+        ]
+        fixed = self._fixed_params if self._has_fixed_params else {}
+        if self.initialization_method != "estimated" or all(n in fixed for n in names):
+            return None
+        states = _second_start_heuristic(
+            self.endog, self.trend, self.seasonal, self.seasonal_periods
+        )
+        if states is None:
+            return None
+        params = self.start_params
+        for name, value in zip(names, states, strict=False):
+            params[self._params_index[name]] = value
+        return params
+
     def _convert_and_bound_start_params(self, params):
         """This converts start params to internal params, sets internal-only parameters as bounded, sets bounds for fixed parameters, and then makes sure that all start parameters are within the specified bounds"""
         internal_params = self._internal_params(params)
@@ -1232,7 +1257,8 @@ class ETSModel(base.StateSpaceMLEModel):
         ----------
         start_params : array_like, optional
             Initial values for parameters that will be optimized. If this is
-            ``None``, default values will be used.
+            ``None``, default values will be used. If the initial states are
+            estimated, there can be two sets of them, see Notes.
             The length of this depends on the chosen model. This should contain
             the parameters in the following order, skipping parameters that do
             not exist in the chosen model.
@@ -1351,6 +1377,18 @@ class ETSModel(base.StateSpaceMLEModel):
            ``scipy.optimize.fmin_l_bfgs_b``, with which fits stopped short of
            the maximum more often.
 
+        The log-likelihood can have several local maxima. If the initial states
+        are estimated and `start_params` is None, a model with a seasonal
+        component or a multiplicative trend is therefore fit from two starts,
+        and the fit with the higher log-likelihood is returned. They differ in
+        the initial level and trend: the "heuristic" values, and those of the
+        same line without placing it in time, which were the only start before
+        0.16.0. `callback` is called, and messages are printed, in both fits.
+
+        .. versionchanged:: 0.16.0
+
+           Added the second start.
+
         The other solvers cannot take bounds, so they minimize the negative
         log-likelihood over unconstrained values that are mapped to the
         bounds: a scaled logistic function if a parameter has a lower and an
@@ -1386,9 +1424,50 @@ class ETSModel(base.StateSpaceMLEModel):
 
         if start_params is None:
             start_params = self.start_params
+            second_start_params = self._second_start_params
         else:
             start_params = np.asarray(start_params)
+            second_start_params = None
 
+        warn_convergence = kwargs.pop("warn_convergence", True)
+        args = (method, maxiter, full_output, disp, callback)
+        final_params, mlefit = self._fit_from_start(start_params, *args, **kwargs)
+        if second_start_params is not None:
+            second = self._fit_from_start(second_start_params, *args, **kwargs)
+            llf, second_llf = self.loglike(final_params), self.loglike(second[0])
+            # Use the second fit if it is better by more than rounding
+            if second_llf > llf + 1e-6 * self.nobs or np.isnan(llf):
+                final_params, mlefit = second
+        retvals = mlefit.mle_retvals
+        if (
+            warn_convergence
+            and isinstance(retvals, dict)
+            and not retvals["converged"]
+        ):
+            warnings.warn(
+                "Maximum Likelihood optimization failed to converge. Check "
+                "mle_retvals",
+                ConvergenceWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
+
+        if return_params:
+            return final_params
+        else:
+            result = self.smooth(final_params, param_index=param_index)
+            result.mlefit = mlefit
+            result.mle_retvals = mlefit.mle_retvals
+            result.mle_settings = mlefit.mle_settings
+            return result
+
+    def _fit_from_start(
+        self, start_params, method, maxiter, full_output, disp, callback, **kwargs
+    ):
+        """
+        Optimize from `start_params` and return the parameters and the fit
+
+        It does not warn if the optimizer did not converge.
+        """
         if self._has_fixed_params and len(self._free_params_index) == 0:
             final_params = np.asarray(list(self._fixed_params.values()))
             mlefit = Bunch(params=start_params, mle_retvals=None, mle_settings=None)
@@ -1497,6 +1576,7 @@ class ETSModel(base.StateSpaceMLEModel):
                     disp=disp,
                     callback=fit_callback,
                     skip_hessian=True,
+                    warn_convergence=False,
                     **kwargs,
                 )
             # report the parameters of the model, not the values of the optimizer
@@ -1530,14 +1610,7 @@ class ETSModel(base.StateSpaceMLEModel):
                 fitted_params[-1] = self._last_initial_seasonal(fitted_params[6:-1])
             final_params = self._model_params(fitted_params)
 
-        if return_params:
-            return final_params
-        else:
-            result = self.smooth(final_params, param_index=param_index)
-            result.mlefit = mlefit
-            result.mle_retvals = mlefit.mle_retvals
-            result.mle_settings = mlefit.mle_settings
-            return result
+        return final_params, mlefit
 
     def _loglike_internal(
         self,
