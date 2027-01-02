@@ -1337,56 +1337,92 @@ def test_summary_col_model_names_tuples_deprecated(ols_res):
         summary_col([ols_res] * 2, model_names=[("a", "1")] * 2)
 
 
+_CONTAINER_MSG = "A set, a dict or the keys or values of a dict as {} are"
+
+
+@pytest.mark.parametrize(
+    "make",
+    [lambda names: (name for name in names), iter],
+    ids=["generator", "iterator"],
+)
+def test_summary_col_regressor_order_iterables(ols_res, make):
+    # the same table as for a list
+    kwargs = {"drop_omitted": True, "include_r2": False}
+    expected = summary_col(ols_res, regressor_order=["x2", "x1"], **kwargs)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        tab = summary_col(ols_res, regressor_order=make(["x2", "x1"]), **kwargs)
+    assert list(tab.tables[0].index)[:4] == ["x2", "", "x1", ""]
+    pd.testing.assert_frame_equal(tab.tables[0], expected.tables[0])
+
+
 @pytest.mark.parametrize(
     "make",
     [
         dict.fromkeys,
         lambda names: dict.fromkeys(names).keys(),
         lambda names: dict(enumerate(names)).values(),
-        lambda names: (name for name in names),
-        iter,
     ],
-    ids=["dict", "keys", "values", "generator", "iterator"],
+    ids=["dict", "keys", "values"],
 )
-def test_summary_col_regressor_order_iterables(ols_res, make):
-    # the same table as for a list, as in 0.15.0 for a dict and its views
+def test_summary_col_regressor_order_dict_deprecated(ols_res, make):
+    # the same table as for a list, as in 0.15.0, with a warning
     kwargs = {"drop_omitted": True, "include_r2": False}
     expected = summary_col(ols_res, regressor_order=["x2", "x1"], **kwargs)
-    tab = summary_col(ols_res, regressor_order=make(["x2", "x1"]), **kwargs)
+    with pytest.warns(FutureWarning, match=_CONTAINER_MSG.format("regressor_order")):
+        tab = summary_col(ols_res, regressor_order=make(["x2", "x1"]), **kwargs)
     assert list(tab.tables[0].index)[:4] == ["x2", "", "x1", ""]
     pd.testing.assert_frame_equal(tab.tables[0], expected.tables[0])
 
 
 @pytest.mark.parametrize("container", [set, frozenset])
-def test_summary_col_regressor_order_set(ols_res, container):
+def test_summary_col_regressor_order_set_deprecated(ols_res, container):
     # a set has no order, but its names are the ones to keep
-    tab = summary_col(
-        ols_res,
-        regressor_order=container(["x2", "x1"]),
-        drop_omitted=True,
-        include_r2=False,
-    ).tables[0]
+    with pytest.warns(FutureWarning, match=_CONTAINER_MSG.format("regressor_order")):
+        tab = summary_col(
+            ols_res,
+            regressor_order=container(["x2", "x1"]),
+            drop_omitted=True,
+            include_r2=False,
+        ).tables[0]
     assert sorted(label for label in tab.index[:4] if label) == ["x1", "x2"]
     assert "const" not in tab.index
+
+
+@pytest.fixture(scope="module")
+def fe_res():
+    rng = np.random.default_rng(12345)
+    data = pd.DataFrame(
+        {"y": rng.standard_normal(30), "x": rng.standard_normal(30)}
+    )
+    data["group"] = np.arange(30) % 3
+    return OLS.from_formula("y ~ x + C(group)", data).fit()
 
 
 @pytest.mark.parametrize(
     "make",
     [
         set,
+        dict.fromkeys,
         lambda names: dict.fromkeys(names).keys(),
-        lambda names: (name for name in names),
+        lambda names: dict(enumerate(names)).values(),
     ],
-    ids=["set", "keys", "generator"],
+    ids=["set", "dict", "keys", "values"],
 )
-def test_summary_col_fixed_effects_iterables(make):
-    rng = np.random.default_rng(12345)
-    data = pd.DataFrame(
-        {"y": rng.standard_normal(30), "x": rng.standard_normal(30)}
-    )
-    data["group"] = np.arange(30) % 3
-    res = OLS.from_formula("y ~ x + C(group)", data).fit()
-    expected = summary_col(res, fixed_effects=["group"]).tables[0]
-    tab = summary_col(res, fixed_effects=make(["group"])).tables[0]
+def test_summary_col_fixed_effects_containers_deprecated(fe_res, make):
+    expected = summary_col(fe_res, fixed_effects=["group"]).tables[0]
+    with pytest.warns(FutureWarning, match=_CONTAINER_MSG.format("fixed_effects")):
+        tab = summary_col(fe_res, fixed_effects=make(["group"])).tables[0]
+    assert "group FE" in tab.index
+    pd.testing.assert_frame_equal(tab, expected)
+
+
+def test_summary_col_fixed_effects_generator(fe_res):
+    expected = summary_col(fe_res, fixed_effects=["group"]).tables[0]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        tab = summary_col(
+            fe_res, fixed_effects=(name for name in ["group"])
+        ).tables[0]
     assert "group FE" in tab.index
     pd.testing.assert_frame_equal(tab, expected)

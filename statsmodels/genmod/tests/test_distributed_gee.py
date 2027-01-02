@@ -395,7 +395,8 @@ def test_callable_partitions_and_names():
     assert "dose" in text
     assert "count" in text
     assert "No. partitions:" in text
-    assert_allclose(res.t_test("dose = 0").pvalue, res.pvalues[2], rtol=1e-12)
+    tt = res.t_test("dose = 0", future_shape=True)
+    assert_allclose(tt.pvalue, res.pvalues[2], rtol=1e-12)
 
 
 def test_summary_names_without_warning():
@@ -426,7 +427,8 @@ def test_use_t():
     assert_allclose(res.conf_int(), full.conf_int(), rtol=1e-7)
     tt = res.t_test(np.eye(3))
     assert_allclose(tt.pvalue, full.pvalues, rtol=1e-7)
-    assert_allclose(res.t_test("x1 = 0").pvalue, full.pvalues[1], rtol=1e-7)
+    tt = res.t_test("x1 = 0", future_shape=True)
+    assert_allclose(tt.pvalue, full.pvalues[1], rtol=1e-7)
 
 
 def test_use_t_too_few_groups():

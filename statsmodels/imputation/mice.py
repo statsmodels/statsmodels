@@ -124,7 +124,7 @@ from statsmodels.base.model import LikelihoodModelResults
 from statsmodels.formula._manager import FormulaManager, _match_constraint_labels
 from statsmodels.graphics import utils as gutils
 from statsmodels.regression.linear_model import OLS
-from statsmodels.stats.contrast import ContrastResults, _apply_flat
+from statsmodels.stats.contrast import ContrastResults, _apply_future_shape
 from statsmodels.tools._validation import (
     bool_like,
     dict_like,
@@ -1560,7 +1560,7 @@ class _MIInferenceMixin:
             df = 4 + 1 / z
         return stat, k, df
 
-    def t_test(self, r_matrix, cov_p=None, use_t=None, *, flat=None):
+    def t_test(self, r_matrix, cov_p=None, use_t=None, *, future_shape=None):
         r"""
         Compute a t-test for each linear hypothesis of the form Rb = q
 
@@ -1586,13 +1586,13 @@ class _MIInferenceMixin:
             Barnard-Rubin degrees of freedom of each hypothesis.  If False,
             they use the normal distribution.  The default is the `use_t`
             of the results.
-        flat : bool, optional
+        future_shape : bool, optional
             The shapes of ``sd``, ``tvalue``, ``statistic`` and ``pvalue`` for
             a single restriction. If True, they are 1-d arrays of shape (1,),
             as ``effect``. If False, ``sd``, ``tvalue`` and ``statistic`` have
             shape (1, 1) and ``pvalue`` is a 0-d array. None, the default,
             gives the same shapes as False with a ``FutureWarning``. With
-            several restrictions, `flat` has no effect.
+            several restrictions, `future_shape` has no effect.
 
             .. versionadded:: 0.16.0
 
@@ -1630,10 +1630,12 @@ class _MIInferenceMixin:
            With a single restriction, the shapes (1, 1) of ``sd``, ``tvalue``
            and ``statistic`` and the 0-d ``pvalue`` are deprecated. In
            statsmodels 0.18 these will be 1-d arrays of shape (1,), which
-           ``flat=True`` returns now.
+           ``future_shape=True`` returns now.
         """
         use_t = bool_like(use_t, "use_t", strict=True, optional=True)
-        flat = bool_like(flat, "flat", strict=True, optional=True)
+        future_shape = bool_like(
+            future_shape, "future_shape", strict=True, optional=True
+        )
         if use_t is None:
             use_t = self.use_t
         r_matrix, q_matrix = self._mi_constraints(r_matrix, "t_test")
@@ -1656,7 +1658,7 @@ class _MIInferenceMixin:
                 effect=effect, statistic=tvalue, sd=sd, distribution="norm"
             )
         if r_matrix.shape[0] == 1:
-            res = _apply_flat(res, flat, "t_test")
+            res = _apply_future_shape(res, future_shape, "t_test")
         return res
 
     def f_test(self, r_matrix, cov_p=None, invcov=None):
@@ -1724,7 +1726,7 @@ class _MIInferenceMixin:
         df_constraints=None,
         scalar=True,
         *,
-        flat=None,
+        future_shape=None,
     ):
         r"""
         Compute a Wald-test for a joint linear hypothesis
@@ -1760,13 +1762,14 @@ class _MIInferenceMixin:
         scalar : bool, optional
             Flag indicating whether the Wald test statistic and its p-value
             should be returned as floats (the default) or as arrays, see
-            `flat`.
-        flat : bool, optional
+            `future_shape`.
+        future_shape : bool, optional
             The shapes of the statistic and the p-value with ``scalar=False``.
             If True, they are 1-d arrays of shape (1,). If False, the
             statistic has shape (1, 1) and the p-value is a 0-d array. None,
             the default, gives the same shapes as False with a
-            ``FutureWarning``. With ``scalar=True``, `flat` has no effect.
+            ``FutureWarning``. With ``scalar=True``, `future_shape` has no
+            effect.
 
             .. versionadded:: 0.16.0
 
@@ -1818,7 +1821,7 @@ class _MIInferenceMixin:
 
            With ``scalar=False``, the shape (1, 1) of the statistic and the
            0-d p-value are deprecated. In statsmodels 0.18 both will be 1-d
-           arrays of shape (1,), which ``flat=True`` returns now.
+           arrays of shape (1,), which ``future_shape=True`` returns now.
 
         References
         ----------
@@ -1833,7 +1836,9 @@ class _MIInferenceMixin:
         """
         use_f = bool_like(use_f, "use_f", strict=True, optional=True)
         scalar = bool_like(scalar, "scalar", strict=True)
-        flat = bool_like(flat, "flat", strict=True, optional=True)
+        future_shape = bool_like(
+            future_shape, "future_shape", strict=True, optional=True
+        )
         if use_f is None:
             use_f = self.use_t
         r_matrix, q_matrix = self._mi_constraints(r_matrix, "wald_test")
@@ -1869,7 +1874,7 @@ class _MIInferenceMixin:
                 dist_args=(k,),
             )
         if not scalar:
-            res = _apply_flat(res, flat, "wald_test")
+            res = _apply_future_shape(res, future_shape, "wald_test")
         return res
 
 

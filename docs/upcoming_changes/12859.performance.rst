@@ -1,0 +1,4 @@
+- p-values, critical values and confidence intervals of t and z tests,
+  proportion tests, contingency tables, ``anova_oneway``, some diagnostic tests
+  and the power of t and z tests are computed faster. The results are the same.
+  :pr:`12859`

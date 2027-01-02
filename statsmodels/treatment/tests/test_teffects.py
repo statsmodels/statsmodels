@@ -11,6 +11,7 @@ from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
 
+from statsmodels._options import option_context
 from statsmodels.discrete.discrete_model import Logit, Poisson, Probit
 from statsmodels.genmod import families
 from statsmodels.genmod.generalized_linear_model import GLM
@@ -59,6 +60,7 @@ class TestTEffects:
         tind = np.asarray(dta_cat["mbsmoke_"])
         cls.teff = TreatmentEffect(mod, tind, results_select=res_probit)
 
+    @option_context("future.pandas_predict", True)
     def test_aux(self):
         prob = res_probit.predict()
         assert prob.shape == (4642,)
@@ -157,6 +159,7 @@ class TestTEffects:
 
     @pytest.mark.parametrize("meth", ["aipw", "aipw_wls"])
     @pytest.mark.parametrize("effect_group", [1, 0])
+    @option_context("future.pandas_predict", True)
     def test_aipw_effect_group(self, meth, effect_group):
         # no Stata reference values, check against direct computation
         teff = self.teff
@@ -297,6 +300,7 @@ def test_aipw_effect_group_doubleml(meth, effect_group):
 
 
 @pytest.mark.parametrize("meth", ["ipw", "ra", "aipw", "aipw_wls", "ipw_ra"])
+@option_context("future.pandas_predict", True)
 def test_effect_untreated_swapped_groups(meth):
     # Stata has no reference values for the effects on the untreated.
     # Swapping treated and controls turns them into the effects on the
@@ -551,6 +555,7 @@ def test_select_params_not_six(meth):
 
 @pytest.mark.parametrize("meth", ["ipw", "aipw", "aipw_wls", "ipw_ra"])
 @pytest.mark.parametrize("effect_group", ["all", 1, 0])
+@option_context("future.pandas_predict", True)
 def test_ps_bounds_gmm(meth, effect_group):
     # The moment conditions of the GMM have to clip the propensity score at
     # the same bounds as the point estimates. The estimates solve the exactly

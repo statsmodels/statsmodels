@@ -50,7 +50,7 @@ def check_ttest_tvalues(results):
     # test that t_test has same results a params, bse, tvalues, ...
     res = results
     mat = np.eye(len(res.params))
-    tt = res.t_test(mat, flat=True)
+    tt = res.t_test(mat, future_shape=True)
 
     assert_allclose(tt.effect, res.params, rtol=1e-12)
     assert_allclose(tt.sd, res.bse, rtol=1e-10)
@@ -68,7 +68,7 @@ def check_ttest_tvalues(results):
     # TODO: move this to test_attributes ?
     assert_(hasattr(res, "use_t"))
 
-    tt = res.t_test(mat[0], flat=True)
+    tt = res.t_test(mat[0], future_shape=True)
     tt.summary()  # smoke test for #1323
     pvalues = np.asarray(res.pvalues)
     assert_allclose(tt.pvalue, pvalues[0], rtol=5e-10)

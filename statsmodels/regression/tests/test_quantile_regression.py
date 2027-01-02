@@ -10,6 +10,7 @@ import pandas as pd
 import pytest
 import scipy.stats
 
+from statsmodels._options import option_context
 import statsmodels.api as sm
 from statsmodels.base.model import GenericLikelihoodModel
 from statsmodels.formula._manager import FormulaManager
@@ -139,6 +140,7 @@ def setup_fun(kernel="gau", bandwidth="bofinger"):
     return statsm, stata
 
 
+@option_context("future.pandas_predict", True)
 def test_fitted_residuals():
     data = sm.datasets.engel.load_pandas().data
 

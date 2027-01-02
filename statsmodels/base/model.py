@@ -23,8 +23,9 @@ from statsmodels.formula._manager import (
 from statsmodels.stats.contrast import (
     ContrastResults,
     WaldTestResults,
-    _apply_flat,
+    _apply_future_shape,
     _get_formula_param_offset,
+    _warn_future_shape,
     t_test_pairwise,
 )
 from statsmodels.tools._decorators import (
@@ -76,7 +77,11 @@ _missing_param_doc = """\
 missing : str, optional
         Available options are 'none', 'drop', and 'raise'. If 'none', no nan
         checking is done. If 'drop', any observations with nans are dropped.
-        If 'raise', an error is raised. Default is 'none'."""
+        If 'raise', an error is raised. Default is 'none'.
+
+        .. deprecated:: 0.16.0
+
+           None, which is read as 'none', is deprecated."""
 _extra_param_doc = """
     hasconst : None or bool, optional
         Indicates whether the RHS includes a user-supplied constant. If True,
@@ -96,7 +101,46 @@ def _constraint_names(results):
     return results.model.data.cov_names
 
 
-def _pinv_rank_restrictions(cov, scale, exog):
+def _max_rank_cluster(results):
+    """
+    Largest rank of a one-way cluster robust covariance
+
+    Parameters
+    ----------
+    results : LikelihoodModelResults
+        The results instance.
+
+    Returns
+    -------
+    int or None
+        None if the covariance of `results` is not one-way cluster robust.
+
+    Notes
+    -----
+    The covariance has one outer product for each cluster. The terms add to
+    zero, so that one of them is redundant, except with "cluster-crv3".
+    """
+    cov_type = getattr(results, "cov_type", "nonrobust").lower()
+    # "robust" of GEE is clustered by its groups
+    if cov_type == "robust" and hasattr(results.model, "num_group"):
+        return results.model.num_group - 1
+    if not cov_type.startswith("cluster"):
+        return None
+    groups = getattr(results, "cov_kwds", {}).get("groups")
+    if np.ndim(groups) != 1:
+        return None
+    return len(np.unique(groups)) - int(cov_type != "cluster-crv3")
+
+
+def _pinv_truncated(a, rank):
+    """
+    Pseudo-inverse of `a` that uses its `rank` largest singular values
+    """
+    u, s, vt = np.linalg.svd(a)
+    return (vt[:rank].T / s[:rank]) @ u[:, :rank].T
+
+
+def _pinv_rank_restrictions(cov, scale, exog, max_rank):
     """
     Pseudo-inverse and rank of the covariance of linear restrictions
 
@@ -109,6 +153,8 @@ def _pinv_rank_restrictions(cov, scale, exog):
         restriction with a unit of zero is not scaled.
     exog : ndarray or None
         The exog of the model.
+    max_rank : int or None
+        A known upper bound of the rank of `cov`, or None.
 
     Returns
     -------
@@ -125,6 +171,11 @@ def _pinv_rank_restrictions(cov, scale, exog):
     a larger rank than `cov`. They are those of `cov` itself otherwise, and if
     the rank is larger but the columns of `exog` are collinear, since rounding
     error in the covariance of the parameters can then look like a restriction.
+
+    If `max_rank` is smaller than the number of restrictions, `cov` is
+    singular, and rounding error can exceed the cutoffs of ``matrix_rank`` and
+    ``pinv``. Neither rank is then larger than `max_rank`, and the
+    pseudo-inverse uses that many of the largest singular values.
     """
     # Smaller singular values can be rounding error, which reaches 1e-12 of
     # the largest one in a cluster covariance with few clusters
@@ -134,11 +185,19 @@ def _pinv_rank_restrictions(cov, scale, exog):
     singular_values = np.linalg.svd(cov / scale, compute_uv=False)
     rank = np.sum(singular_values > rtol * singular_values.max(initial=0))
     rank_unscaled = np.linalg.matrix_rank(cov)
+    bounded = max_rank is not None and max_rank < len(cov)
+    if bounded:
+        rank = min(rank, max_rank)
+        rank_unscaled = min(rank_unscaled, max_rank)
     use_scaled = rank == len(cov) or rank > rank_unscaled
     if rank > rank_unscaled and exog is not None:
         norm = np.linalg.norm(exog, axis=0)
         norm = np.where(norm > 0, norm, 1.0)
         use_scaled = np_matrix_rank(exog / norm) == exog.shape[1]
+    if bounded:
+        if use_scaled:
+            return _pinv_truncated(cov / scale, rank) / scale, rank
+        return _pinv_truncated(cov, rank_unscaled), rank_unscaled
     if use_scaled:
         return np.linalg.pinv(cov / scale, rcond=rtol) / scale, rank
     return np.linalg.pinv(cov), rank_unscaled
@@ -2351,7 +2410,7 @@ class LikelihoodModelResults(Results):
         else:  # if r_matrix is None and column is None:
             return cov_p
 
-    def t_test(self, r_matrix, cov_p=None, use_t=None, *, flat=None):
+    def t_test(self, r_matrix, cov_p=None, use_t=None, *, future_shape=None):
         """
         Compute a t-test for each linear hypothesis of the form Rb = q
 
@@ -2380,13 +2439,13 @@ class LikelihoodModelResults(Results):
             is True, then the p-values are based on the t distribution. If
             use_t is False, then the p-values are based on the normal
             distribution.
-        flat : bool, optional
+        future_shape : bool, optional
             The shapes of ``sd``, ``tvalue``, ``statistic`` and ``pvalue`` for
             a single restriction. If True, they are 1-d arrays of shape (1,),
             as ``effect``. If False, ``sd``, ``tvalue`` and ``statistic`` have
             shape (1, 1) and ``pvalue`` is a 0-d array. None, the default,
             gives the same shapes as False with a ``FutureWarning``. With
-            several restrictions, `flat` has no effect.
+            several restrictions, `future_shape` has no effect.
 
             .. versionadded:: 0.16.0
 
@@ -2398,7 +2457,7 @@ class LikelihoodModelResults(Results):
             in `summary()`. With several restrictions, ``effect``, ``sd``,
             ``tvalue``, ``statistic`` and ``pvalue`` are 1-d arrays with one
             element for each restriction. With one restriction, their shapes
-            depend on `flat`.
+            depend on `future_shape`.
 
         See Also
         --------
@@ -2413,7 +2472,7 @@ class LikelihoodModelResults(Results):
            With a single restriction, the shapes (1, 1) of ``sd``, ``tvalue``
            and ``statistic`` and the 0-d ``pvalue`` are deprecated. In
            statsmodels 0.18 these will be 1-d arrays of shape (1,), which
-           ``flat=True`` returns now.
+           ``future_shape=True`` returns now.
 
         Examples
         --------
@@ -2430,7 +2489,7 @@ class LikelihoodModelResults(Results):
         r tests that the coefficients on the 5th and 6th independent
         variable are the same.
 
-        >>> T_test = results.t_test(r, flat=True)
+        >>> T_test = results.t_test(r, future_shape=True)
         >>> print(T_test)
                                      Test for Constraints
         ==============================================================================
@@ -2466,7 +2525,9 @@ class LikelihoodModelResults(Results):
         ==============================================================================
         """
         use_t = bool_like(use_t, "use_t", strict=True, optional=True)
-        flat = bool_like(flat, "flat", strict=True, optional=True)
+        future_shape = bool_like(
+            future_shape, "future_shape", strict=True, optional=True
+        )
         names = _constraint_names(self)
         mgr = FormulaManager()
         lc = mgr.get_linear_constraints(
@@ -2518,7 +2579,7 @@ class LikelihoodModelResults(Results):
                 distribution="norm",
             )
         if num_ttests == 1:
-            res = _apply_flat(res, flat, "t_test")
+            res = _apply_future_shape(res, future_shape, "t_test")
         return res
 
     def f_test(self, r_matrix, cov_p=None, invcov=None):
@@ -2643,7 +2704,7 @@ class LikelihoodModelResults(Results):
         df_constraints=None,
         scalar=True,
         *,
-        flat=None,
+        future_shape=None,
     ):
         """
         Compute a Wald-test for a joint linear hypothesis
@@ -2683,13 +2744,14 @@ class LikelihoodModelResults(Results):
         scalar : bool, optional
             Flag indicating whether the Wald test statistic and its p-value
             should be returned as floats (the default) or as arrays, see
-            `flat`.
-        flat : bool, optional
+            `future_shape`.
+        future_shape : bool, optional
             The shapes of the statistic and the p-value with ``scalar=False``.
             If True, they are 1-d arrays of shape (1,). If False, the
             statistic has shape (1, 1) and the p-value is a 0-d array. None,
             the default, gives the same shapes as False with a
-            ``FutureWarning``. With ``scalar=True``, `flat` has no effect.
+            ``FutureWarning``. With ``scalar=True``, `future_shape` has no
+            effect.
 
             .. versionadded:: 0.16.0
 
@@ -2732,15 +2794,25 @@ class LikelihoodModelResults(Results):
            Before, restrictions of variables in very different units could be
            dropped, which changed the statistic and its degrees of freedom.
 
+        .. versionchanged:: 0.16.0
+
+           With one-way clustering, and with the robust covariance of GEE,
+           the rank is at most the number of clusters minus one (the number of
+           clusters with "cluster-crv3"). Before, rounding error could be
+           counted as rank if there were more restrictions than that, and the
+           statistic was arbitrary.
+
         .. deprecated:: 0.16.0
 
            With ``scalar=False``, the shape (1, 1) of the statistic and the
            0-d p-value are deprecated. In statsmodels 0.18 both will be 1-d
-           arrays of shape (1,), which ``flat=True`` returns now.
+           arrays of shape (1,), which ``future_shape=True`` returns now.
         """
         use_f = bool_like(use_f, "use_f", strict=True, optional=True)
         scalar = bool_like(scalar, "scalar", strict=True)
-        flat = bool_like(flat, "flat", strict=True, optional=True)
+        future_shape = bool_like(
+            future_shape, "future_shape", strict=True, optional=True
+        )
         if use_f is None:
             # switch to use_t false if undefined
             use_f = hasattr(self, "use_t") and self.use_t
@@ -2787,6 +2859,8 @@ class LikelihoodModelResults(Results):
                 unscaled = self.cov_params(cov_p=cov_p)
             sd = np.sqrt(np.nan_to_num(np.abs(np.diag(unscaled))))
             scale = np.abs(r_matrix) @ sd
+            # not for a covariance that the caller provides
+            max_rank = _max_rank_cluster(self) if cov_p is None else None
             cov_p = self.cov_params(r_matrix=r_matrix, cov_p=cov_p)
             if np.isnan(cov_p).max():
                 raise ValueError(
@@ -2795,7 +2869,7 @@ class LikelihoodModelResults(Results):
                     "non-normal or have nan covariance"
                 )
             exog = getattr(self.model, "exog", None)
-            invcov, J_ = _pinv_rank_restrictions(cov_p, scale, exog)
+            invcov, J_ = _pinv_rank_restrictions(cov_p, scale, exog, max_rank)
             if J_ < J:
                 warnings.warn(
                     "covariance of constraints does not have full "
@@ -2837,11 +2911,17 @@ class LikelihoodModelResults(Results):
                 chi2=F, df_denom=J, statistic=F, distribution="chi2", dist_args=(J,)
             )
         if not scalar:
-            res = _apply_flat(res, flat, "wald_test")
+            res = _apply_future_shape(res, future_shape, "wald_test")
         return res
 
     def wald_test_terms(
-        self, skip_single=False, extra_constraints=None, combine_terms=None, scalar=True
+        self,
+        skip_single=False,
+        extra_constraints=None,
+        combine_terms=None,
+        scalar=True,
+        *,
+        future_shape=None,
     ):
         """
         Compute a sequence of Wald tests for terms over multiple columns
@@ -2892,6 +2972,15 @@ class LikelihoodModelResults(Results):
         scalar : bool, optional
             Flag indicating whether the Wald test statistic should be
             returned as a scalar float (the default) or as an array.
+        future_shape : bool, optional
+            The shapes of the statistic and the p-value of each term with
+            ``scalar=False``. If True, they are 1-d arrays of shape (1,). If
+            False, the statistic has shape (1, 1) and the p-value is a 0-d
+            array. None, the default, gives the same shapes as False with a
+            ``FutureWarning``. With ``scalar=True``, `future_shape` has no
+            effect.
+
+            .. versionadded:: 0.16.0
 
         Returns
         -------
@@ -2947,6 +3036,9 @@ class LikelihoodModelResults(Results):
         """
         # lazy import
         mgr = FormulaManager()
+        future_shape = bool_like(
+            future_shape, "future_shape", strict=True, optional=True
+        )
 
         result = self
         if extra_constraints is None:
@@ -3017,8 +3109,10 @@ class LikelihoodModelResults(Results):
         res_wald = []
         index = []
         for name, constraint in constraints + combined_constraints + extra_constraints:
-            # flat only matters for scalar=False: the shapes of 0.15
-            wt = result.wald_test(constraint, scalar=scalar, flat=False)
+            # the warning for the default is given once below
+            wt = result.wald_test(
+                constraint, scalar=scalar, future_shape=bool(future_shape)
+            )
             # Use rank-adjusted df from wald_test instead of
             # constraint.shape[0] which ignores rank deficiency.
             if use_t:
@@ -3040,6 +3134,8 @@ class LikelihoodModelResults(Results):
 
         table = DataFrame(res_wald, index=index, columns=col_names)
         res = WaldTestResults(None, distribution, None, table=table)
+        if not scalar and future_shape is None:
+            _warn_future_shape("wald_test_terms")
         return res
 
     def t_test_pairwise(self, term_name, method="hs", alpha=0.05, factor_labels=None):

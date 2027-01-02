@@ -513,7 +513,7 @@ class TestTtest2:
         data = longley.load()
         data.exog = add_constant(data.exog, prepend=False)
         res1 = OLS(data.endog, data.exog).fit()
-        cls.Ttest1 = res1.t_test(R)
+        cls.Ttest1 = res1.t_test(R, future_shape=True)
 
     def test_tvalue(self):
         assert_almost_equal(self.Ttest1.tvalue, -4.0167754636397284, DECIMAL_4)
@@ -4965,7 +4965,7 @@ def test_hc_leverage_one(cov_type, n_dummies, scale, weighted):
     assert np.all(np.isnan(cov[2:, :]))
     assert np.all(np.isnan(cov[:, 2:]))
     # nan of the dummies does not propagate to tests that do not use them
-    tt = res.t_test(np.eye(exog.shape[1])[1], flat=True)
+    tt = res.t_test(np.eye(exog.shape[1])[1], future_shape=True)
     assert_allclose(tt.sd, res_drop.bse[1:2], rtol=1e-8)
     assert np.isnan(res.fvalue)
     res.summary()

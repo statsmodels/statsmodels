@@ -2021,8 +2021,18 @@ class Equivalence(CovStruct):
       elements (corresponding to covariances).
     return_cov : bool, optional
       If True, `covariance_matrix` returns an estimate of the
-      covariance matrix, otherwise returns an estimate of the
-      correlation matrix.
+      covariance matrix of the response, otherwise returns an estimate
+      of the correlation matrix.  `dep_params` are then the covariances
+      of the Pearson residuals.
+
+      .. versionchanged:: 0.16.0
+
+         The covariance matrix includes the variance function of the
+         family, and the naive covariance of the parameters does not
+         multiply it by the scale.  Before, the estimates of families
+         with a non-constant variance function ignored it in the working
+         covariance, and the naive standard errors were too large or too
+         small by the square root of the scale.
 
     Notes
     -----
@@ -2079,6 +2089,8 @@ class Equivalence(CovStruct):
             self.labels = np.asarray(labels)
 
         self.return_cov = return_cov
+        # the cached means of the model and the scale estimated from them
+        self._scale_cache = (None, None)
 
     def _make_pairs(self, i, j):
         """
@@ -2273,7 +2285,27 @@ class Equivalence(CovStruct):
         cmat = cmat + cmat.T
         np.fill_diagonal(cmat, cmat.diagonal() / 2)
 
+        if self.return_cov:
+            # dep_params are covariances of the Pearson residuals
+            stdev = np.sqrt(self.model.family.variance(expval))
+            cmat *= np.outer(stdev, stdev)
+
         return cmat, not self.return_cov
+
+    @Appender(CovStruct.covariance_matrix_solve.__doc__)
+    def covariance_matrix_solve(self, expval, index, stdev, rhs):
+        soln = super().covariance_matrix_solve(expval, index, stdev, rhs)
+        if self.return_cov:
+            # GEE multiplies its working covariance by the scale, which a
+            # covariance matrix already includes, so use the covariance
+            # divided by the scale.  The scale is computed once for each
+            # update of the means.
+            means, scale = self._scale_cache
+            if means is not self.model.cached_means:
+                scale = self.model.estimate_scale()
+                self._scale_cache = (self.model.cached_means, scale)
+            soln = [x * scale for x in soln]
+        return soln
 
 
 # statsmodels 0.15 had these, deprecated until 0.18

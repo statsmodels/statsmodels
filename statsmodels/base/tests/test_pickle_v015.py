@@ -13,6 +13,7 @@ from numpy.testing import assert_allclose, assert_array_equal
 import pandas as pd
 import pytest
 
+from statsmodels._options import option_context
 import statsmodels.api as sm
 from statsmodels.discrete.truncated_model import HurdleCountModel
 from statsmodels.duration.api import PHReg, SurvfuncRight
@@ -121,6 +122,7 @@ def test_predict_after_remove_data(data, fit):
 
 
 @pytest.mark.parametrize("with_precision", [False, True])
+@option_context("future.pandas_predict", True)
 def test_betamodel(data, with_precision):
     exog = sm.add_constant(data[["a", "b"]])
     exog_prec = sm.add_constant(data[["a"]]) if with_precision else None
@@ -285,6 +287,7 @@ def test_hurdle_attributes(data):
     assert old.model.model2._nonnegative_alpha
 
 
+@option_context("future.pandas_predict", True)
 def test_phreg(data):
     exog = data[["a", "b"]]
     res = PHReg(data["time"], exog, status=data["status"], strata=None).fit()

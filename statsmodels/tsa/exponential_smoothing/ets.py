@@ -391,6 +391,14 @@ class ETSModel(base.StateSpaceMLEModel):
         Versions before 0.16.0 fixed ``initial_seasonal.<m-1>`` to 0 or 1
         instead, so a model with a fixed initial level is a different
         restriction there and gives a different fit.
+
+        .. versionchanged:: 0.16.0
+
+           The heuristic initial states changed. With a seasonal component the
+           level is no longer ``seasonal_periods // 2`` periods of the trend
+           off, and a multiplicative trend no longer gives a negative level for
+           positive data. This changes "heuristic" fits and the start values of
+           "estimated" ones.
     initial_level : float, optional
         The initial level component. Only used if initialization is 'known'.
     initial_trend : float, optional
@@ -2222,9 +2230,11 @@ class ETSResults(base.StateSpaceMLEResults):
             data.cov_names = cov_names
 
     @Appender(base.StateSpaceMLEResults.t_test.__doc__)
-    def t_test(self, r_matrix, cov_p=None, use_t=None, *, flat=None):
+    def t_test(self, r_matrix, cov_p=None, use_t=None, *, future_shape=None):
         with self._constraint_names():
-            return super().t_test(r_matrix, cov_p=cov_p, use_t=use_t, flat=flat)
+            return super().t_test(
+                r_matrix, cov_p=cov_p, use_t=use_t, future_shape=future_shape
+            )
 
     @Appender(base.StateSpaceMLEResults.wald_test.__doc__)
     def wald_test(
@@ -2236,7 +2246,7 @@ class ETSResults(base.StateSpaceMLEResults):
         df_constraints=None,
         scalar=True,
         *,
-        flat=None,
+        future_shape=None,
     ):
         with self._constraint_names():
             return super().wald_test(
@@ -2246,7 +2256,7 @@ class ETSResults(base.StateSpaceMLEResults):
                 use_f=use_f,
                 df_constraints=df_constraints,
                 scalar=scalar,
-                flat=flat,
+                future_shape=future_shape,
             )
 
     def _get_prediction_params(self, start_idx):

@@ -126,8 +126,8 @@ def test_ols():
     assert_allclose(res.mse_total, res_ols.mse_total)
 
     # Hypothesis tests
-    actual = res.t_test("m1 = 0")
-    desired = res_ols.t_test("m1 = 0")
+    actual = res.t_test("m1 = 0", future_shape=True)
+    desired = res_ols.t_test("m1 = 0", future_shape=True)
     assert_allclose(actual.statistic, desired.statistic)
     assert_allclose(actual.pvalue, desired.pvalue, atol=1e-15)
 
@@ -238,8 +238,8 @@ def test_glm(constraints):
             res.forecast(10, design=design)
 
     # Hypothesis tests
-    actual = res.t_test("m1 = 0")
-    desired = res_glm.t_test("m1 = 0")
+    actual = res.t_test("m1 = 0", future_shape=True)
+    desired = res_glm.t_test("m1 = 0", future_shape=True)
     assert_allclose(actual.statistic, desired.statistic)
     assert_allclose(actual.pvalue, desired.pvalue, atol=1e-15)
 

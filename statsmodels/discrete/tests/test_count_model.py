@@ -169,6 +169,7 @@ class TestZeroInflatedModel_offset(CheckGeneric):
         assert_allclose(self.res1.bse, self.res2.bse, rtol=1e-4)
 
     @pytest.mark.thread_unsafe(reason="count models are not threadsafe")
+    @option_context("future.pandas_predict", True)
     def test_exposure(self):
         # This test mostly the equivalence of offset and exposure = exp(offset)
         # use data arrays from class model
@@ -2038,6 +2039,15 @@ def test_zi_missing_exog_infl_without_dropped_rows():
 
     with pytest.raises(ValueError, match="different number of observations"):
         sm.ZeroInflatedPoisson.from_formula("y ~ x", data, exog_infl=exog_infl[:-1])
+
+
+def test_zi_unknown_missing_with_nan_raises():
+    # the nan is only in exog_infl
+    data = _zi_missing_data().dropna(subset=["y", "x"])
+    with pytest.raises(ValueError, match="missing must be one of"):
+        sm.ZeroInflatedPoisson(
+            data["y"], data[["const", "x"]], exog_infl=data[["z"]], missing="Drop"
+        )
 
 
 def test_zi_missing_raise():

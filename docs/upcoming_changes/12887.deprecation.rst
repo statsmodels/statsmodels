@@ -48,17 +48,17 @@
   the index of the data in statsmodels 0.18. The new option
   ``future.pandas_predict``, set with ``sm.set_option`` or the environment
   variable ``STATSMODELS_FUTURE_PANDAS_PREDICT``, returns the pandas object
-  now. ``PHReg`` and the time series models return pandas objects with either
-  value. :pr:`12887`
+  now. The time series models return pandas objects with either value.
+  :pr:`12887`
 - ``t_test`` of a single restriction returns the shapes of statsmodels 0.15
   again: ``sd``, ``tvalue`` and ``statistic`` have shape (1, 1) and ``pvalue``
   is a 0-d array. These shapes are deprecated and give a ``FutureWarning``. In
   statsmodels 0.18 they will be 1-d arrays of shape (1,). The new keyword
-  ``flat`` selects the shapes: ``flat=True`` returns the new ones now, and
-  ``flat=False`` keeps the old ones until then without the warning. Several
-  restrictions are unchanged. :pr:`12887`
+  ``future_shape`` selects the shapes: ``future_shape=True`` returns the new
+  ones now, and ``future_shape=False`` keeps the old ones until then without
+  the warning. Several restrictions are unchanged. :pr:`12887`
 - ``wald_test`` with ``scalar=False`` returns a statistic of shape (1, 1) and a
   0-d p-value again, as statsmodels 0.15, with a ``FutureWarning``. In
-  statsmodels 0.18 both will be 1-d arrays of shape (1,). ``flat=True`` returns
-  these now, and ``flat=False`` keeps the old shapes without the warning.
-  :pr:`12887`
+  statsmodels 0.18 both will be 1-d arrays of shape (1,).
+  ``future_shape=True`` returns these now, and ``future_shape=False`` keeps
+  the old shapes without the warning. :pr:`12887`

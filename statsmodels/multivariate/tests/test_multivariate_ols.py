@@ -11,6 +11,7 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels._options import option_context
 from statsmodels.datasets import macrodata
 import statsmodels.formula
 from statsmodels.formula._manager import HAVE_FORMULAIC, HAVE_PATSY, FormulaManager
@@ -596,7 +597,7 @@ class CheckMVConsistent:
             cnx = []
             for yn in endog_names:
                 cn = f"y{yn}_{xn}"
-                tt = res.t_test(cn)
+                tt = res.t_test(cn, future_shape=True)
                 mvt = res.mv_test(hypotheses=[("one", [xn], [yn])])
                 assert_allclose(
                     tt.pvalue, mvt.summary_frame["Pr > F"].iloc[0], rtol=1e-10
@@ -648,6 +649,7 @@ class CheckMVConsistent:
                 atol=1e-12 * np.abs(fitted).max(),
             )
 
+    @option_context("future.pandas_predict", True)
     def test_predict(self):
         # predictions for new data are those of OLS for each endog
         res = self.res

@@ -33,8 +33,8 @@ import warnings
 
 import numpy as np
 import pandas as pd
-from scipy import stats
 
+from statsmodels.stats._fast_dist import norm_cdf, norm_ppf, norm_sf, t_cdf, t_ppf, t_sf
 from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
 from statsmodels.tools._validation import array_like, match_by_labels, string_like
 from statsmodels.tools._validation.labels import _match_elementwise
@@ -635,11 +635,11 @@ class DescrStatsW:
         dof = self.sum_weights - 1
         # TODO: use outsourced
         if alternative == "two-sided":
-            pvalue = stats.t.sf(np.abs(tstat), dof) * 2
+            pvalue = t_sf(np.abs(tstat), dof) * 2
         elif alternative == "larger":
-            pvalue = stats.t.sf(tstat, dof)
+            pvalue = t_sf(tstat, dof)
         elif alternative == "smaller":
-            pvalue = stats.t.cdf(tstat, dof)
+            pvalue = t_cdf(tstat, dof)
         else:
             raise ValueError("alternative not recognized")
 
@@ -766,11 +766,11 @@ class DescrStatsW:
         tstat = np.divide(np.subtract(self.mean, value), self.std_mean)
         # TODO: use outsourced
         if alternative == "two-sided":
-            pvalue = stats.norm.sf(np.abs(tstat)) * 2
+            pvalue = norm_sf(np.abs(tstat)) * 2
         elif alternative == "larger":
-            pvalue = stats.norm.sf(tstat)
+            pvalue = norm_sf(tstat)
         elif alternative == "smaller":
-            pvalue = stats.norm.cdf(tstat)
+            pvalue = norm_cdf(tstat)
         else:
             raise ValueError("alternative not recognized")
 
@@ -924,11 +924,11 @@ def _tstat_generic(value1, value2, std_diff, dof, alternative, diff=0):
     value1, value2, std_diff, diff = m.arrays
     tstat = np.divide(np.subtract(value1 - value2, diff), std_diff)
     if alternative == "two-sided":
-        pvalue = stats.t.sf(np.abs(tstat), dof) * 2
+        pvalue = t_sf(np.abs(tstat), dof) * 2
     elif alternative == "larger":
-        pvalue = stats.t.sf(tstat, dof)
+        pvalue = t_sf(tstat, dof)
     else:  # alternative == "smaller"
-        pvalue = stats.t.cdf(tstat, dof)
+        pvalue = t_cdf(tstat, dof)
     return tstat, pvalue
 
 
@@ -985,15 +985,15 @@ def _tconfint_generic(mean, std_mean, dof, alpha, alternative):
     mean, std_mean = m.arrays
 
     if alternative == "two-sided":
-        tcrit = stats.t.ppf(1 - alpha / 2.0, dof)
+        tcrit = t_ppf(1 - alpha / 2.0, dof)
         lower = mean - tcrit * std_mean
         upper = mean + tcrit * std_mean
     elif alternative == "larger":
-        tcrit = stats.t.ppf(alpha, dof)
+        tcrit = t_ppf(alpha, dof)
         lower = mean + tcrit * std_mean
         upper = np.full_like(lower, np.inf)[()]
     else:  # alternative == "smaller"
-        tcrit = stats.t.ppf(1 - alpha, dof)
+        tcrit = t_ppf(1 - alpha, dof)
         upper = mean + tcrit * std_mean
         lower = np.full_like(upper, -np.inf)[()]
 
@@ -1056,11 +1056,11 @@ def _zstat_generic(value1, value2, std_diff, alternative, diff=0):
     value1, value2, std_diff, diff = m.arrays
     zstat = np.divide(np.subtract(value1 - value2, diff), std_diff)
     if alternative == "two-sided":
-        pvalue = stats.norm.sf(np.abs(zstat)) * 2
+        pvalue = norm_sf(np.abs(zstat)) * 2
     elif alternative == "larger":
-        pvalue = stats.norm.sf(zstat)
+        pvalue = norm_sf(zstat)
     else:  # alternative == "smaller"
-        pvalue = stats.norm.cdf(zstat)
+        pvalue = norm_cdf(zstat)
     return zstat, pvalue
 
 
@@ -1109,11 +1109,11 @@ def _zstat_generic2(value, std, alternative):
     value, std = m.arrays
     zstat = value / std
     if alternative == "two-sided":
-        pvalue = stats.norm.sf(np.abs(zstat)) * 2
+        pvalue = norm_sf(np.abs(zstat)) * 2
     elif alternative == "larger":
-        pvalue = stats.norm.sf(zstat)
+        pvalue = norm_sf(zstat)
     else:  # alternative == "smaller"
-        pvalue = stats.norm.cdf(zstat)
+        pvalue = norm_cdf(zstat)
     return zstat, pvalue
 
 
@@ -1168,15 +1168,15 @@ def _zconfint_generic(mean, std_mean, alpha, alternative):
     mean, std_mean = m.arrays
 
     if alternative == "two-sided":
-        zcrit = stats.norm.ppf(1 - alpha / 2.0)
+        zcrit = norm_ppf(1 - alpha / 2.0)
         lower = mean - zcrit * std_mean
         upper = mean + zcrit * std_mean
     elif alternative == "larger":
-        zcrit = stats.norm.ppf(alpha)
+        zcrit = norm_ppf(alpha)
         lower = mean + zcrit * std_mean
         upper = np.full_like(lower, np.inf)[()]
     else:  # alternative == "smaller"
-        zcrit = stats.norm.ppf(1 - alpha)
+        zcrit = norm_ppf(1 - alpha)
         upper = mean + zcrit * std_mean
         lower = np.full_like(upper, -np.inf)[()]
 

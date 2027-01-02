@@ -1481,7 +1481,7 @@ class WLS(RegressionModel):
     array([2.91666667, 0.0952381 ])
     >>> results.tvalues
     array([2.0652652 , 0.35684428])
-    >>> print(results.t_test([1, 0], flat=True))
+    >>> print(results.t_test([1, 0], future_shape=True))
                                  Test for Constraints
     ==============================================================================
                      coef    std err          t      P>|t|      [0.025      0.975]
@@ -1745,7 +1745,7 @@ class OLS(WLS):
     education    6.892802
     dtype: float64
 
-    >>> print(results.t_test([1, 0], flat=True))
+    >>> print(results.t_test([1, 0], future_shape=True))
                                  Test for Constraints
     ==============================================================================
                      coef    std err          t      P>|t|      [0.025      0.975]
@@ -2275,7 +2275,7 @@ class GLSAR(GLS):
     array([-0.66661205,  1.60850853])
     >>> results.tvalues
     array([-2.10304127, 21.8047269 ])
-    >>> print(results.t_test([1, 0], flat=True))
+    >>> print(results.t_test([1, 0], future_shape=True))
                                  Test for Constraints
     ==============================================================================
                      coef    std err          t      P>|t|      [0.025      0.975]

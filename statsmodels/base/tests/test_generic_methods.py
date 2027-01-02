@@ -63,7 +63,7 @@ class CheckGenericMixinBase:
         res = self.results
         mat = np.eye(len(res.params))
 
-        tt = res.t_test(mat[0])
+        tt = res.t_test(mat[0], future_shape=True)
 
         def string_confint(alpha):
             return f"[{(alpha / 2):4.3F}      {(1 - alpha / 2):4.3F}]"
@@ -349,7 +349,7 @@ def test_ttest_tvalues(fit_model):
     res = fit_model
     mat = np.eye(len(res.params))
 
-    tt = res.t_test(mat[0])
+    tt = res.t_test(mat[0], future_shape=True)
 
     def string_confint(alpha):
         return f"[{(alpha / 2):4.3F}      {(1 - alpha / 2):4.3F}]"
@@ -1099,7 +1099,7 @@ def test_conf_int_alpha_validation():
     with pytest.raises(ValueError, match="alpha must be in the range"):
         res.conf_int(alpha=-1)
     with pytest.raises(ValueError, match="alpha must be in the range"):
-        res.t_test([0, 1]).conf_int(alpha=2)
+        res.t_test([0, 1], future_shape=True).conf_int(alpha=2)
     with pytest.raises(ValueError, match="alpha must be in the range"):
         res.get_prediction(X).conf_int(alpha=2)
     with pytest.raises(ValueError, match="alpha must be in the range"):

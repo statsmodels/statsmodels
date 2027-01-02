@@ -22,6 +22,7 @@ import warnings
 
 import numpy as np
 
+from statsmodels._options import get_option
 from statsmodels.base import model
 from statsmodels.base.covtype import _drop_missing_rows_cov_kwds
 from statsmodels.base.data import PandasData
@@ -141,9 +142,11 @@ _predict_pred_only_docstring = """
 _predict_labels_docstring = """
     .. versionchanged:: 0.16.0
 
-       With pandas data and no `exog`, `predicted_values` and
-       `standard_errors` are Series with the row labels of the data. They
-       were arrays. Use ``iloc`` to select by position.
+       The option ``future.pandas_predict`` was added. With it, and in
+       statsmodels 0.18, `predicted_values` and `standard_errors` are Series
+       with the row labels of the data if the model has pandas data and no
+       `exog` is given. Without it they are arrays, as before, with a
+       ``FutureWarning``.
 """
 
 _predict_transform_docstring = """
@@ -2590,8 +2593,21 @@ class PHRegResults(base.LikelihoodModelResults):
         if exog is None:
             # the predictions for the data of the model have its row labels
             label = self.model.data.attach_in_sample
-            predicted.predicted_values = label(predicted.predicted_values)
-            predicted.standard_errors = label(predicted.standard_errors)
+            values = label(predicted.predicted_values)
+            if get_option("future.pandas_predict"):
+                predicted.predicted_values = values
+                predicted.standard_errors = label(predicted.standard_errors)
+            elif values is not predicted.predicted_values:
+                warnings.warn(
+                    "predict without exog returns arrays for a model with "
+                    "pandas data. In statsmodels 0.18, predicted_values and "
+                    "standard_errors will be Series with the index of the "
+                    "data. Set the option future.pandas_predict to True, for "
+                    'example with statsmodels.set_option("future.pandas_predict"'
+                    ", True), to get that now.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
         return predicted
 
     def _group_stats(self, groups):
