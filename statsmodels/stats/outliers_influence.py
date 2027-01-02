@@ -160,6 +160,13 @@ def reset_ramsey(res, degree=5):
     indicates that there might be additional non-linear effects in the model
     and that the linear model is mis-specified.
 
+    .. versionchanged:: 0.16.0
+
+       If the model has a constant, then the powers are those of the fitted
+       values in deviation from their mean, which gives the same test. The
+       powers of fitted values with a mean that is large compared with their
+       variation are nearly collinear and gave a wrong statistic.
+
     References
     ----------
     https://en.wikipedia.org/wiki/Ramsey_RESET_test
@@ -173,6 +180,10 @@ def reset_ramsey(res, degree=5):
     k_vars = res.model.exog.shape[1]
     # vander without constant and x, and drop constant
     norm_values = np.asarray(res.fittedvalues)
+    if res.model.k_constant:
+        # with a constant in exog the powers of the centered values span the
+        # same space
+        norm_values = norm_values - norm_values.mean()
     norm_values = norm_values / np.sqrt((norm_values**2).mean())
     y_fitted_vander = np.vander(norm_values, order)[:, :-2]
     exog = np.column_stack((res.model.exog, y_fitted_vander))
