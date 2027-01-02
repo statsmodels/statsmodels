@@ -71,7 +71,8 @@ class _Grid:
 def _warn_deprecated(name):
     warnings.warn(
         f"{name} is deprecated and will be removed after statsmodels 0.18 "
-        "is released. Nothing in statsmodels uses it.",
+        "is released. Nothing in statsmodels uses it and it has no "
+        "replacement.",
         FutureWarning,
         stacklevel=_stacklevel_outside_statsmodels(),
     )

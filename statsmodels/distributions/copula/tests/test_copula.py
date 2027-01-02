@@ -2752,16 +2752,12 @@ def test_plot_pdf_axes_and_ticks(close_figures):
 @pytest.mark.matplotlib
 def test_plot_pdf_higher_dim_plots_bivariate(close_figures):
     # a copula with more than 2 dimensions plots the bivariate density with a
-    # warning, the Clayton copula of dimension 3 evaluates its bivariate
-    # density but warns that the dimension does not match k_dim
+    # warning. It evaluates pdf at two columns, which is deprecated for the
+    # user, who is not warned about the call of plot_pdf
     copula = ClaytonCopula(theta=2.0, k_dim=3)
-    with warnings.catch_warnings(record=True) as record:
-        warnings.simplefilter("always")
+    with pytest.warns(RuntimeWarning, match="Plotting 2-dimensional Copula") as rec:
         fig = copula.plot_pdf(ticks_nbr=4)
-    categories = {w.category: str(w.message) for w in record}
-    assert set(categories) == {RuntimeWarning, FutureWarning}
-    assert "Plotting 2-dimensional Copula" in categories[RuntimeWarning]
-    assert "different dimension than k_dim" in categories[FutureWarning]
+    assert [w.category for w in rec] == [RuntimeWarning]
 
     eps = 1e-4
     grid = np.linspace(eps, 1 - eps, 100)
@@ -2771,6 +2767,16 @@ def test_plot_pdf_higher_dim_plots_bivariate(close_figures):
     pdf = ClaytonCopula(theta=2.0).pdf(points)
     expected = np.linspace(np.percentile(pdf, 5), np.percentile(pdf, 95), 4)
     assert_allclose(fig.axes[-1].get_yticks(), expected, rtol=1e-10)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("cls", [FrankCopula, GumbelCopula])
+def test_plot_pdf_higher_dim_no_pdf_deprecation(cls, close_figures):
+    copula = cls(theta=2.0, k_dim=3)
+    with pytest.warns(RuntimeWarning, match="Plotting 2-dimensional Copula") as rec:
+        copula.plot_pdf(ticks_nbr=4)
+    assert not [w for w in rec if issubclass(w.category, FutureWarning)]
 
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")

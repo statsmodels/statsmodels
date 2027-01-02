@@ -21,6 +21,11 @@ def lowess(endog, exog, frac=2.0 / 3, it=3):
     """
     LOWESS (Locally Weighted Scatterplot Smoothing)
 
+    .. deprecated:: 0.15.0
+
+       This function is deprecated and will be removed after statsmodels 0.17
+       is released. Use :func:`~statsmodels.nonparametric.smoothers_lowess.lowess`.
+
     A lowess function that outputs smoothed estimates of endog
     at the given exog values from points (exog, endog)
 
@@ -116,8 +121,9 @@ def lowess(endog, exog, frac=2.0 / 3, it=3):
         "statsmodels.nonparametric.smoothers_lowess_old.lowess is "
         "deprecated and is not exported from any public statsmodels API; "
         "it has had no test coverage and has been superseded by the "
-        "actively maintained statsmodels.nonparametric.lowess (used in "
-        "this very function's own docstring examples). It will be "
+        "actively maintained "
+        "statsmodels.nonparametric.smoothers_lowess.lowess (used in this "
+        "very function's own docstring examples). It will be "
         "removed after statsmodels 0.17 is released. If you rely on this "
         "function, please open an issue at "
         "https://github.com/statsmodels/statsmodels/issues.",

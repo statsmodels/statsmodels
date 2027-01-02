@@ -170,7 +170,7 @@ class TransfFrank(Transforms):
 
         .. deprecated:: 0.16.0
            `is_completly_monotonic` is not used by statsmodels and will be
-           removed in a future release.
+           removed in statsmodels 0.18.0. It has no replacement.
 
         Parameters
         ----------
@@ -185,8 +185,8 @@ class TransfFrank(Transforms):
             variables.
         """
         warnings.warn(
-            "is_completly_monotonic is deprecated and will be removed in a "
-            "future release.",
+            "is_completly_monotonic is deprecated and will be removed in "
+            "statsmodels 0.18.0. It has no replacement.",
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
         )
@@ -378,7 +378,7 @@ class TransfClayton(Transforms):
 
         .. deprecated:: 0.16.0
            `is_completly_monotonic` is not used by statsmodels and will be
-           removed in a future release.
+           removed in statsmodels 0.18.0. It has no replacement.
 
         Parameters
         ----------
@@ -393,8 +393,8 @@ class TransfClayton(Transforms):
             variables.
         """
         warnings.warn(
-            "is_completly_monotonic is deprecated and will be removed in a "
-            "future release.",
+            "is_completly_monotonic is deprecated and will be removed in "
+            "statsmodels 0.18.0. It has no replacement.",
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
         )
@@ -492,7 +492,7 @@ class TransfGumbel(Transforms):
 
         .. deprecated:: 0.16.0
            `is_completly_monotonic` is not used by statsmodels and will be
-           removed in a future release.
+           removed in statsmodels 0.18.0. It has no replacement.
 
         Parameters
         ----------
@@ -507,8 +507,8 @@ class TransfGumbel(Transforms):
             variables.
         """
         warnings.warn(
-            "is_completly_monotonic is deprecated and will be removed in a "
-            "future release.",
+            "is_completly_monotonic is deprecated and will be removed in "
+            "statsmodels 0.18.0. It has no replacement.",
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
         )

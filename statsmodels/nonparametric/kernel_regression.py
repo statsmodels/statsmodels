@@ -287,6 +287,11 @@ class KernelReg(GenericKDE):
             In release 0.18.0 or after January 2028, whichever comes sooner,
             using None will initialize a new numpy.random.default_rng using
             system entropy.
+    seed : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+        .. deprecated:: 0.15
+
+           seed has been deprecated. In-line with SPEC-007, use
+           rng for passing a random number generator or seed.
 
     Attributes
     ----------
@@ -1429,6 +1434,11 @@ class KernelCensoredReg(KernelReg):
             In release 0.18.0 or after January 2028, whichever comes sooner,
             using None will initialize a new numpy.random.default_rng using
             system entropy.
+    seed : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+        .. deprecated:: 0.15
+
+           seed has been deprecated. In-line with SPEC-007, use
+           rng for passing a random number generator or seed.
 
     Attributes
     ----------
@@ -1823,6 +1833,11 @@ class TestRegCoefC:
             In release 0.18.0 or after January 2028, whichever comes sooner,
             using None will initialize a new numpy.random.default_rng using
             system entropy.
+    seed : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
+        .. deprecated:: 0.15
+
+           seed has been deprecated. In-line with SPEC-007, use
+           rng for passing a random number generator or seed.
 
     Attributes
     ----------
