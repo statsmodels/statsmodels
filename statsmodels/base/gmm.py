@@ -14,6 +14,7 @@ import warnings
 import numpy as np
 from scipy import optimize, stats
 
+from statsmodels.base.data import _match_extra_rows
 from statsmodels.base.model import LikelihoodModelResults, Model
 import statsmodels.stats.sandwich_covariance as smcov
 from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
@@ -152,6 +153,14 @@ class GMM(Model):
         array of exogenous variables, see notes
     instrument : array_like or None
         array of instruments, see notes
+
+        .. deprecated:: 0.16.0
+
+           A Series or DataFrame is paired with endog by position, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, it is matched by label,
+           as now with the option ``future.match_labels``, see
+           :ref:`labelled_inputs`.
     k_moms : int, optional
         number of moment conditions. If None, then it is set equal to the
         number of columns of instruments. Needed to determine the shape of
@@ -212,6 +221,8 @@ class GMM(Model):
     """
 
     results_class = "GMMResults"
+    # inputs with one row for each observation, see Model._row_inputs
+    _row_inputs = ("instrument",)
 
     def __init__(
         self,
@@ -228,6 +239,9 @@ class GMM(Model):
 
         TODO: GMM does not really care about the data, just the moment conditions
         """
+        instrument = _match_extra_rows(
+            type(self).__name__, endog, {"instrument": instrument}, kwargs=kwds
+        )["instrument"]
         instrument = self._check_inputs(instrument, endog)  # attaches if needed
         super().__init__(endog, exog, missing=missing, instrument=instrument)
         #         self.endog = endog

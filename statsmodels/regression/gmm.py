@@ -41,6 +41,14 @@ class IVGMM(GMM):
     instrument : array_like
         Instrumental variables, ``z``, both included and excluded exogenous
         variables
+
+        .. deprecated:: 0.16.0
+
+           A Series or DataFrame is paired with endog by position, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, it is matched by label,
+           as now with the option ``future.match_labels``, see
+           :ref:`labelled_inputs`.
     k_moms : int, optional
         number of moment conditions, the number of columns of `instrument`
         by default.
@@ -116,6 +124,14 @@ class NonlinearIVGMM(IVGMM):
         Instrumental variables, variables that are exogenous to the error
         in the linear model containing both included and excluded exogenous
         variables
+
+        .. deprecated:: 0.16.0
+
+           A Series or DataFrame is paired with endog by position, with a
+           ``LabelMatchingWarning`` where matching by label would change the
+           result. After statsmodels 0.18 is released, it is matched by label,
+           as now with the option ``future.match_labels``, see
+           :ref:`labelled_inputs`.
     func : callable
         function for the mean or conditional expectation of the endogenous
         variable. The function will be called with parameters and the array of

@@ -1,0 +1,4 @@
+- ``GMM``, ``IVGMM`` and ``NonlinearIVGMM`` give a ``LabelMatchingWarning`` if
+  a pandas ``instrument`` has the labels of ``endog`` in another order. It is
+  still used by position, and matched by label with ``future.match_labels``.
+  :pr:`13200`

@@ -23,6 +23,7 @@ from statsmodels.gam.smooth_basis import BSplines, CubicSplines, CyclicCubicSpli
 from statsmodels.genmod.qif import QIFAutoregressive
 from statsmodels.miscmodels.ordinal_model import OrderedModel
 from statsmodels.othermod.betareg import BetaModel
+from statsmodels.regression.gmm import IVGMM, NonlinearIVGMM
 from statsmodels.regression.process_regression import ProcessMLE
 from statsmodels.sandbox.regression.gmm import IV2SLS
 from statsmodels.tools.sm_exceptions import LabelMatchingWarning
@@ -83,6 +84,20 @@ def _iv2sls(d, instrument):
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", ".*gmm.IV2SLS is", FutureWarning)
         return IV2SLS(d["endog"], d["exog"][["const", "x1"]], instrument).fit().params
+
+
+def _ivgmm(d, instrument):
+    mod = IVGMM(d["endog"], d["exog"][["const", "x1"]], instrument)
+    return mod.fit(optim_args={"disp": 0, "gtol": 1e-10}).params
+
+
+def _nonlinear_ivgmm(d, instrument):
+    def func(params, x):
+        return x @ params
+
+    mod = NonlinearIVGMM(d["endog"], d["exog"][["const", "x1"]], instrument, func)
+    start = np.zeros(2)
+    return mod.fit(start, optim_args={"disp": 0, "gtol": 1e-10}).params
 
 
 def _gee_nested(d, dep_data):
@@ -305,6 +320,12 @@ CASES = {
         lambda d: d["exog"],
         _iv2sls,
     ),
+    "IVGMM-instrument": ("instrument", lambda d: d["exog"], _ivgmm),
+    "NonlinearIVGMM-instrument": (
+        "instrument",
+        lambda d: d["exog"],
+        _nonlinear_ivgmm,
+    ),
 }
 
 
@@ -427,6 +448,30 @@ def test_formula(data, option):
         gee = _quiet(lambda: smf.gee("y ~ x1", "g", df).fit().params)
         expected = smf.gee("y ~ x1", groups=df["g"].to_numpy(), data=df).fit().params
         assert_allclose(gee, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("option", [False, True])
+def test_formula_ivgmm_instrument(data, option):
+    # from_formula matches the instrument to the rows of the data
+    df = data["exog"].assign(y=data["endog"])
+    instrument = data["exog"]
+    perm = instrument.iloc[data["perm"]]
+
+    def fit(z):
+        mod = IVGMM.from_formula("y ~ x1", df, instrument=z)
+        return mod.fit(optim_args={"disp": 0, "gtol": 1e-10}).params
+
+    by_position = _quiet(fit, perm.to_numpy())
+    matched = _quiet(fit, instrument.to_numpy())
+    assert not np.allclose(by_position, matched)
+    with option_context("future.match_labels", option):
+        if option:
+            assert_allclose(_quiet(fit, perm), matched, rtol=1e-7)
+        else:
+            with pytest.warns(LabelMatchingWarning) as rec:
+                assert_allclose(np.asarray(fit(perm)), by_position, rtol=1e-7)
+            assert len(rec) == 1
+            assert "IVGMM.from_formula" in str(rec[0].message)
 
 
 def test_unlabelled_endog(data):
