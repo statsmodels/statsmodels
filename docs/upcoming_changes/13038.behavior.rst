@@ -1,0 +1,3 @@
+- ``reset_ramsey`` centers the fitted values before it takes their powers if
+  the model has a constant. The result depended on the mean of ``endog`` and
+  could be noise for a large mean. :pr:`13038`
