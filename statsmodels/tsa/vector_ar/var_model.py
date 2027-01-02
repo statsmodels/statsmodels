@@ -3006,7 +3006,8 @@ class VARResults(VARProcess):
             err_bound=bound,
             linewidth=linewidth,
         )
-        fig.suptitle(r"ACF plots for residuals with $2 / \sqrt{T}$ bounds ")
+        kind = "residuals" if resid else "endog"
+        fig.suptitle(rf"ACF plots for {kind} with $2 / \sqrt{{T}}$ bounds ")
         return fig
 
     def test_normality(self, signif=0.05):
