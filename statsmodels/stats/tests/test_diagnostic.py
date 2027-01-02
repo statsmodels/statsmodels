@@ -3578,6 +3578,15 @@ def test_lm_test_result_object(func, diagnostic_namedtuple_data):
     assert isinstance(result.res_store, smsdia.ResultsStore)
 
 
+def test_het_arch_result_object_warning(diagnostic_namedtuple_data):
+    # The warning names het_arch and not acorr_lm, which het_arch calls
+    resid = diagnostic_namedtuple_data.res.resid
+    with pytest.warns(FutureWarning, match="^het_arch currently returns") as record:
+        smsdia.het_arch(resid, nlags=4)
+    assert len(record) == 1
+    assert record[0].filename == __file__
+
+
 def test_het_goldfeldquandt_result_object(diagnostic_namedtuple_data):
     res = diagnostic_namedtuple_data.res
     y = res.model.endog

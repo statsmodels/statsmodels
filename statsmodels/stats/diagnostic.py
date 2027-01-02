@@ -1613,9 +1613,27 @@ def het_arch(
         Intermediate results. Returned if store is True.
     """
     resid = array_like(resid, "resid", ndim=1)
-    return acorr_lm(
-        resid**2, nlags=nlags, store=store, ddof=ddof, result_object=result_object
+    # Warn here, so that the warning names het_arch and not acorr_lm
+    use_default = result_object is None and not store
+    res = acorr_lm(
+        resid**2,
+        nlags=nlags,
+        store=store,
+        ddof=ddof,
+        result_object=False if use_default else result_object,
     )
+    if use_default:
+        warnings.warn(
+            "het_arch currently returns a plain tuple whose length depends on "
+            "the store argument. In release 0.17 or after July 2027, whichever "
+            "is later, the default behavior will switch to always returning an "
+            "LMTestResult NamedTuple. Set result_object=True to switch now, or "
+            "result_object=False to keep the current behavior and silence this "
+            "warning.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+    return res
 
 
 @_returns_python_scalars

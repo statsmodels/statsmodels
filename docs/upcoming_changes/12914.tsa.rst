@@ -1,0 +1,2 @@
+- ``TsaDescriptive.filter`` and ``TsaDescriptive.detrend`` do not repeat the
+  deprecation warning of the class. :pr:`12914`

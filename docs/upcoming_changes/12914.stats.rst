@@ -1,0 +1,2 @@
+- The ``FutureWarning`` of ``het_arch`` about ``result_object`` names
+  ``het_arch``. It named ``acorr_lm``. :pr:`12914`
