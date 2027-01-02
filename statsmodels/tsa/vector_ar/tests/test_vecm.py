@@ -2110,6 +2110,69 @@ def test_granger_causality_r(k_ar, caused, causing, statistic, df, pvalue):
     assert_allclose(test.pvalue, pvalue, rtol=1e-8)
 
 
+@pytest.mark.parametrize("deterministic", ["n", "co", "lo"])
+def test_causality_exog_coint_is_lagged(deterministic):
+    # The terms inside the cointegration relation are D_{t-1} and the linear
+    # trend is t = 1, 2, ..., as in the VECM. The causality tests used D_t and
+    # a trend that started at 0. The statistics are computed here from the VAR
+    # in levels, Lutkepohl (2005), sections 3.6 and 7.6.
+    rng = np.random.default_rng(912834)
+    nobs, neqs = 80, 3
+    y = np.cumsum(rng.standard_normal((nobs, neqs)), axis=0)
+    z = np.cumsum(rng.standard_normal((nobs, 1)), axis=0)
+    res = VECM(
+        y, exog_coint=z, k_ar_diff=1, coint_rank=1, deterministic=deterministic
+    ).fit()
+    det = [np.vstack((z[:1], z[:-1]))]
+    if deterministic == "co":
+        det.insert(0, np.ones((nobs, 1)))
+    if deterministic == "lo":
+        det.append(np.arange(1, nobs + 1)[:, None])
+    det = np.column_stack(det)
+
+    def var_ols(lags):
+        x = [det[lags:], *(y[lags - i : -i] for i in range(1, lags + 1))]
+        x = np.column_stack(x)
+        coef = np.linalg.lstsq(x, y[lags:], rcond=None)[0]
+        resid = y[lags:] - x @ coef
+        return x, coef, resid.T @ resid / len(resid)
+
+    # Granger: Wald test of lags 1 and 2 of variable 1 in the equation of
+    # variable 0 of a VAR(3), F form
+    x, coef, sigma = var_ols(3)
+    pos = det.shape[1] + neqs * np.arange(2) + 1
+    cov = np.linalg.inv(x.T @ x)[np.ix_(pos, pos)] * sigma[0, 0]
+    fvalue = coef[pos, 0] @ np.linalg.solve(cov, coef[pos, 0]) / 2
+    assert_allclose(res.test_granger_causality(0, 1).test_statistic, fvalue, rtol=1e-8)
+
+    # instantaneous: Wald test of sigma_01 = sigma_02 = 0 in a VAR(2)
+    _, _, sigma = var_ols(2)
+    s01 = sigma[0, 1:]
+    cov = sigma[0, 0] * sigma[1:, 1:] + np.outer(s01, s01)
+    stat = (nobs - 2) * s01 @ np.linalg.solve(cov, s01)
+    assert_allclose(res.test_inst_causality(0).test_statistic, stat, rtol=1e-8)
+
+
+def test_select_order_exog_coint_is_lagged():
+    # The VAR in levels that corresponds to the VECM has D_{t-1}
+    rng = np.random.default_rng(912834)
+    nobs, neqs, maxlags = 80, 2, 3
+    y = np.cumsum(rng.standard_normal((nobs, neqs)), axis=0)
+    z = np.cumsum(rng.standard_normal((nobs, 1)), axis=0)
+    res = select_order(y, maxlags, exog_coint=z)
+
+    zlag = np.vstack((z[:1], z[:-1]))
+    start = maxlags + 1
+    aic = []
+    for p in range(1, maxlags + 2):
+        lags = [y[start - i : -i] for i in range(1, p + 1)]
+        x = np.column_stack((np.ones(nobs - start), zlag[start:], *lags))
+        resid = y[start:] - x @ np.linalg.lstsq(x, y[start:], rcond=None)[0]
+        logdet = np.linalg.slogdet(resid.T @ resid / len(resid))[1]
+        aic.append(logdet + 2 / len(resid) * (p * neqs**2 + 2 * neqs))
+    assert_allclose(res.ics["aic"], aic, rtol=1e-10)
+
+
 @pytest.mark.parametrize(
     "alias, deterministic",
     [("nc", "n"), ("", "n"), ("CO", "co"), ("CiLi", "cili")],
