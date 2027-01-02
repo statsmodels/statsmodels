@@ -1,0 +1,4 @@
+- With ``retall=True``, ``allvecs`` of ``method="newton"`` starts at
+  ``start_params`` and not at inf, and ``allvecs`` of ``method="ncg"`` holds
+  the parameters of each iteration and not the solution in every entry.
+  :pr:`13158`
