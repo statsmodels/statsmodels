@@ -909,6 +909,17 @@ class Test_Factor:
 
         assert_almost_equal(ld, ld2)
 
+    @pytest.mark.parametrize("zero_columns", [[1], [0, 1]])
+    def test_logdet_zero_column(self, zero_columns):
+        # A column of zeros in root has a scale of 0, logdet was nan
+        rng = np.random.default_rng(5681944)
+        dg = np.linspace(1, 2, 6)
+        root = rng.standard_normal((6, 2))
+        root[:, zero_columns] = 0
+        fac = FactoredPSDMatrix(dg, root)
+        mat = np.diag(dg) + root @ root.T
+        assert_allclose(fac.logdet(), np.linalg.slogdet(mat)[1], rtol=1e-12)
+
     @pytest.mark.parametrize("kind", ["list", "pandas"])
     def test_array_like_inputs(self, kind):
         # diag and root are array_like; a list root failed in to_matrix and

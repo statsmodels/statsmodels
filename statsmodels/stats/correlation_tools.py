@@ -744,8 +744,8 @@ class FactoredPSDMatrix:
         """
 
         logdet = np.sum(np.log(self.diag))
-        logdet += np.sum(np.log(self.scales))
-        logdet += np.sum(np.log(1 + 1 / self.scales))
+        # log(1 + s) is 0 for a scale of 0, log(s) + log(1 + 1 / s) was nan
+        logdet += np.sum(np.log1p(self.scales))
 
         return logdet
 
