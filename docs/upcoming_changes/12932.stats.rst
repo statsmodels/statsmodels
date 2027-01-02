@@ -1,0 +1,3 @@
+- ``DescrStatsW`` computes with boolean data as 0 and 1. The median of
+  ``[False, True]`` was True instead of 0.5, and a DataFrame with boolean and
+  numeric columns raised ``TypeError`` in ``std`` and in the tests. :pr:`12932`
