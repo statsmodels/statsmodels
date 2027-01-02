@@ -462,6 +462,13 @@ def effectsize_smd(mean1, sd1, nobs1, mean2, sd2, nobs2):
     Status: API will still change. This is currently intended for support of
     meta-analysis.
 
+    With ``nobs = nobs1 + nobs2``, the bias correction is the approximation
+    ``1 - 3 / (4 * nobs - 9)`` and the variance is
+    ``nobs / (nobs1 * nobs2) + smd_bc**2 / (2 * (nobs - 3.94))``. ``escalc`` of
+    the R package metafor uses the exact correction factor and divides by
+    ``2 * nobs``, so that its results differ in small samples. Its variance is
+    about 3% smaller with 5 observations in each group.
+
     References
     ----------
     Borenstein, Michael. 2009. Introduction to Meta-Analysis.

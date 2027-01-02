@@ -106,7 +106,10 @@ def statespace(endog, exog=None, order=(0, 0, 0),
     endog = _check_complex(endog, "endog")
     exog = _check_complex(exog, "exog")
     if include_constant:
-        exog = np.ones_like(endog) if exog is None else add_constant(exog)
+        if exog is None:
+            exog = np.ones_like(endog)
+        else:
+            exog = add_constant(exog, has_constant="skip")
 
     # Create the specification
     spec = SARIMAXSpecification(

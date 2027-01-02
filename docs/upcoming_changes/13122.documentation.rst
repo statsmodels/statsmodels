@@ -1,0 +1,3 @@
+- The docstrings of ``ar2arma``, ``ArmaProcess.from_estimation``,
+  ``fftconvolve3``, ``fftconvolveinv``, ``STL``, ``MSTL`` and
+  ``x13_arima_analysis`` were corrected. :pr:`13122`

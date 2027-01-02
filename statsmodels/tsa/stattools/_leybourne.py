@@ -157,7 +157,7 @@ class LeybourneMcCabeStationarity:
         exog = lagmat(endog, arlags, trim="both")
         # add constant if requested
         if model == "ct":
-            exog = add_constant(exog)
+            exog = add_constant(exog, has_constant="skip")
         # remove extra terms from front of endog
         endog = endog[arlags:]
         if arlags > 0:
@@ -346,9 +346,10 @@ class LeybourneMcCabeStationarity:
 
         An empirical autolag procedure is provided. In this context, the number
         of lags is equal to the number of AR(p) terms used in the filtering
-        step. The number of AR(p) terms is set equal to the first PACF
-        falling within the 95% confidence interval. Maximum number of AR lags
-        is limited to 1/2 series length.
+        step. The number of AR(p) terms is the number of lags before the first
+        one whose partial autocorrelation, estimated by OLS, is less than
+        1.96 / sqrt(nobs) in absolute value. It is at most the smaller of 10
+        and nobs // 2.
 
         References
         ----------

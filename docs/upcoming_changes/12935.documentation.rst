@@ -1,0 +1,3 @@
+- The docstrings of ``adfuller``, ``coint`` and ``zivot_andrews`` describe the
+  ``"t-stat"`` lag rule as a two-sided 10% test, and that of ``leybourne`` the
+  number of lags it selects. :pr:`12935`

@@ -653,6 +653,12 @@ class RegressionModel(base.LikelihoodModel):
             See `linear_model.RegressionResults.get_robustcov_results` for a
             description required keywords for alternative covariance
             estimators.
+
+            .. deprecated:: 0.16.0
+
+               Keywords with ``cov_type="nonrobust"``, which have no effect,
+               give a ``FutureWarning``. They will raise a ``TypeError`` in
+               statsmodels 0.18.
         use_t : bool, optional
             Flag indicating to use the Student's t distribution when computing
             p-values.  Default behavior depends on cov_type. See
@@ -3006,6 +3012,9 @@ class RegressionResults(base.LikelihoodModelResults):
         self.df_resid = model.df_resid
 
         if cov_type == "nonrobust":
+            from statsmodels.base.covtype import _warn_unused_cov_kwds
+
+            _warn_unused_cov_kwds(cov_kwds)
             self.cov_type = "nonrobust"
             self.cov_kwds = {
                 "description": "Standard Errors assume that the covariance matrix of "

@@ -39,7 +39,9 @@ class CountDiagnostic:
         Results instance of a fitted count model.
     y_max : int, optional
         Largest count to include when computing predicted probabilities for
-        counts. Default is the largest observed count.
+        counts. Default is the largest observed count. It is used by
+        ``probs_predicted`` and ``plot_probs``, not by
+        ``test_chisquare_prob``.
 
     """
 
@@ -220,7 +222,9 @@ class PoissonDiagnostic(CountDiagnostic):
         Results instance of a fitted Poisson model.
     y_max : int, optional
         Largest count to include when computing predicted probabilities for
-        counts. Default is the largest observed count.
+        counts. Default is the largest observed count. It is used by
+        ``probs_predicted`` and ``plot_probs``, not by
+        ``test_chisquare_prob``.
     """
 
     def __init__(self, results, y_max=None):

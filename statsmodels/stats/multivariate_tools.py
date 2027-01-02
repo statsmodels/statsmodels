@@ -103,8 +103,8 @@ def cancorr(x1, x2, demean=True, standardize=False):
         Rank tests based on the smallest canonical correlations.
     cc_stats
         MANOVA statistics based on the canonical correlations.
-    CCA
-        Not yet implemented.
+    statsmodels.multivariate.cancorr.CanCorr
+        Canonical correlation analysis with canonical variables and tests.
 
     Notes
     -----

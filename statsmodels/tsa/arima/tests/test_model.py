@@ -1133,6 +1133,49 @@ def test_arima_missing_values():
         ARIMA(y_nan, order=(1, 0, 0), missing="x")
 
 
+@pytest.mark.parametrize("case", ["trend", "no_trend", "integrated", "exog"])
+@pytest.mark.parametrize("use_pandas", [False, True])
+def test_arima_missing_drop(use_pandas, case):
+    # missing="drop" is ignored, as in SARIMAX. Before, it raised a ValueError
+    # for a model with a trend or exog
+    rng = np.random.default_rng(20270102)
+    y = rng.standard_normal(100).cumsum()
+    y[[10, 50]] = np.nan
+    x = rng.standard_normal(100)
+    if use_pandas:
+        index = pd.date_range("2000-01-01", periods=100, freq="MS")
+        y, x = pd.Series(y, index), pd.Series(x, index, name="x")
+    kwargs = {"order": (1, 0, 0)}
+    if case == "no_trend":
+        kwargs["trend"] = "n"
+    elif case == "integrated":
+        kwargs["order"] = (1, 1, 0)
+    elif case == "exog":
+        kwargs["exog"] = x
+
+    with pytest.warns(FutureWarning, match="missing='drop' has no effect"):
+        mod = ARIMA(y, missing="drop", **kwargs)
+    expected = ARIMA(y, **kwargs)
+
+    assert mod.nobs == expected.nobs
+    res, res_expected = mod.fit(), expected.fit()
+    assert_allclose(res.params, res_expected.params, rtol=1e-8)
+    assert_allclose(res.llf, res_expected.llf, rtol=1e-8)
+
+
+def test_arima_missing_drop_nan_exog():
+    # A nan in exog raises, as in SARIMAX
+    from statsmodels.tools.sm_exceptions import MissingDataError
+
+    y, exog = np.random.default_rng(20270102).standard_normal((2, 50))
+    exog[5] = np.nan
+    with (
+        pytest.warns(FutureWarning, match="missing='drop' has no effect"),
+        pytest.raises(MissingDataError, match="exog contains"),
+    ):
+        ARIMA(y, exog=exog, order=(1, 0, 0), missing="drop")
+
+
 def _start_params_model(fixed):
     import contextlib
 

@@ -611,6 +611,25 @@ def test_chisquare_effectsize():
     # 0.0036681143072077533
 
 
+@pytest.mark.parametrize(
+    "func, kwargs",
+    [
+        (chisquare, {"f_obs": [10, 12, 8], "return_basic": "False"}),
+        (
+            chisquare_effectsize,
+            {"probs0": [0.5, 0.5], "probs1": [0.3, 0.7], "cohen": "False"},
+        ),
+    ],
+    ids=["return_basic", "cohen"],
+)
+def test_gof_flag_not_bool_deprecated(func, kwargs):
+    name = "return_basic" if "return_basic" in kwargs else "cohen"
+    with pytest.warns(FutureWarning, match=name):
+        res = func(**kwargs)
+    # converted as before, the string is True
+    assert_allclose(res, func(**{**kwargs, name: True}), rtol=1e-13)
+
+
 def test_chisquare_effectsize_negative_probs_raises():
     # negative probability entries previously returned nan silently
     with pytest.raises(ValueError, match="probs0 and probs1 must be non-negative"):

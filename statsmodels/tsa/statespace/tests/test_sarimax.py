@@ -4716,3 +4716,27 @@ def test_state_space_forms_kfas(case, params, r_forecasts):
         assert_allclose(smoothed_approx[i + j, :nobs], beta, atol=1e-5)
     cov = res.smoothed_state_cov[i, i + 1, :nobs]
     assert_allclose(cov, desired["beta_cov"], rtol=1e-9)
+
+
+@pytest.mark.parametrize("simple_differencing", [False, True])
+@pytest.mark.parametrize("use_pandas", [False, True])
+def test_missing_drop_deprecated(use_pandas, simple_differencing):
+    # missing="drop" is ignored: a nan in endog is a missing observation.
+    # With dates and simple differencing, append raised a ValueError
+    endog = np.random.default_rng(20270102).standard_normal(100).cumsum()
+    endog[[10, 50]] = np.nan
+    new = np.array([0.5, 1.0])
+    if use_pandas:
+        index = pd.date_range("2000-01-01", periods=102, freq="MS")
+        endog, new = pd.Series(endog, index[:100]), pd.Series(new, index[100:])
+    kwargs = {"order": (1, 1, 0), "simple_differencing": simple_differencing}
+
+    with pytest.warns(FutureWarning, match="missing='drop' has no effect"):
+        mod = sarimax.SARIMAX(endog, missing="drop", **kwargs)
+    expected = sarimax.SARIMAX(endog, **kwargs)
+
+    assert mod.nobs == expected.nobs
+    res, res_expected = mod.fit(disp=False), expected.fit(disp=False)
+    assert_allclose(res.params, res_expected.params, rtol=1e-8)
+    assert_allclose(res.llf, res_expected.llf, rtol=1e-8)
+    assert_allclose(res.append(new).llf, res_expected.append(new).llf, rtol=1e-8)

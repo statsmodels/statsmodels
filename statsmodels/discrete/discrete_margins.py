@@ -1179,8 +1179,9 @@ class DiscreteMargins:
             for now.
         count : bool, optional
             If False, treats count variables (if present) as continuous.  This
-            is the default.  Else if True, the marginal effect is the
-            change in probabilities when each observation is increased by one.
+            is the default.  Else if True, the marginal effect of a count
+            variable is half the change of the prediction (of its log for
+            "eyex" and "eydx") between one below and one above its value.
 
         Notes
         -----

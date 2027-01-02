@@ -3907,7 +3907,7 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
             coefficients = np.zeros((k_endog, k_factors))
 
             for i in range(k_factors):
-                exog = add_constant(factors[:, i])
+                exog = add_constant(factors[:, i], has_constant="skip")
                 for j in range(k_endog):
                     if ef_map[j, i]:
                         endog = self.filter_results.endog[j]
@@ -3920,7 +3920,7 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
                                         columns=factor_names)
         elif method == "joint":
             coefficients = np.zeros((k_endog,))
-            exog = add_constant(factors)
+            exog = add_constant(factors, has_constant="skip")
             for j in range(k_endog):
                 endog = self.filter_results.endog[j]
                 X = exog[:, np.r_[True, ef_map[j]]]
@@ -3929,7 +3929,7 @@ class DynamicFactorMQResults(mlemodel.MLEResults):
             coefficients = pd.Series(coefficients, index=endog_names)
         else:
             coefficients = np.zeros((k_endog, k_factors))
-            exog = add_constant(factors)
+            exog = add_constant(factors, has_constant="skip")
             for j in range(k_endog):
                 endog = self.filter_results.endog[j]
 

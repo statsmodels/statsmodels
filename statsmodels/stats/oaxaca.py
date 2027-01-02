@@ -90,8 +90,8 @@ class OaxacaBlinder:
             Rows with nan in this column are dropped with a ``FutureWarning``.
             They will raise a ``ValueError`` in statsmodels 0.18.
     hasconst : bool, optional
-        Indicates whether the two exogenous variables include a user-supplied
-        constant. If True, a constant is assumed. If False, a constant is added
+        Indicates whether `exog` includes a user-supplied constant. If True,
+        a constant is assumed. If False, a constant is added
         as the last column. If nothing is supplied, then True is assumed.
 
         .. versionchanged:: 0.16.0
@@ -104,7 +104,9 @@ class OaxacaBlinder:
         groups. Unlike STATA, this is assumed to be True instead of False.
     cov_type : str, optional
         See regression.linear_model.RegressionResults for a description of the
-        available covariance estimators.
+        available covariance estimators. It is used for the fitted models of
+        the groups and of the pooled data. The standard errors of the
+        decompositions are bootstrapped and do not depend on it.
     cov_kwds : dict, optional
         See linear_model.RegressionResults.get_robustcov_results for a
         description of the required keywords for alternative covariance
@@ -222,10 +224,12 @@ class OaxacaBlinder:
         self.len_f, self.len_s = len(endog_f), len(endog_s)
 
         if hasconst is not None and not hasconst:
-            exog_f = add_constant(exog_f, prepend=False)
-            exog_s = add_constant(exog_s, prepend=False)
-            self.exog = add_constant(self.exog, prepend=False)
-            self.neumark = add_constant(self.neumark, prepend=False)
+            exog_f = add_constant(exog_f, prepend=False, has_constant="skip")
+            exog_s = add_constant(exog_s, prepend=False, has_constant="skip")
+            self.exog = add_constant(self.exog, prepend=False, has_constant="skip")
+            self.neumark = add_constant(
+                self.neumark, prepend=False, has_constant="skip"
+            )
 
         self.exog_f_mean = np.mean(exog_f, axis=0)
         self.exog_s_mean = np.mean(exog_s, axis=0)
@@ -347,10 +351,10 @@ class OaxacaBlinder:
             two_fold_type = self.two_fold_type
 
             if self.hasconst is not None and not self.hasconst:
-                exog_f = add_constant(exog_f, prepend=False)
-                exog_s = add_constant(exog_s, prepend=False)
-                exog = add_constant(exog, prepend=False)
-                neumark = add_constant(neumark, prepend=False)
+                exog_f = add_constant(exog_f, prepend=False, has_constant="skip")
+                exog_s = add_constant(exog_s, prepend=False, has_constant="skip")
+                exog = add_constant(exog, prepend=False, has_constant="skip")
+                neumark = add_constant(neumark, prepend=False, has_constant="skip")
 
             _f_model = OLS(endog_f, exog_f).fit(
                 cov_type=self.cov_type, cov_kwds=self.cov_kwds
@@ -546,9 +550,9 @@ class OaxacaBlinder:
             non-discriminatory model.
 
             self_submitted - This allows the user to submit their
-            own weights. Please be sure to put the weight of the larger mean
-            group only. This should be submitted in the
-            submitted_weights variable.
+            own weights. Please be sure to put the weight of the first group
+            only. This should be submitted in the
+            submitted_weight variable.
 
             .. versionchanged:: 0.16.0
 
@@ -563,9 +567,10 @@ class OaxacaBlinder:
                 They will raise a ValueError in statsmodels 0.18.0.
         submitted_weight : int or float, optional
             Required only for self_submitted. This is the submitted weight
-            for the larger mean. If the weight for the larger mean is p,
-            then the weight for the other mean is 1-p. Only submit the
-            first value.
+            of the coefficients of the first group, p. The weight of the other
+            group is 1-p. The first group is the one with the larger mean if
+            `swap` is True, and the one with the smaller value in the
+            bifurcate column if `swap` is False.
         n : int, optional
             The number of iterations to use to calculate the bootstrapped
             standard errors. This defaults to 5000.

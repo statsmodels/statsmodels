@@ -677,7 +677,8 @@ def anova_lm(*args, **kwargs):
     Returns
     -------
     anova : DataFrame
-        When args is a single model, return is DataFrame with columns:
+        When args is a single model, return is DataFrame with one row for each
+        term and one for the residuals. The Type I table has the columns:
 
         df : float64
             Degrees of freedom for model terms.
@@ -689,6 +690,10 @@ def anova_lm(*args, **kwargs):
             F statistic value for significance of adding model terms.
         PR(>F) : float64
             P-value for significance of adding model terms.
+
+        The Type II and III tables have the columns sum_sq, df, F and PR(>F),
+        in this order and without mean_sq. The Type III table also has a row
+        for the intercept.
 
         When args is multiple models, return is DataFrame with columns:
 

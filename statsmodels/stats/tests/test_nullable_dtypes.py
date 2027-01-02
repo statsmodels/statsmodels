@@ -199,8 +199,11 @@ def test_fleiss_kappa_missing(nullable_dtype):
 
 def test_aggregate_raters(nullable_dtype):
     ratings = _frame(10, 3, 9, missing=[(0, 1), (4, 2)], high=4)
-    expected = inter_rater.aggregate_raters(ratings)
-    result = inter_rater.aggregate_raters(ratings.astype(nullable_dtype))
+    msg = "nan in data is deprecated"
+    with pytest.warns(FutureWarning, match=msg):
+        expected = inter_rater.aggregate_raters(ratings)
+    with pytest.warns(FutureWarning, match=msg):
+        result = inter_rater.aggregate_raters(ratings.astype(nullable_dtype))
     assert_allclose(result[0], expected[0], rtol=1e-12)
     assert result[1].dtype == np.float64
     assert_allclose(result[1], expected[1], rtol=1e-12)

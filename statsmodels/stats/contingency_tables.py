@@ -43,6 +43,7 @@ from statsmodels.tools._decorators import (
 )
 from statsmodels.tools._validation import (
     array_like,
+    bool_like,
     float_like,
     match_by_labels,
     string_like,
@@ -184,7 +185,15 @@ class Table:
         A contingency table.
     shift_zeros : bool, optional
         If True, cells with a count of zero are set to 0.5. The other
-        cells are not changed.
+        cells are not changed. This also changes the tests of association,
+        pass False for those of the observed counts, as ``chisq.test`` in R
+        computes them.
+
+        .. deprecated:: 0.16.0
+
+           A value that is not a bool, such as "False", which counts as True,
+           gives a ``FutureWarning`` and will raise a ``TypeError`` in
+           statsmodels 0.18.
 
     Attributes
     ----------
@@ -222,6 +231,7 @@ class Table:
 
     def __init__(self, table, shift_zeros=True):
 
+        shift_zeros = bool_like(shift_zeros, "shift_zeros")
         table = _check_complex(table, "table")
         self.table_orig = table
         self.table = array_like(table, "table")
@@ -335,8 +345,12 @@ class Table:
         -----
         The scores define the trend to which the test is most sensitive.
 
-        Using the default row and column scores gives the
-        Cochran-Armitage trend test.
+        Using the default row and column scores gives the Cochran-Armitage
+        trend test for a table with two rows or two columns. The null standard
+        deviation is that of random pairings of the row and column scores, so
+        that the squared z-score is (n - 1) r**2 for n observations and the
+        correlation r of the scores. ``DescTools::CochranArmitageTest`` in R
+        uses n r**2, its z-score is larger by a factor of sqrt(n / (n - 1)).
         """
 
         if row_scores is None:
@@ -588,6 +602,12 @@ class SquareTable(Table):
         If True, cells with a count of zero are set to 0.5. The other
         cells are not changed.
 
+        .. deprecated:: 0.16.0
+
+           A value that is not a bool, such as "False", which counts as True,
+           gives a ``FutureWarning`` and will raise a ``TypeError`` in
+           statsmodels 0.18.
+
     Notes
     -----
     These methods should only be used when the rows and columns of the
@@ -602,6 +622,13 @@ class SquareTable(Table):
     table are their union, sorted, or, if the labels cannot be sorted, in
     the order of first appearance: the row labels, then the column labels
     that are not row labels.
+
+    The default ``shift_zeros=True`` also affects :meth:`symmetry` and
+    :meth:`homogeneity`. Use ``shift_zeros=False`` to test the observed
+    counts, as ``mcnemar.test`` and ``DescTools::StuartMaxwellTest`` in R do.
+    A pair of cells (i, j) and (j, i) that are both zero adds nothing to the
+    statistic of :meth:`symmetry` but counts for its degrees of freedom, where
+    ``mcnemar.test`` returns NaN.
 
     .. versionchanged:: 0.16.0
 
@@ -784,7 +811,7 @@ class SquareTable(Table):
         Parameters
         ----------
         alpha : float, optional
-            `1 - alpha` is the nominal coverage probability of the interval.
+            Not used, the summary has no confidence intervals.
         float_format : str, optional
             Used to format numeric values in the table.
         """
@@ -817,6 +844,12 @@ class Table2x2(SquareTable):
     shift_zeros : bool, optional
         If True, cells with a count of zero are set to 0.5. The other
         cells are not changed.
+
+        .. deprecated:: 0.16.0
+
+           A value that is not a bool, such as "False", which counts as True,
+           gives a ``FutureWarning`` and will raise a ``TypeError`` in
+           statsmodels 0.18.
 
     Notes
     -----
@@ -1206,6 +1239,12 @@ class StratifiedTable:
         If True and any cell count is zero, add 0.5 to all cells of the
         affected table(s).
 
+        .. deprecated:: 0.16.0
+
+           A value that is not a bool, such as "False", which counts as True,
+           gives a ``FutureWarning`` and will raise a ``TypeError`` in
+           statsmodels 0.18.
+
     Raises
     ------
     ValueError
@@ -1269,6 +1308,7 @@ class StratifiedTable:
             # Create a data cube
             table = np.dstack(tables).astype(np.float64)
 
+        shift_zeros = bool_like(shift_zeros, "shift_zeros")
         if shift_zeros:
             zx = (table == 0).sum(0).sum(0)
             ix = np.flatnonzero(zx > 0)
@@ -1377,6 +1417,12 @@ class StratifiedTable:
                case. If the variance is zero, the statistic and p-value
                are now nan instead of inf and 0 when the correction is used.
 
+            .. deprecated:: 0.16.0
+
+               A value that is not a bool, such as "False", which counts as True,
+               gives a ``FutureWarning`` and will raise a ``TypeError`` in
+               statsmodels 0.18.
+
         Returns
         -------
         Bunch
@@ -1387,6 +1433,7 @@ class StratifiedTable:
         statistic = np.abs(statistic)
         # The continuity correction must not overshoot zero; as in R's
         # mantelhaen.test it is only applied if |sum(a - E(a))| >= 0.5
+        correction = bool_like(correction, "correction")
         if correction and statistic >= 0.5:
             statistic -= 0.5
         statistic = statistic**2
@@ -1603,6 +1650,12 @@ class StratifiedTable:
             Use the 'Tarone' adjustment to achieve the chi^2
             asymptotic distribution.
 
+            .. deprecated:: 0.16.0
+
+               A value that is not a bool, such as "False", which counts as True,
+               gives a ``FutureWarning`` and will raise a ``TypeError`` in
+               statsmodels 0.18.
+
         Returns
         -------
         Bunch
@@ -1631,6 +1684,7 @@ class StratifiedTable:
            by more for tables where the earlier calculation lost precision.
         """
 
+        adjust = bool_like(adjust, "adjust")
         table = self.table
 
         r = self.oddsratio_pooled
@@ -1965,6 +2019,12 @@ def mcnemar(table, exact=True, correction=True):
         If exact is False, then the chisquare distribution will be
         used, which is the approximation to the distribution of the
         test statistic for large sample sizes.
+
+        .. deprecated:: 0.16.0
+
+           A value that is not a bool, such as "False", which counts as True,
+           gives a ``FutureWarning`` and will raise a ``TypeError`` in
+           statsmodels 0.18.
     correction : bool, optional
         If True, then a continuity correction is used for the chisquare
         distribution (if exact is False.) The
@@ -1975,6 +2035,12 @@ def mcnemar(table, exact=True, correction=True):
            The correction is no longer applied if the two off-diagonal counts
            are equal. Previously the statistic was ``1 / (n1 + n2)`` for
            equal counts, and ``inf`` with a p-value of 0 if both are 0.
+
+        .. deprecated:: 0.16.0
+
+           A value that is not a bool, such as "False", which counts as True,
+           gives a ``FutureWarning`` and will raise a ``TypeError`` in
+           statsmodels 0.18.
 
     Returns
     -------
@@ -2014,6 +2080,8 @@ def mcnemar(table, exact=True, correction=True):
        ``ValueError`` in statsmodels 0.18.
     """
 
+    exact = bool_like(exact, "exact")
+    correction = bool_like(correction, "correction")
     table = _make_df_square(table)
     table = array_like(table, "table", shape=(None, None))
     if table.shape != (2, 2):

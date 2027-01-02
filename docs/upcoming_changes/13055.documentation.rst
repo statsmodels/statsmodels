@@ -1,0 +1,3 @@
+- Corrected the docstrings of the contingency table classes, the rank
+  comparison results, ``samplesize_rank_compare_onetail`` and
+  ``gof_chisquare_discrete``. :pr:`13055`

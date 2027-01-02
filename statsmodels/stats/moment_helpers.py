@@ -40,6 +40,9 @@ def mc2mnc(mc):
     mc : array_like
         Central moments, with the first element equal to the mean.
 
+        A 2-d array has one set of values in each column. The result then
+        is an array with one row for each column of `mc`.
+
     Returns
     -------
     mnc : ndarray or list
@@ -75,6 +78,9 @@ def mnc2mc(mnc, wmean=True):
     ----------
     mnc : array_like
         Non-central moments, with the first element equal to the mean.
+
+        A 2-d array has one set of values in each column. The result then
+        is an array with one row for each column of `mnc`.
     wmean : bool, optional
         If True (default), the first returned moment is the mean instead
         of zero.
@@ -116,6 +122,9 @@ def cum2mc(kappa):
     kappa : array_like
         Cumulants.
 
+        A 2-d array has one set of values in each column. The result then
+        is an array with one row for each column of `kappa`.
+
     Returns
     -------
     mc : ndarray or list
@@ -155,6 +164,9 @@ def mnc2cum(mnc):
     ----------
     mnc : array_like
         Non-central moments.
+
+        A 2-d array has one set of values in each column. The result then
+        is an array with one row for each column of `mnc`.
 
     Returns
     -------
@@ -218,6 +230,9 @@ def mvsk2mc(args):
         Sequence containing the mean, variance, skew, and kurtosis, in
         that order.
 
+        A 2-d array has one set of values in each column. The result then
+        is an array with one row for each column of `args`.
+
     Returns
     -------
     mc : tuple or ndarray
@@ -249,6 +264,9 @@ def mvsk2mnc(args):
     args : array_like
         Sequence containing the mean, variance, skew, and kurtosis, in
         that order.
+
+        A 2-d array has one set of values in each column. The result then
+        is an array with one row for each column of `args`.
 
     Returns
     -------
@@ -283,6 +301,9 @@ def mc2mvsk(args):
         Sequence containing the central moments (mean, variance, 3rd and
         4th central moments), in that order.
 
+        A 2-d array has one set of values in each column. The result then
+        is an array with one row for each column of `args`.
+
     Returns
     -------
     res : tuple or ndarray
@@ -310,6 +331,9 @@ def mnc2mvsk(args):
     ----------
     args : array_like
         Sequence containing the non-central moments, in order.
+
+        A 2-d array has one set of values in each column. The result then
+        is an array with one row for each column of `args`.
 
     Returns
     -------

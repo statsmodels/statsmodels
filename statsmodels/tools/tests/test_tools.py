@@ -6,6 +6,7 @@ from statsmodels.compat.pandas import assert_frame_equal, assert_series_equal
 from statsmodels.compat.python import lrange
 
 import itertools
+import warnings
 
 import numpy as np
 from numpy.testing import (
@@ -19,9 +20,15 @@ import pandas as pd
 import pytest
 
 from statsmodels.datasets import longley
+from statsmodels.emplike.originregress import ELOriginRegress
 from statsmodels.regression.linear_model import OLS
+from statsmodels.stats.oaxaca import OaxacaBlinder
 from statsmodels.tools import tools
+from statsmodels.tools.sm_exceptions import InfeasibleTestError
 from statsmodels.tools.tools import pinv_extended
+from statsmodels.tsa.arima.estimators.gls import gls
+from statsmodels.tsa.arima.estimators.statespace import statespace
+from statsmodels.tsa.stattools import grangercausalitytests, leybourne
 
 
 @pytest.mark.parametrize(
@@ -110,7 +117,7 @@ class TestTools:
     )
     @pytest.mark.parametrize(
         "has_constant, error",
-        [("bad", ValueError), (None, TypeError), (True, TypeError)],
+        [("bad", ValueError), (True, TypeError)],
     )
     def test_add_constant_has_constant_invalid(self, data, has_constant, error):
         with pytest.raises(error, match="has_constant must be"):
@@ -121,7 +128,6 @@ class TestTools:
         "has_constant, error",
         [
             ("bad", "ValueError"),
-            (None, "TypeError"),
             (True, "TypeError"),
             (False, "TypeError"),
         ],
@@ -133,6 +139,78 @@ class TestTools:
             result = tools.add_constant(data, has_constant=has_constant)
         assert record[0].filename == __file__
         assert_equal(result, tools.add_constant(data, has_constant="add"))
+
+    @pytest.mark.parametrize(
+        "data",
+        [
+            pytest.param(np.full(3, 2.0), id="1d"),
+            pytest.param(np.column_stack([np.arange(3.0), np.ones(3)]), id="2d"),
+            pytest.param([[1.0, 0.0], [1.0, 1.0]], id="list"),
+            pytest.param(pd.Series(np.full(3, 2.0), name="x"), id="series"),
+            pytest.param(
+                pd.DataFrame({"x": [1.0, 2.0, 3.0], "const": 1.0}), id="frame"
+            ),
+        ],
+    )
+    @pytest.mark.parametrize("prepend", [True, False])
+    def test_add_constant_skip_warns(self, data, prepend):
+        match = "already has a constant column, so no constant was added"
+        with pytest.warns(UserWarning, match=match) as record:
+            out = tools.add_constant(data, prepend=prepend)
+        # the warning points at the caller
+        assert record[0].filename == __file__
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            expected = tools.add_constant(data, prepend=prepend, has_constant="skip")
+        if isinstance(data, (pd.Series, pd.DataFrame)):
+            assert_frame_equal(out, expected)
+        else:
+            assert_equal(out, expected)
+
+    @pytest.mark.parametrize(
+        "data",
+        [
+            np.arange(3.0),
+            np.zeros((3, 2)),
+            pd.Series(np.arange(3.0)),
+            pd.DataFrame({"x": [0.0, 0.0, 0.0], "y": ["a", "b", "c"]}),
+        ],
+    )
+    def test_add_constant_added_no_warning(self, data):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            out = tools.add_constant(data)
+        assert_equal(np.asarray(out)[:, 0], np.ones(3))
+
+    @pytest.mark.parametrize(
+        "caller",
+        ["arima_gls", "arima_statespace", "granger", "leybourne", "oaxaca", "origin"],
+    )
+    def test_add_constant_internal_callers_silent(self, caller):
+        # functions that add a constant to data of the user, which can have a
+        # constant column, do not pass the warning of add_constant on
+        rng = np.random.default_rng(12345)
+        y = rng.standard_normal(60)
+        exog = np.column_stack([np.ones(60), rng.standard_normal(60)])
+        with warnings.catch_warnings():
+            warnings.filterwarnings("error", "data already has a constant column")
+            if caller == "arima_gls":
+                gls(y, exog=exog, order=(1, 0, 0))
+            elif caller == "arima_statespace":
+                statespace(y, exog=exog, order=(1, 0, 0))
+            elif caller == "granger":
+                data = np.column_stack([y, np.ones(60)])
+                with pytest.raises(InfeasibleTestError, match="constant values"):
+                    grangercausalitytests(data, 1)
+            elif caller == "leybourne":
+                # the differences of a linear trend are constant
+                leybourne(np.arange(50.0), regression="ct")
+            elif caller == "oaxaca":
+                group = np.repeat([0.0, 1.0], 30)
+                x = np.column_stack([group, exog])
+                OaxacaBlinder(y, x, 0, hasconst=False).two_fold()
+            else:
+                ELOriginRegress(y, exog).fit()
 
     def test_add_constant_series(self):
         s = pd.Series([1.0, 2.0, 3.0])
@@ -190,7 +268,9 @@ class TestTools:
     def test_add_constant_bool_constant(self):
         # a column that is all True is a constant, as a column of ones is
         x = np.ones(3, dtype=bool)
-        assert_equal(tools.add_constant(x), x[:, None])
+        with pytest.warns(UserWarning, match="no constant was added"):
+            out = tools.add_constant(x)
+        assert_equal(out, x[:, None])
         with pytest.raises(ValueError, match="data is constant"):
             tools.add_constant(x, has_constant="raise")
 

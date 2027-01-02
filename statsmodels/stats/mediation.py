@@ -93,6 +93,11 @@ class Mediation:
 
     Notes
     -----
+    For models without a formula, only the columns of the exposure, the
+    mediator and the moderators are set to new values. Columns computed from
+    them, such as interactions, keep the observed values and the effects are
+    then wrong. Use a formula for such models.
+
     The mediator model class must implement ``get_distribution``. The scale
     of the fitted mediator model is passed to it if it has a ``scale``
     parameter, so that discrete models such as Logit and Poisson can be used.

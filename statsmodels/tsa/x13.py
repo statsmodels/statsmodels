@@ -697,7 +697,8 @@ def x13_arima_analysis(
            ``prefer_x13=False``, the search of ``prefer_x13=True`` follows.
     log_diagnostics : bool, optional
         If True, returns D8 F-Test, M07, and Q diagnostics from the X13
-        savelog.
+        savelog. With `rawspec`, the x11 spec must then contain
+        ``savelog=(fd8 m7 q)``, which is not added to it.
     tempdir : str or Path, optional
         The path to where temporary files are created by the function.
         If None, files are created in the default temporary file location.

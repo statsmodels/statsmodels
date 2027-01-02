@@ -712,6 +712,53 @@ def test_aggregate_raters_n_cat():
     assert_equal(categories, [0, 1, 2])
 
 
+_RATINGS_NAN = [[1, 2, np.nan], [1, np.nan, np.nan]]
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        _RATINGS_NAN,
+        np.array(_RATINGS_NAN, dtype=np.float32),
+        pd.DataFrame(_RATINGS_NAN),
+    ],
+    ids=["list", "float32", "dataframe"],
+)
+def test_aggregate_raters_nan_deprecated(data):
+    # the table is unchanged, nan is one more category
+    with pytest.warns(FutureWarning, match="nan in data is deprecated") as record:
+        counts, categories = aggregate_raters(data)
+    assert record[0].filename == __file__
+    assert_equal(counts, [[1, 1, 1], [1, 0, 2]])
+    assert_equal(categories, [1, 2, np.nan])
+
+
+def test_aggregate_raters_nan_object():
+    # np.unique does not merge the nan of an object array and, depending on the
+    # NumPy version, splits the rating 1 that a nan separates
+    data = np.array(_RATINGS_NAN, dtype=object)
+    if np.sum(np.unique(data.ravel()) == 1) > 1:
+        with pytest.raises(ValueError, match="split into several categories"):
+            aggregate_raters(data)
+        return
+    with pytest.warns(FutureWarning, match="nan in data is deprecated"):
+        counts, categories = aggregate_raters(data)
+    assert_equal(counts.sum(1), [3, 3])
+    assert_equal(counts[:, categories == 1], [[1], [1]])
+    assert_equal(counts[:, categories == 2], [[1], [0]])
+
+
+@pytest.mark.parametrize(
+    "data",
+    [[["a", "nan"], ["b", "b"]], [[1.0, 2.0], [2.0, -1.0]]],
+    ids=["str", "float"],
+)
+def test_aggregate_raters_no_warning_without_nan(data):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        aggregate_raters(data)
+
+
 @pytest.mark.parametrize(
     "data",
     [
@@ -740,11 +787,59 @@ def test_to_table_rejects_non_2d(data):
         to_table(data)
 
 
+_RATINGS_MISSING = [[1, 2], [1, np.nan], [2, 2], [np.nan, 1], [1, 1]]
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        _RATINGS_MISSING,
+        np.array(_RATINGS_MISSING, dtype=np.float32),
+        pd.DataFrame(_RATINGS_MISSING),
+    ],
+    ids=["list", "float32", "dataframe"],
+)
+def test_to_table_nan_deprecated(data):
+    # the table is unchanged, nan is one more category. Counted by hand
+    with pytest.warns(FutureWarning, match="nan in data is deprecated") as record:
+        table, _ = to_table(data)
+    assert record[0].filename == __file__
+    assert_equal(table, [[1, 1, 1], [0, 1, 0], [1, 0, 0]])
+
+
+def test_to_table_nan_object():
+    # np.unique cannot sort an object array with nan. NumPy 2.0 also splits
+    # ratings that a nan separates, which gave a wrong table
+    data = np.array(_RATINGS_MISSING, dtype=object)
+    if np.sum(np.unique(data.ravel()) == 1) > 1:
+        with pytest.raises(ValueError, match="split into several categories"):
+            to_table(data)
+        return
+    with pytest.warns(FutureWarning, match="nan in data is deprecated"):
+        to_table(data)
+
+
+def test_to_table_without_nan_no_warning():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        to_table([[1, 2], [2, 2]])
+        to_table([["a", "b"], ["b", "b"]])
+        to_table(_RATINGS_MISSING, bins=[0.5, 1.5, 2.5])
+
+
 @pytest.mark.parametrize("convert", [list, np.asarray, pd.DataFrame])
 def test_cohens_kappa_array_like(convert):
     # observed agreement 0.82 and chance agreement 0.5 give kappa 0.64
     table = convert([[4100, 900], [900, 4100]])
     assert_allclose(cohens_kappa(table, return_results=False), 0.64, rtol=1e-13)
+
+
+def test_cohens_kappa_return_results_not_bool_deprecated():
+    table = [[10, 2], [3, 12]]
+    with pytest.warns(FutureWarning, match="return_results"):
+        res = cohens_kappa(table, return_results="False")
+    # converted as before, the string is True
+    assert_allclose(res.kappa, cohens_kappa(table).kappa, rtol=1e-13)
 
 
 @pytest.mark.parametrize(

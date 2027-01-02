@@ -238,8 +238,8 @@ def confint_mvmean(data, lin_transf=None, alpha=0.05, simult=False):
         vector of means. If this is None, then the identity matrix is used
         which specifies the means themselves.
     alpha : float in (0, 1), optional
-        confidence level for the confidence interval, commonly used is
-        alpha=0.05.
+        Significance level, the confidence level of the interval is
+        1 - alpha. Commonly used is alpha=0.05.
     simult : bool, optional
         If ``simult`` is False (default), then the pointwise confidence
         interval is returned.
@@ -268,7 +268,7 @@ def confint_mvmean(data, lin_transf=None, alpha=0.05, simult=False):
 
     Simultaneous confidence interval is based on Johnson and Wichern
     Result 5.3 page 225.
-    This looks like Sheffe simultaneous confidence intervals.
+    This looks like Scheffe simultaneous confidence intervals.
 
     Bonferroni corrected simultaneous confidence interval might be added in
     future
@@ -335,8 +335,8 @@ def confint_mvmean_fromstats(
         vector of means. If this is None, then the identity matrix is used
         which specifies the means themselves.
     alpha : float in (0, 1), optional
-        confidence level for the confidence interval, commonly used is
-        alpha=0.05.
+        Significance level, the confidence level of the interval is
+        1 - alpha. Commonly used is alpha=0.05.
 
         .. deprecated:: 0.16.0
 
@@ -385,7 +385,7 @@ def confint_mvmean_fromstats(
 
     Simultaneous confidence interval is based on Johnson and Wichern
     Result 5.3 page 225.
-    This looks like Sheffe simultaneous confidence intervals.
+    This looks like Scheffe simultaneous confidence intervals.
 
     Both use the sample covariance, the covariance with denominator
     ``nobs - 1``, which is `cov` rescaled by ``(nobs - ddof) / (nobs - 1)``.
