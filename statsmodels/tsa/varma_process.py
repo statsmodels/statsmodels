@@ -859,6 +859,11 @@ class VarmaPoly:
             _a = -self.reduceform(self.ar)[1:]
         else:
             _a = -self.ar[1:]
+        if _a.shape[0] == 0:
+            # no ar lags
+            self.areigenvalues = np.array([], dtype=complex)
+            return True
+
         amat = self.stacksquare(_a)
         ev = np.sort(np.linalg.eigvals(amat))[::-1]
         self.areigenvalues = ev

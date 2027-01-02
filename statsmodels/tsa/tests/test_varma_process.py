@@ -129,6 +129,16 @@ def test_getisstationary_matches_independent_root_computation():
     assert_allclose(np.sort(1 / vp.areigenvalues), np.sort(roots), rtol=1e-10)
 
 
+@pytest.mark.parametrize("nvars", [1, 2])
+def test_getisstationary_without_ar_lags(nvars):
+    # a pure moving average is stationary, this raised a ValueError
+    ar = np.eye(nvars)[None]
+    ma = np.array([np.eye(nvars), 2 * np.eye(nvars)])
+    vp = VarmaPoly(ar, ma)
+    assert vp.getisstationary() is True
+    assert vp.areigenvalues.shape == (0,)
+
+
 def test_getisinvertible_matches_ma1_boundary():
     # y_t = e_t + theta * e_{t-1} is invertible iff |theta| < 1.
     for theta, expected in [(0.5, True), (0.9, True), (1.01, False), (1.5, False)]:
