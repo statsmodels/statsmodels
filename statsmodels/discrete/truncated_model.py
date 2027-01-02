@@ -1796,8 +1796,7 @@ class HurdleCountModel(CountModel):
         params_zero = params[:k_zeros]
         params_main = params[k_zeros:]
 
-        lin_pred = (np.dot(exog, params_main[:self.exog.shape[1]]) +
-                    exposure + offset)
+        lin_pred = np.dot(exog, params_main[:self.k_exog]) + exposure + offset
 
         # this currently is mean_main, offset, exposure for zero part ?
         mu1 = self.model1.predict(params_zero, exog=exog)

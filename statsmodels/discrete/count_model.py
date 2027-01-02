@@ -679,7 +679,9 @@ class GenericZeroInflated(CountModel):
 
         prob_main = 1 - self.model_infl.predict(params_infl, exog_infl)
 
-        lin_pred = np.dot(exog, params_main[:self.exog.shape[1]]) + exposure + offset
+        # not self.exog.shape[1], exog of the model is gone after remove_data
+        k_mean = self.k_exog - (self.k_extra - self.k_inflate)
+        lin_pred = np.dot(exog, params_main[:k_mean]) + exposure + offset
 
         if which in ("mean-nonzero", "prob-zero"):
             prob_zero = self._predict_prob(

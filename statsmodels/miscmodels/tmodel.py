@@ -222,4 +222,4 @@ class TLinearModel(GenericLikelihoodModel):
             exog = self.exog
         else:
             exog = array_like(exog, "exog", dtype=np.floating, mindim=None)
-        return np.dot(exog, params[:self.exog.shape[1]])
+        return np.dot(exog, params[:self.k_vars])
