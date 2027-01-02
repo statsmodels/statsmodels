@@ -214,7 +214,8 @@ def to_table(data, bins=None):
         If this is an integer, then the category levels in the data are
         already assumed to be in integers, 0,1,2,...,n_cat-1. In this case,
         the returned array may contain columns with zero count, if no
-        subject has been categorized with this level.
+        subject has been categorized with this level. A ValueError is raised
+        if a value is below 0 or above n_cat-1.
         If bins are a 1-D array_like, then the same bin edges are used for
         every rater. A sequence with one array_like of bin edges per rater
         can be used to specify different edges. The bins are directly used
@@ -224,6 +225,12 @@ def to_table(data, bins=None):
         .. versionchanged:: 0.16.0
            A sequence with one array_like of bin edges per rater raised an
            error before.
+
+        .. versionchanged:: 0.16.0
+           Values outside of 0 to n_cat-1 raise a ValueError if `bins` is an
+           integer. The rows with these values were dropped from the table,
+           for example all ratings in the last category if the categories
+           are 1,...,n_cat.
 
     Returns
     -------
@@ -260,6 +267,13 @@ def to_table(data, bins=None):
         bins_ = np.arange(bins+1) - 0.5
         bins_hist = (bins_,) * n_cols
         data_ = data
+        # histogramdd would drop the rows with these values
+        if ((data_ < bins_[0]) | (data_ > bins_[-1])).any():
+            raise ValueError(
+                f"with bins={bins} the values of data must be the category "
+                f"codes 0 to {bins - 1}. Use bins=None to relabel the "
+                "categories, or give the bin edges."
+            )
     else:
         bins_ = bins
         data_ = data

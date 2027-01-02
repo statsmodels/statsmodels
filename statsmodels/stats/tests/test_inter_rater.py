@@ -690,6 +690,31 @@ def test_to_table_bins_wrong_number_of_raters():
         to_table(data, (edges, edges, edges))
 
 
+@pytest.mark.parametrize(
+    "data",
+    [
+        [[1, 1], [2, 2], [3, 3], [1, 3]],  # codes 1, ..., 3
+        [[0, 0], [1, -1], [2, 2]],
+        [[0, 0], [1, 9], [2, 2]],
+    ],
+    ids=["codes-from-1", "negative", "too-large"],
+)
+def test_to_table_integer_bins_out_of_range(data):
+    # these rows were silently dropped from the table
+    with pytest.raises(ValueError, match="category codes 0 to 2"):
+        to_table(data, bins=3)
+
+
+def test_to_table_values_outside_edges_and_nan():
+    # rows with nan, or with values outside explicit edges, are not counted
+    data = [[0, 0], [1, 1], [9, 1], [np.nan, 1]]
+    for bins in [2, [-0.5, 0.5, 1.5]]:
+        table, _ = to_table(data[-1:] + data[:2], bins=bins)
+        assert_equal(table, np.eye(2))
+    table, _ = to_table(data, bins=[-0.5, 0.5, 1.5])
+    assert_equal(table, np.eye(2))
+
+
 def test_aggregate_raters():
     data = diagnoses
     data_, categories = aggregate_raters(data)
