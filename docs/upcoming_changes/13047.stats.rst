@@ -1,0 +1,3 @@
+- ``runstest_2samp`` orders tied observations exactly. Values that differ by
+  rounding error only, or infinite ties, gave the result of an arbitrary
+  ordering. :pr:`13047`
