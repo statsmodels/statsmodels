@@ -263,6 +263,16 @@ def to_table(data, bins=None):
     data : array_like, 2-Dim
         Data containing category assignment with subjects in rows and raters
         in columns.
+
+        .. deprecated:: 0.16.0
+
+           ``nan`` in `data` with ``bins=None`` gives a FutureWarning and will
+           raise a ValueError after statsmodels 0.18 is released, see Notes.
+
+        .. versionchanged:: 0.16.0
+
+           An object array with ``nan`` raises a ValueError if a rating would
+           be split into several categories.
     bins : None, int, array_like or sequence of array_like, optional
         If None, then the data is converted to integer categories,
         0,1,2,...,n_cat-1. Because of the relabeling only category levels
@@ -292,7 +302,9 @@ def to_table(data, bins=None):
 
     Notes
     -----
-    No NaN handling, delete rows with missing values.
+    Delete rows with missing values. With ``bins=None``, ``nan`` is not left
+    out: it is counted as a category of its own, so that agreement statistics,
+    such as :func:`cohens_kappa`, treat a missing rating as a rating.
 
     This works also for more than two raters. In that case the dimension of
     the resulting contingency table is the same as the number of raters
@@ -304,6 +316,26 @@ def to_table(data, bins=None):
     if bins is None:
         # I could add int conversion (reverse_index) to np.unique
         cat_uni, cat_int = np.unique(data.ravel(), return_inverse=True)
+        # also finds nan in object arrays
+        is_nan = [isinstance(c, (float, np.floating)) and np.isnan(c) for c in cat_uni]
+        if any(is_nan):
+            ratings = [c for c, nan in zip(cat_uni, is_nan, strict=True) if not nan]
+            # np.unique cannot sort an object array with nan
+            if len(set(ratings)) < len(ratings):
+                raise ValueError(
+                    "data is an object array with nan, and a rating was split "
+                    "into several categories, so that the table would be wrong. "
+                    "Delete the rows with missing ratings."
+                )
+            warnings.warn(
+                "nan in data is deprecated and will raise a ValueError after "
+                "statsmodels 0.18 is released. nan is counted as a rating "
+                "category of its own, so that agreement statistics, such as "
+                "cohens_kappa, treat a missing rating as a rating. Delete the "
+                "rows with missing ratings.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         n_cat = len(cat_uni)
         data_ = cat_int.reshape(data.shape)
         bins_ = np.arange(n_cat+1) - 0.5
