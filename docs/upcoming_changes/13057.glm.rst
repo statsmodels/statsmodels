@@ -1,0 +1,3 @@
+- The ``LogC`` link of a small mean and the ``NegativeBinomial`` link of a
+  large mean are computed with ``log1p``. They lost up to half of their digits.
+  :pr:`13057`
