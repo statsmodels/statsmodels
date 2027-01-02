@@ -1922,6 +1922,11 @@ def ttost_ind(
         sample data and thresholds are transformed. If transform is log, then
         the equivalence interval is in ratio: low < m1 / m2 < upp
 
+        .. versionchanged:: 0.16.0
+
+           With a decreasing function, the smaller transformed threshold is the
+           lower one. This raised a ``ValueError``.
+
     Returns
     -------
     pvalue : float
@@ -1952,6 +1957,11 @@ def ttost_ind(
     # np.log of int8 data is half precision; pandas objects keep their index
     x1, x2 = _to_float(x1), _to_float(x2)
     if transform:
+        # checked before the thresholds are put in order below
+        if np.any(np.asarray(low) >= np.asarray(upp)):
+            raise ValueError(
+                f"the equivalence interval must satisfy low < upp, got low={low}, upp={upp}"
+            )
         if transform is np.log:
             # avoid hstack in special case
             x1 = transform(x1)
@@ -1964,6 +1974,8 @@ def ttost_ind(
             x2 = xx[len(x1) :]
         low = transform(low)
         upp = transform(upp)
+        # a decreasing transform reverses the thresholds
+        low, upp = np.minimum(low, upp), np.maximum(low, upp)
     cm = CompareMeans(
         DescrStatsW(x1, weights=weights[0], ddof=0),
         DescrStatsW(x2, weights=weights[1], ddof=0),
@@ -2018,6 +2030,11 @@ def ttost_paired(x1, x2, low, upp, transform=None, weights=None):
         If None (default), then the data is not transformed. Given a function
         sample data and thresholds are transformed. If transform is log, then
         the equivalence interval is in ratio: low < x1 / x2 < upp
+
+        .. versionchanged:: 0.16.0
+
+           With a decreasing function, the smaller transformed threshold is the
+           lower one. The p-value was at least 0.5 for any data.
     weights : array_like, optional
         case weights for the two samples. For details on weights see
         ``DescrStatsW``
@@ -2068,6 +2085,8 @@ def ttost_paired(x1, x2, low, upp, transform=None, weights=None):
             x2 = xx[len(x1) :]
         low = transform(low)
         upp = transform(upp)
+        # a decreasing transform reverses the thresholds
+        low, upp = np.minimum(low, upp), np.maximum(low, upp)
     dd = DescrStatsW(x1 - x2, weights=weights, ddof=0)
     t1, pv1, df1 = dd.ttest_mean(low, alternative="larger")
     t2, pv2, df2 = dd.ttest_mean(upp, alternative="smaller")

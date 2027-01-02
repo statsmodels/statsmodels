@@ -1816,6 +1816,59 @@ def test_generic_tests_labels(name, case, match_labels):
         pd.testing.assert_index_equal(result[0].index, labels)
 
 
+def _negative(x):
+    return -np.asarray(x)
+
+
+@pytest.mark.parametrize("transform", [np.reciprocal, _negative])
+def test_ttost_decreasing_transform(transform):
+    # the transformed thresholds are in reverse order
+    x1, x2 = LX1 + 1, LX1 + np.array([0.4, 0.5, 0.45, 0.55, 0.35, 0.5])
+    low, upp = 0.4, 0.9
+    y1, y2 = transform(x1), transform(x2)
+    limits = sorted([float(transform(low)), float(transform(upp))])
+    assert_allclose(
+        _flat(ttost_paired(x1, x2, low, upp, transform=transform)),
+        _flat(ttost_paired(y1, y2, *limits)),
+        rtol=1e-13,
+    )
+    assert_allclose(
+        _flat(ttost_ind(x1, x2, low, upp, transform=transform)),
+        _flat(ttost_ind(y1, y2, *limits)),
+        rtol=1e-13,
+    )
+    # one pair of thresholds for each column
+    data1, data2 = np.column_stack((x1, x2)), np.column_stack((x2, x1))
+    lows, upps = np.array([low, 0.5]), np.array([upp, 2.0])
+    for func in (ttost_paired, ttost_ind):
+        pvalue = func(data1, data2, lows, upps, transform=transform)[0]
+        expected = [
+            func(data1[:, i], data2[:, i], lows[i], upps[i], transform=transform)[0]
+            for i in range(2)
+        ]
+        assert_allclose(pvalue, expected, rtol=1e-13)
+
+
+def test_ttost_decreasing_transform_rejects():
+    # the mean of 1 / x1 - 1 / x2 is 1.01, between 1 / 1.25 and 1 / 0.8
+    x2 = np.array([1.02, 0.97, 1.0, 1.01, 0.96, 0.98])
+    x1 = x2 / 2
+    diff = 1 / x1 - 1 / x2
+    se = stats.sem(diff)
+    expected = max(
+        stats.t.sf((diff.mean() - 0.8) / se, 5), stats.t.cdf((diff.mean() - 1.25) / se, 5)
+    )
+    assert expected < 1e-5
+    pvalue = ttost_paired(x1, x2, 0.8, 1.25, transform=np.reciprocal)[0]
+    assert_allclose(pvalue, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("func", [ttost_ind, ttost_paired])
+def test_ttost_transform_thresholds_in_wrong_order(func):
+    with pytest.raises(ValueError, match="must satisfy low < upp"):
+        func(LX1 + 1, LX2 + 1, 1.25, 0.8, transform=np.log)
+
+
 def test_ttost_paired_labels_regression():
     # pandas aligned x1 - x2 with a union, which gave nan for a default index
     # next to labels and for other labels
