@@ -1415,6 +1415,35 @@ def test_spec_white(const_pos):
             assert_almost_equal(wsres, [8.462, 0.671, 11], decimal=3)
 
 
+@pytest.mark.parametrize("case", ["dummy coded 1 and 2", "small units", "offset"])
+def test_spec_white_collinear_terms(case):
+    # White (1980), Theorem 2: the statistic and its degrees of freedom are
+    # those of the linearly independent squares and cross products
+    rng = np.random.default_rng(20270102)
+    nobs = 80
+    x1 = rng.standard_normal(nobs)
+    dummy = np.arange(nobs) % 2
+    resid = rng.standard_normal(nobs) * np.exp(x1 / 3)
+    # x1, dummy, x1**2, x1*dummy. The square of the dummy is the dummy
+    terms = np.column_stack([x1, dummy, x1**2, x1 * dummy])
+    shift, scale = {
+        "dummy coded 1 and 2": ([0, 1], [1, 1]),
+        "small units": ([0, 0], [1e-6, 1]),
+        "offset": ([2000, -3], [10, 5]),
+    }[case]
+    exog = np.column_stack([np.ones(nobs), shift + np.column_stack([x1, dummy]) * scale])
+
+    moment = resid**2 - np.mean(resid**2)
+    score = terms.T @ moment
+    weighted = (terms - terms.mean(0)) * moment[:, None]
+    stat = score @ np.linalg.solve(weighted.T @ weighted, score)
+
+    result = smsdia.spec_white(resid, exog)
+    assert result[2] == 4
+    # rtol: the rounding of the offset regressors
+    assert_allclose(result[:2], (stat, stats.chi2.sf(stat, 4)), rtol=1e-8)
+
+
 def test_spec_white_error():
     rs = np.random.RandomState(38342003)
     with pytest.raises(ValueError, match="White's specification test "):

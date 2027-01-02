@@ -2902,6 +2902,12 @@ def spec_white(resid, exog):
        The intercept was assumed to be the first column, and a design with the
        intercept in another column raised a ``LinAlgError``.
 
+    .. versionchanged:: 0.16.0
+
+       The number of degrees of freedom could be wrong, for example with a
+       dummy variable that is not coded 0 and 1, or with regressors whose
+       values are small.
+
     References
     ----------
     .. [1] White, H. (1980). A heteroskedasticity-consistent covariance matrix
@@ -2918,6 +2924,12 @@ def spec_white(resid, exog):
             "columns where one is a constant."
         )
 
+    # Standardized regressors do not change the statistic and make the check
+    # for collinear terms independent of their units
+    varies = np.ptp(x, axis=0) != 0
+    z = x[:, varies]
+    x = x.copy()
+    x[:, varies] = (z - z.mean(0)) / z.std(0)
     # add interaction terms
     i0, i1 = np.triu_indices(x.shape[1])
     exog = x[:, i0] * x[:, i1]
@@ -2927,8 +2939,9 @@ def spec_white(resid, exog):
     atol = 1e-14
     rtol = 1e-13
     tol = atol + rtol * exog.var(0)
-    r = np.linalg.qr(exog, mode="r")
-    mask = np.abs(r.diagonal()) < np.sqrt(tol)
+    # with a constant in front, to find terms such as the square of a dummy
+    r = np.linalg.qr(np.column_stack((np.ones_like(e), exog)), mode="r")
+    mask = np.abs(r.diagonal()[1:]) < np.sqrt(tol[: r.shape[0] - 1])
     exog = exog[:, np.where(~mask)[0]]
 
     # calculate test statistic
