@@ -1277,6 +1277,26 @@ def test_confint_noncentrality_alternative():
         confint_noncentrality(f_stat, df, alternative="larger")
 
 
+@pytest.mark.parametrize(
+    "df",
+    [(np.array([2, 5]), 30), (2, [30, 60]), (pd.Series([2, 5]), 30)],
+    ids=["df1-array", "df2-list", "df1-series"],
+)
+@pytest.mark.parametrize("f_stat", [3.0, [3.0, 10.0]])
+def test_confint_noncentrality_1d_df_raises(f_stat, df):
+    # the first df was used for the lower limit and the second for the upper
+    with pytest.raises(ValueError, match="must be a number, or an array"):
+        confint_noncentrality(f_stat, df)
+    with pytest.raises(ValueError, match="must be a number, or an array"):
+        confint_effectsize_oneway(f_stat, df, nobs=40)
+
+
+def test_confint_noncentrality_equal_1d_df():
+    # equal values do not depend on the limit that they are paired with
+    ci = confint_noncentrality([3.0, 10.0], (np.array([2, 2]), 30))
+    assert_allclose(ci, confint_noncentrality([3.0, 10.0], (2, 30)), rtol=1e-12)
+
+
 def test_confint_noncentrality_invalid_alpha_raises():
     # alpha outside (0, 1) previously returned nan upper bounds silently
     # (e.g. [1957.5, nan] for alpha=2)

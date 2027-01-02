@@ -638,6 +638,12 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
         - df1 : numerator degrees of freedom, number of constraints
         - df2 : denominator degrees of freedom, df_resid
 
+        .. versionchanged:: 0.16.0
+
+           A 1-d array `df1` or `df2` with different values raises a
+           ValueError. Its first value was used for the lower limit and its
+           second value for the upper limit.
+
     alpha : float, optional
         Significance level for the confidence interval.
 
@@ -710,6 +716,13 @@ def confint_noncentrality(f_stat, df, alpha=0.05, alternative="two-sided"):
             "f_stat must be a float, a 1-d array or a 2-d array with one "
             f"column, got shape {f_stat.shape}"
         )
+    for name, value in (("df1", df1), ("df2", df2)):
+        # a 1-d array is broadcast against the lower and the upper limit
+        if np.ndim(value) == 1 and np.unique(value).size > 1:
+            raise ValueError(
+                f"{name} must be a number, or an array with one column and one "
+                "row for each F-statistic"
+            )
     if alpha_array:
         warnings.warn(
             "An array alpha is deprecated and will raise a TypeError in statsmodels "
