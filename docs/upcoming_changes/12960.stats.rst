@@ -1,0 +1,2 @@
+- ``FTestPowerF2.solve_power`` finds ``df_num`` for tests of one constraint
+  instead of returning ``nan``. :pr:`12960`
