@@ -1,0 +1,4 @@
+- ``confint_proportions_2indep`` with ``compare="ratio"`` and
+  ``method="score"`` inverts the score test numerically. The closed form lost
+  accuracy for ill-conditioned tables, for example with counts near 0 or nobs.
+  :pr:`12947`

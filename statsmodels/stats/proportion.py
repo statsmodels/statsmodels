@@ -2778,6 +2778,13 @@ def confint_proportions_2indep(
            lower limit was 0 only up to rounding, possibly negative, and
            both limits were nan if both counts are 0.
 
+           The 'score' interval of the ratio is found by inverting the score
+           test. The closed form that was used before lost precision in some
+           tables and could return complex limits, for example the upper limit
+           of ``(0, 3, 1661, 2000)`` with ``alpha=0.99`` was 10 times too large
+           and the lower limit of ``(1, 10**7, 3 * 10**6, 10**7)`` was 10% too
+           low.
+
     compare : str in ['diff', 'ratio', 'odds-ratio'], optional
         If compare is diff, then the confidence interval is for diff = p1 - p2.
         If compare is ratio, then the confidence interval is for the risk ratio
@@ -3003,17 +3010,12 @@ def confint_proportions_2indep(
             upp = np.exp(np.log(ratio_) + d_log)
 
         elif method == "score":
-            if count1 == nobs1 or count2 == nobs2:
-                # The closed form of Koopman/Nam picks the wrong roots of the
-                # cubic, or complex ones, if a count is equal to nobs.
-                low, upp = _score_confint_inversion_ratio(
-                    count1, nobs1, count2, nobs2, alpha=alpha, correction=correction
-                )
-            else:
-                res = _confint_riskratio_koopman(
-                    count1, nobs1, count2, nobs2, alpha=alpha, correction=correction
-                )
-                low, upp = res.confint
+            # The closed form of Koopman/Nam, _confint_riskratio_koopman, does
+            # not apply if a count is equal to nobs, and it loses precision to
+            # cancellation for a small ratio in large samples
+            low, upp = _score_confint_inversion_ratio(
+                count1, nobs1, count2, nobs2, alpha=alpha, correction=correction
+            )
 
         else:
             raise ValueError("method not recognized")
@@ -4717,10 +4719,11 @@ def _score_confint_inversion_ratio(
     """
     Compute score confidence interval of the risk or odds ratio by inversion
 
-    For the risk ratio, this is used if a count is equal to nobs. Then the
-    closed form of Koopman/Nam in `_confint_riskratio_koopman` does not apply,
+    This is used for the risk ratio. The closed form of Koopman/Nam in
+    `_confint_riskratio_koopman` does not apply if a count is equal to nobs,
     because the constrained estimate is on the boundary of the parameter space
-    for part of the range of the ratio.
+    for part of the range of the ratio, and it loses precision to cancellation
+    for a small ratio in large samples.
 
     For the odds ratio, this is used if a count is 0 or equal to nobs. Then
     the estimate is 0, inf or not defined, and `_score_confint_inversion` has
