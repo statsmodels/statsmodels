@@ -726,6 +726,37 @@ def test_get_prediction_linear_average(cpunish_poisson, model, weights):
     assert_allclose(pred.se, [np.sqrt(xbar @ cov @ xbar)], rtol=1e-6)
 
 
+@pytest.mark.parametrize("kind", ["list", "series", "reordered"])
+@pytest.mark.parametrize("model", ["glm", "poisson"])
+def test_get_prediction_agg_weights_array_like(cpunish_poisson, model, kind):
+    # only an ndarray could be used for agg_weights, a Series is matched to
+    # the rows of exog
+    endog, exog, new = cpunish_poisson
+    if model == "glm":
+        res = GLM(endog, exog, family=families.Poisson()).fit()
+    else:
+        start = GLM(endog, exog, family=families.Poisson()).fit().params
+        res = Poisson(endog, exog).fit(start_params=start, disp=0)
+    values = [1.0, 2.0, 0.5]
+    weights = {
+        "list": values,
+        "series": pd.Series(values, index=new.index),
+        "reordered": pd.Series(values, index=new.index)[::-1],
+    }[kind]
+    expected = np.mean(np.asarray(res.predict(new)) * values)
+    # which is None by default in GLM, which does not average
+    pred = res.get_prediction(new, which="mean", average=True, agg_weights=weights)
+    assert_allclose(pred.predicted, [expected], rtol=1e-12)
+
+
+def test_get_prediction_agg_weights_other_labels(cpunish_poisson):
+    endog, exog, new = cpunish_poisson
+    res = GLM(endog, exog, family=families.Poisson()).fit()
+    weights = pd.Series([1.0, 2.0, 0.5], index=["x", "y", "z"])
+    with pytest.raises(ValueError, match="agg_weights"):
+        res.get_prediction(new, which="mean", average=True, agg_weights=weights)
+
+
 def _prediction(kind):
     rng = np.random.default_rng(3579)
     exog = np.column_stack((np.ones(100), rng.standard_normal(100)))

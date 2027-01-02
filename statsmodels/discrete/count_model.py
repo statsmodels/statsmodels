@@ -1426,9 +1426,16 @@ class ZeroInflatedResults(CountResults):
 
                The average of a statistic with one value for each
                observation has shape (1,). It was a scalar.
-        agg_weights : ndarray, optional
+        agg_weights : array_like, optional
             Aggregation weights, only used if average is True.
             The weights are not normalized.
+            The index of a Series is matched to the index of the rows of
+            the prediction.
+
+            .. versionchanged:: 0.16.0
+
+               A list or a Series can be used, only an ndarray was
+               accepted.
         y_values : array_like, optional
             Values of the random variable endog at which pmf is evaluated.
             Only used if ``which="prob"``.
