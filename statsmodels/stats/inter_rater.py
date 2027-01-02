@@ -160,6 +160,16 @@ def aggregate_raters(data, n_cat=None):
     data : array_like, 2-Dim
         Data containing category assignment with subjects in rows and raters
         in columns.
+
+        .. deprecated:: 0.16.0
+
+           ``nan`` in `data` gives a FutureWarning and will raise a ValueError
+           after statsmodels 0.18 is released, see Notes.
+
+        .. versionchanged:: 0.16.0
+
+           An object array with ``nan`` raises a ValueError if a rating would
+           be split into several categories, as with NumPy 2.0.
     n_cat : None or int, optional
         If None, then the data is converted to integer categories,
         0,1,2,...,n_cat-1. Because of the relabeling only category levels
@@ -176,12 +186,58 @@ def aggregate_raters(data, n_cat=None):
         individuals. Subjects are in rows, category levels in columns.
     categories : ndarray, (n_category_levels,)
         Contains the category levels.
+
+    Notes
+    -----
+    Do not use ``nan`` for a missing rating. It is not left out: it is counted
+    as a rating category of its own, so that agreement statistics, such as
+    :func:`fleiss_kappa`, treat a missing rating as a rating. To leave missing
+    ratings out, replace ``nan`` by a value that is not a rating and drop the
+    column of that category, see Examples. :func:`krippendorff_alpha` takes
+    the ratings themselves and leaves ``nan`` out.
+
+    Examples
+    --------
+    The second subject was not rated by the second rater. Code the missing
+    rating as -1 and drop the column of that code:
+
+    >>> import numpy as np
+    >>> from statsmodels.stats.inter_rater import aggregate_raters
+    >>> ratings = np.array([[1, 2, 2], [2, np.nan, 2]])
+    >>> ratings = np.where(np.isnan(ratings), -1, ratings)
+    >>> table, categories = aggregate_raters(ratings)
+    >>> table[:, categories != -1]
+    array([[1, 2],
+           [0, 2]])
     """
     data = array_like(data, "data", dtype=None)
     n_rows = data.shape[0]
     if n_cat is None:
         # I could add int conversion (reverse_index) to np.unique
         cat_uni, cat_int = np.unique(data.ravel(), return_inverse=True)
+        # also finds nan in object arrays
+        is_nan = [isinstance(c, (float, np.floating)) and np.isnan(c) for c in cat_uni]
+        if any(is_nan):
+            ratings = [c for c, nan in zip(cat_uni, is_nan, strict=True) if not nan]
+            # np.unique cannot sort an object array with nan in all NumPy versions
+            if len(set(ratings)) < len(ratings):
+                raise ValueError(
+                    "data is an object array with nan, and a rating was split "
+                    "into several categories, so that the table would be wrong. "
+                    "Convert data to a float array, or replace nan by a value "
+                    "that is not a rating."
+                )
+            warnings.warn(
+                "nan in data is deprecated and will raise a ValueError after "
+                "statsmodels 0.18 is released. nan is counted as a rating "
+                "category of its own, so that agreement statistics, such as "
+                "fleiss_kappa, treat a missing rating as a rating. To leave "
+                "missing ratings out, replace nan by a value that is not a "
+                "rating, for example -1, and drop the column of that category "
+                "from the returned table.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         n_cat = len(cat_uni)
         data_ = cat_int.reshape(data.shape)
     else:
