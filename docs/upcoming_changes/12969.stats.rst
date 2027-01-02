@@ -1,0 +1,4 @@
+- ``confint_poisson`` with ``method="sqrt-cent"`` returned a positive lower
+  limit for small counts and small ``alpha``, for a zero count with ``alpha``
+  below 0.014 the interval excluded the estimate. It now agrees with
+  ``"sqrt-a"``. :pr:`12969`

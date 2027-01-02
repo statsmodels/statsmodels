@@ -447,8 +447,7 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
       (Similar to R survival cipoisson, but without the 3/8 right shift of
       the confidence interval).
 
-    sqrt-cent is the same as sqrt-a, using a different computation, will be
-    deleted.
+    sqrt-cent is the same as sqrt-a, it will be deleted.
 
     sqrt-v is a corrected square root method attributed to vandenbrouke, which
     might also be deleted.
@@ -466,6 +465,10 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
        estimate. It was positive: for ``count = 0`` the interval had width 0
        and excluded the estimate, and for small counts with small ``alpha`` it
        excluded rates that the test does not reject.
+
+       The lower limit of "sqrt-cent" is that of "sqrt-a". It was positive for
+       small counts with small ``alpha``, and with ``count = 0`` and ``alpha``
+       below 0.014 the interval excluded the estimate.
 
     .. versionchanged:: 0.16.0
        The "midp-c" limits are found by root finding. Previously a small
@@ -594,12 +597,6 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
             (center + whalf) ** 2 / n,
         )
 
-    elif method == "sqrt-cent":
-        crit = stats.norm.isf(alpha)
-        center = count + crit**2 / 4
-        whalf = crit * np.sqrt(count + 3 / 8)
-        ci = ((center - whalf) / n, (center + whalf) / n)
-
     elif method == "sqrt-centcc":
         # drop with cc, does not match cipoisson in R survival
         crit = stats.norm.isf(alpha)
@@ -618,7 +615,7 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
         # whalf = crit * np.sqrt((count + 3 / 8 + 0.5))
         # ci = ((center - whalf - 0.5) / n, (center + whalf + 0.5) / n)
 
-    elif method == "sqrt-a":
+    elif method in ["sqrt-a", "sqrt-cent"]:
         # anscombe, based on Swift 2009 (with transformation to rate)
         crit = stats.norm.isf(alpha)
         center = np.sqrt(count + 3 / 8)

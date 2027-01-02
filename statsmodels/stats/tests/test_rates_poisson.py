@@ -218,6 +218,22 @@ def test_confint_poisson_sqrt_small_count(count, nobs, alpha):
     assert np.all(pvalue(np.linspace(ci[0], ci[1], 7)[1:-1]) > alpha)
 
 
+@pytest.mark.parametrize("alpha", [1e-4, 0.005, 0.01, 0.05])
+@pytest.mark.parametrize("count", [0, 1, 3, 15])
+def test_confint_poisson_sqrt_cent_small_count(count, alpha):
+    # "sqrt-cent" is the Anscombe interval, as "sqrt-a". Expanding the square
+    # lost the clipping of sqrt(count + 3/8) - z / 2 at 0, the lower limit of a
+    # small count with a small alpha was positive, for count 0 and alpha below
+    # 0.014 the interval excluded the estimate.
+    half = stats.norm.isf(alpha / 2) / 2
+    center = np.sqrt(count + 3 / 8)
+    low = max(max(center - half, 0) ** 2 - 3 / 8, 0) / 10
+    upp = ((center + half) ** 2 - 3 / 8) / 10
+    ci = confint_poisson(count, 10, method="sqrt-cent", alpha=alpha)
+    assert_allclose(ci, (low, upp), rtol=1e-12)
+    assert ci[0] <= count / 10 <= ci[1]
+
+
 @pytest.mark.parametrize("nobs", [1e3, 1e6, 1e9])
 def test_confint_poisson_midp_zero_count_closed_form(nobs):
     # the upper limit is the closed form, not the result of a numerical search
