@@ -940,6 +940,7 @@ cdef class {{prefix}}KalmanFilter(object):
         cdef int filtered_cov_t = self.t
         cdef int predicted_mean_t = self.t
         cdef int predicted_cov_t = self.t
+        cdef int i
         if self.conserve_memory & MEMORY_NO_FILTERED_MEAN > 0:
             filtered_mean_t = 1
         if self.conserve_memory & MEMORY_NO_FILTERED_COV > 0:
@@ -1056,6 +1057,13 @@ cdef class {{prefix}}KalmanFilter(object):
                 self.calculate_loglikelihood(self, self.model, self.determinant) +
                 self.model.collapse_loglikelihood
             )
+            if self.t == 0:
+                # Keep the loglikelihood of diffuse variances of 1
+                for i in range(self.k_states):
+                    if not (self.model.initial_diffuse_state_cov[i, i] == 0 or
+                            self.model.initial_diffuse_state_cov[i, i] == 1):
+                        self._loglikelihood[0] = self._loglikelihood[0] + 0.5 * (
+                            {{combined_prefix}}log(self.model.initial_diffuse_state_cov[i, i]))
             if self.filter_method & FILTER_CONCENTRATED:
                 self._scale[0] = self._scale[0] + self.calculate_scale(self, self.model)
 
@@ -1333,21 +1341,27 @@ cdef class {{prefix}}KalmanFilter(object):
 
     cdef int check_diffuse(self):
         cdef:
-            blas_int inc = 1
-            blas_int k_states2 = self.k_states2
-            {{cython_type}} alpha = 1.0
-            {{cython_type}} beta = 0.0
-            {{cython_type}} scalar
+            int i, j
+            {{cython_type}} scalar, variance_i, variance_j
 
         if self.t == self.nobs_diffuse:
-            {{if combined_prefix == 'd'}}
-            if blas.{{prefix}}dot(&k_states2, self._input_diffuse_state_cov, &inc, self._input_diffuse_state_cov, &inc) > self.tolerance_diffuse:
+            # The sum of the squared elements, relative to the initial diffuse
+            # variances of the states that have one, which are not all 1 (see
+            # Representation._scale_diffuse_coefficients)
+            scalar = 0
+            for i in range(self.k_states):
+                variance_i = self.model.initial_diffuse_state_cov[i, i]
+                if variance_i == 0:
+                    variance_i = 1
+                for j in range(self.k_states):
+                    variance_j = self.model.initial_diffuse_state_cov[j, j]
+                    if variance_j == 0:
+                        variance_j = 1
+                    scalar = scalar + (
+                        self._input_diffuse_state_cov[i + j*self.k_states] / variance_i
+                        * self._input_diffuse_state_cov[i + j*self.k_states] / variance_j)
+            if {{combined_prefix}}abs(scalar) > self.tolerance_diffuse:
                 self.nobs_diffuse = self.nobs_diffuse + 1
-            {{else}}
-            blas.{{prefix}}gemv("N", &inc, &k_states2, &alpha, self._input_diffuse_state_cov, &inc, self._input_diffuse_state_cov, &inc, &beta, self._tmp00, &inc)
-            if {{combined_prefix}}abs(self._tmp00[0]) > self.tolerance_diffuse:
-                self.nobs_diffuse = self.nobs_diffuse + 1
-            {{endif}}
 
         return self.t < self.nobs_diffuse
 

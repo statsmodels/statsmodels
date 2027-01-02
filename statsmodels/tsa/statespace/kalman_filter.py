@@ -23,6 +23,7 @@ from .representation import (
     OptionWrapper,
     Representation,
     _explosive_stationary_modulus,
+    _unscaled_diffuse_cov,
 )
 from .tools import reorder_missing_matrix, reorder_missing_vector
 
@@ -154,7 +155,11 @@ def _diffuse_scale_obs(kfilter, loglikelihood_burn):
     # tested as the filter tests whether a period is diffuse
     if nobs_diffuse >= kfilter.model.nobs:
         diffuse_cov = np.asarray(kfilter.predicted_diffuse_state_cov)[..., -1]
-        if np.sum(diffuse_cov.real**2) > kfilter.tolerance_diffuse:
+        variances = np.diagonal(
+            np.asarray(kfilter.model.initial_diffuse_state_cov)).real
+        variances = np.where(variances == 0, 1, variances)
+        relative = diffuse_cov.real**2 / np.outer(variances, variances)
+        if np.sum(relative) > kfilter.tolerance_diffuse:
             return max(loglikelihood_burn, nobs_diffuse), 0
     if loglikelihood_burn == 0:
         return 0, kfilter.nobs_kendog_diffuse_nonsingular
@@ -1750,9 +1755,14 @@ class FilterResults(FrozenRepresentation):
            the matrix for the period after the sample (the last one) is set
            when the filter has converged. It was zero.
     forecasts_error_diffuse_cov : ndarray
-        Diffuse forecast error covariance matrix at each time period.
+        Diffuse forecast error covariance matrix at each time period. For a
+        diffuse coefficient of a regressor that is larger than 100 or smaller
+        than 0.01, the initial diffuse variance is not 1, but the one that is 1
+        for a regressor of order 1.
     predicted_diffuse_state_cov : ndarray
-        The predicted diffuse state covariance matrix at each time period.
+        The predicted diffuse state covariance matrix at each time period. See
+        `forecasts_error_diffuse_cov` for coefficients of large or small
+        regressors.
     kalman_gain : ndarray
         The Kalman gain at each time period.
     forecasts : ndarray
@@ -1980,8 +1990,8 @@ class FilterResults(FrozenRepresentation):
         self.forecasts_error_diffuse_cov = None
         self.predicted_diffuse_state_cov = None
         if self.nobs_diffuse > 0:
-            self.initial_diffuse_state_cov = np.array(
-                kalman_filter.model.initial_diffuse_state_cov, copy=True)
+            self.initial_diffuse_state_cov = _unscaled_diffuse_cov(
+                kalman_filter.model)
             self.predicted_diffuse_state_cov = np.array(
                     kalman_filter.predicted_diffuse_state_cov, copy=True)
             if has_missing and not self.filter_collapsed:

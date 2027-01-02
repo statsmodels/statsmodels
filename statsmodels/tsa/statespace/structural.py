@@ -161,6 +161,12 @@ class UnobservedComponents(MLEModel):
            The default variance depends on the data. It was 1e6 in all units
            of the data, which is not diffuse for data with large values:
            estimates and forecasts change.
+
+        .. versionchanged:: 0.16.0
+
+           With exact diffuse initialization and `mle_regression=False`, the
+           results are right for an `exog` with very large or small values,
+           such as 1e6 or 1e-6.
     **kwargs
         Keyword arguments may be used to provide default values for state space
         matrices or for Kalman filtering options. See `Representation`, and
