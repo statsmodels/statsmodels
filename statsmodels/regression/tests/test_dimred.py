@@ -172,6 +172,18 @@ def test_sir_fit_extra_keywords_warn():
     assert_allclose(res.eigs, expected.eigs, rtol=1e-12)
 
 
+def test_phd_resid_bool_like():
+    # Any value was used for its truth, so resid="no" removed the linear part
+    y, xmat = _single_index_data()
+    model = PHD(y, xmat)
+    expected = model.fit(resid=True)
+    assert_allclose(model.fit(resid=1).eigs, expected.eigs, rtol=1e-12)
+    assert_allclose(model.fit(resid=np.False_).eigs, model.fit().eigs, rtol=1e-12)
+    with pytest.warns(FutureWarning, match="resid"):
+        res = model.fit(resid="no")
+    assert_allclose(res.eigs, expected.eigs, rtol=1e-12)
+
+
 def test_phd_save_fit_positional():
     # resid (PHD) and slice_n (SAVE) are parameters of fit
     y, xmat = _single_index_data()
