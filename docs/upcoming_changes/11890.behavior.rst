@@ -1,2 +1,4 @@
 - ``TukeyHSDResults.halfwidths`` of a comparison of two groups has the shape
-  (2,), so results computed from it change shape. :pr:`11890`
+  (2,) instead of (2, 1), so results computed from it change shape; with
+  the old shape, intervals computed from it broadcast to 2 x 2 arrays.
+  The plot was right. :pr:`11890`
