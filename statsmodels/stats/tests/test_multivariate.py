@@ -397,6 +397,49 @@ def test_mvmean_2indep_just_enough_observations():
     assert np.isfinite(res.statistic)
 
 
+def _singular_data(kind, rng):
+    x = rng.standard_normal((40, 3)) + [10, 20, 30]
+    if kind == "constant":
+        x[:, 2] = 0.1
+    elif kind == "total":
+        x[:, 2] = x[:, 0] + x[:, 1]
+    else:  # shares
+        x /= x.sum(1, keepdims=True)
+    return x
+
+
+@pytest.mark.parametrize("kind", ["constant", "total", "shares"])
+def test_mvmean_singular_covariance_raises(kind):
+    # rounding hid that the covariance is singular, and the statistic was
+    # arbitrary, e.g. 5e31 for a constant column
+    rng = np.random.default_rng(4821)
+    x = _singular_data(kind, rng)
+    with pytest.raises(ValueError, match="covariance matrix of the data is singular"):
+        smmv.test_mvmean(x, x.mean(0))
+    with pytest.raises(ValueError, match="covariance matrix of the data is singular"):
+        smmv.test_mvmean_2indep(x, _singular_data(kind, rng))
+
+
+def test_mvmean_columns_constant_within_each_sample_raises():
+    rng = np.random.default_rng(4822)
+    x = rng.standard_normal((30, 2))
+    x1 = np.column_stack((x[:15], np.full(15, 0.1)))
+    x2 = np.column_stack((x[15:], np.full(15, 0.3)))
+    with pytest.raises(ValueError, match="covariance matrix of the data is singular"):
+        smmv.test_mvmean_2indep(x1, x2)
+
+
+def test_mvmean_columns_on_different_scales():
+    # the statistic does not depend on the scale of a column
+    rng = np.random.default_rng(4823)
+    x = rng.standard_normal((30, 3))
+    x[:, 2] += x[:, 0]
+    scale = np.array([1e-12, 1.0, 1e12])
+    expected = smmv.test_mvmean(x, 0)
+    res = smmv.test_mvmean(x * scale, 0)
+    assert_allclose(res.statistic, expected.statistic, rtol=1e-8)
+
+
 def test_mvmean_2indep():
     x = np.asarray([[1.0, 24.0, 23.5, 1.0],
                     [2.0, 25.0, 24.5, 1.0],
@@ -597,6 +640,58 @@ class TestCovStructure:
         stat_2, pv_2 = smmv.test_cov(cov.tolist(), nobs, cov_null.tolist())
         assert_allclose(stat, stat_2, rtol=1e-7)
         assert_allclose(pv, pv_2, rtol=1e-6)
+
+
+def _call_cov_test(name, cov):
+    if name == "test_cov":
+        return smmv.test_cov(cov, 50, np.eye(3))
+    if name == "test_cov_blockdiagonal":
+        return smmv.test_cov_blockdiagonal(cov, 50, [2, 1])
+    if name == "test_cov_oneway":
+        return smmv.test_cov_oneway([np.eye(3), cov], [50, 60])
+    return getattr(smmv, name)(cov, 50)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "test_cov",
+        "test_cov_spherical",
+        "test_cov_diagonal",
+        "test_cov_blockdiagonal",
+        "test_cov_oneway",
+    ],
+)
+def test_cov_tests_indefinite_cov_raises(name):
+    # only the log of the absolute determinant was used, so that the statistic
+    # was negative or otherwise meaningless
+    cov = np.array([[1.0, 0.9, -0.9], [0.9, 1.0, 0.9], [-0.9, 0.9, 1.0]])
+    with pytest.raises(ValueError, match="is not positive semidefinite"):
+        _call_cov_test(name, cov)
+
+
+@pytest.mark.parametrize(
+    "cov_null",
+    [
+        np.array([[1.0, 1.0, 0.0], [1.0, 1.0, 0.0], [0.0, 0.0, 1.0]]),
+        np.diag([1.0, 0.0, 1.0]),
+        np.diag([1.0, -1.0, 1.0]),
+        np.array([[0.1, 0.1, 0.2], [0.1, 0.2, 0.3], [0.2, 0.3, 0.5]]),
+    ],
+    ids=["collinear", "zero", "negative", "total"],
+)
+def test_cov_null_not_positive_definite_raises(cov_null):
+    with pytest.raises(ValueError, match="cov_null must be positive definite"):
+        smmv.test_cov(np.eye(3), 50, cov_null)
+
+
+def test_cov_null_on_different_scales():
+    scale = np.diag([1e-10, 1.0, 1e10])
+    cov = np.array([[2.0, 0.5, 0.2], [0.5, 1.0, 0.1], [0.2, 0.1, 1.5]])
+    cov_null = np.eye(3) + 0.1
+    expected = smmv.test_cov(cov, 50, cov_null)
+    res = smmv.test_cov(scale @ cov @ scale, 50, scale @ cov_null @ scale)
+    assert_allclose(res.statistic, expected.statistic, rtol=1e-8)
 
 
 def test_degenerate_input_raises():

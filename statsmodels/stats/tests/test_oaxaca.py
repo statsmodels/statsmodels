@@ -126,6 +126,20 @@ def test_oaxaca_bifurcate_needs_two_groups(n_groups):
         OaxacaBlinder(endog, groups, 3)
 
 
+@pytest.mark.parametrize("convert", [np.asarray, pd.DataFrame])
+def test_oaxaca_two_column_endog_raises(convert):
+    # the second column was dropped without notice
+    two = convert(np.column_stack((endog, endog)))
+    with pytest.raises(ValueError, match="endog is required to have ndim 1"):
+        OaxacaBlinder(two, exog, 3)
+
+
+def test_oaxaca_column_endog():
+    res = OaxacaBlinder(np.asarray(endog)[:, None], exog, 3)
+    expected = OaxacaBlinder(endog, exog, 3).three_fold()
+    assert_allclose(res.three_fold().params, expected.params)
+
+
 class TestOaxacaPandas:
     @classmethod
     def setup_class(cls):

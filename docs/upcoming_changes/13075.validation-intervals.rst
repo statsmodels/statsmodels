@@ -1,0 +1,4 @@
+- ``test_mvmean``, ``test_mvmean_2indep``, the ``test_cov`` functions,
+  ``transform_corr_normal``, ``OaxacaBlinder`` and ``kernel_covariance`` raise
+  a ``ValueError`` for input that gave a meaningless result, such as a singular
+  covariance matrix or a second column of ``endog``. :pr:`13075`

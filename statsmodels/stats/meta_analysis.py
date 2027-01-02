@@ -795,6 +795,12 @@ def combine_effects(
         Additional keyword arguments passed to the function that estimates
         the random effects variance if ``method_re`` is "iterated" or "pm".
 
+        .. deprecated:: 0.16.0
+
+            Other keywords than ``tau2_start``, ``atol`` and ``maxiter`` with
+            ``method_re`` "dl" or "chi2" are ignored with a ``FutureWarning``.
+            They will raise a ``TypeError`` in statsmodels 0.18.
+
         .. versionchanged:: 0.16.0
 
             The iteration no longer returns 0 when it starts above the
@@ -966,6 +972,16 @@ def combine_effects(
     method = string_like(
         method_re, "method_re", options=("iterated", "pm", "chi2", "dl"), lower=True
     )
+    # no new local variable, see above
+    if method in ("chi2", "dl") and set(kwds) - {"tau2_start", "atol", "maxiter"}:
+        warnings.warn(
+            "Unknown keyword arguments "
+            f"{', '.join(sorted(set(kwds) - {'tau2_start', 'atol', 'maxiter'}))} are "
+            f"ignored with method_re={method_re!r}. This is deprecated and will "
+            "raise a TypeError in statsmodels 0.18.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
     if method in ("iterated", "pm"):
         tau2, _ = _fit_tau_iterative(eff, var_eff, **kwds)
     else:  # method in ["chi2", "dl"]

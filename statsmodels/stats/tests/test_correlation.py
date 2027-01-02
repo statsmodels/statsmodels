@@ -106,6 +106,14 @@ def test_kernel_covariance_two_location_columns():
         assert_allclose(cv(x, y), cov_by_hand(x, y), rtol=1e-12)
 
 
+def test_kernel_covariance_bandwidth_too_long():
+    # with one location column the kernel was applied once for each element
+    exog, loc, groups = _kernel_data()
+    cv = kernel_covariance(exog, loc, groups, bw=[0.8, 0.8])
+    with pytest.raises(ValueError, match="bw must have one element or one for each"):
+        cv(0.5, 2.0)
+
+
 def test_kernel_covariance_no_nearby_data():
     # Far outside the locations all kernel weights are zero
     exog, loc, groups = _kernel_data()

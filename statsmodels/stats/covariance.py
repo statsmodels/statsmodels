@@ -49,6 +49,11 @@ def transform_corr_normal(
     corr : array_like
         correlation matrix, either Pearson, Gaussian-rank, Spearman, Kendall
         or quadrant correlation matrix
+
+        .. versionchanged:: 0.16.0
+
+           Values outside [-1, 1], for example of a covariance matrix, raise
+           ``ValueError`` if they are transformed or the variance is requested.
     method : {"pearson", "gauss_rank", "kendall", "spearman", "quadrant"}
         Type of the correlation matrix `corr`. The name is not case
         sensitive, and "kendal" is accepted for "kendall".
@@ -144,6 +149,12 @@ def transform_corr_normal(
     method = method.lower()
     corr = _to_float(corr)
     rho = array_like(corr, "corr", dtype=np.floating, mindim=0)
+    transforms = method not in ["pearson", "gauss_rank"]
+    if (transforms or return_var) and np.any(np.abs(rho) > 1 + 1e-8):
+        raise ValueError(
+            "corr must be between -1 and 1. Pass a correlation matrix, not a "
+            "covariance matrix."
+        )
 
     var = None  # initialize
 
