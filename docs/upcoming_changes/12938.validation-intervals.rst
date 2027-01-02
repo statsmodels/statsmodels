@@ -1,0 +1,5 @@
+- The cluster and panel covariances raise a ``ValueError`` for missing values
+  in ``groups`` or ``time``, which were counted as one label, and
+  ``cov_type="hac-panel"`` for rows that are not stacked by unit, where every
+  block of equal labels was a unit. Labels have to be unique for each unit.
+  :pr:`12938`
