@@ -124,7 +124,8 @@ class RegressionFDR:
         endog, exog = m.arrays
         xnames = getattr(exog, "columns", None)
         exog = array_like(exog, "exog", ndim=2)
-        endog = np.asarray(endog)
+        # a column vector is flattened, so that the statistics are 1-d
+        endog = array_like(endog, "endog", ndim=1)
         if xnames is None:
             xnames = [f"x{j:d}" for j in range(exog.shape[1])]
         self.xnames = xnames
