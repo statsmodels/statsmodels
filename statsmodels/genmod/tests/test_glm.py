@@ -4438,6 +4438,33 @@ def test_get_distribution_offset_binomial(n_trials):
     assert_allclose(distr.var(), n_trials * prob_new * (1 - prob_new), rtol=1e-12)
 
 
+@pytest.mark.parametrize(
+    "family",
+    [
+        sm.families.Gaussian(),
+        sm.families.Gamma(sm.families.links.Log()),
+        sm.families.InverseGaussian(sm.families.links.Log()),
+    ],
+    ids=["gaussian", "gamma", "inverse_gaussian"],
+)
+def test_model_get_distribution_default_scale(family):
+    # the default scale=None raised a TypeError
+    rng = np.random.default_rng(20270103)
+    exog = add_constant(rng.standard_normal((80, 2)))
+    endog = rng.gamma(4.0, np.exp(exog @ [0.5, 0.2, -0.3]) / 4.0)
+    mod = GLM(endog, exog, family=family)
+    res = mod.fit()
+    exog_new = exog[:4]
+    mean = res.predict(exog_new)
+    # the variance is scale * V(mu), with Pearson's estimate of the scale
+    resid2 = (endog - res.fittedvalues) ** 2 / family.variance(res.fittedvalues)
+    var = resid2.sum() / res.df_resid * family.variance(mean)
+
+    distr = mod.get_distribution(res.params, exog=exog_new)
+    assert_allclose(distr.mean(), mean, rtol=1e-12)
+    assert_allclose(distr.var(), var, rtol=1e-12)
+
+
 def test_get_distribution_formula_exog():
     # exog is the design matrix also for formula models: the formula is not
     # applied to it, as before exposure and offset were passed by keyword
