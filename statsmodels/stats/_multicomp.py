@@ -762,9 +762,19 @@ class MultiComparison:
 
         The "stat" and "pval" columns of the table are the first two return
         values of testfunc, also if pvalidx is not 1.
+
+        A pair whose p-value is NaN, for example because the data of one of
+        its groups contain NaN, is not rejected and its corrected p-value is
+        NaN. The other p-values are corrected as if this p-value was 1.
+
+        .. versionchanged:: 0.16.0
+
+           This also holds for ``fdr_bh`` and the other methods that returned
+           NaN for all corrected p-values, and could still reject, if one was
+           NaN.
         """
 
-        from statsmodels.stats.multitest import multipletests
+        from statsmodels.stats.multitest import _multipletests_nan_as_1
 
         pairs = list(zip(*self.pairindices, strict=True))
         try:
@@ -784,8 +794,8 @@ class MultiComparison:
                 stacklevel=_stacklevel_outside_statsmodels(),
             )
         res = np.array(res)
-        reject, pvals_corrected, alphacSidak, alphacBonf = multipletests(
-            res[:, pvalidx], alpha=alpha, method=method
+        reject, pvals_corrected, alphacSidak, alphacBonf = (
+            _multipletests_nan_as_1(res[:, pvalidx], alpha=alpha, method=method)
         )
         # print(np.column_stack([res[:,0],res[:,1], reject, pvals_corrected])
 

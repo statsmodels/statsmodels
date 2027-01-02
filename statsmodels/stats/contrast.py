@@ -9,7 +9,10 @@ from scipy.stats import f as fdist, t as student_t
 
 from statsmodels._deprecated_names import NO_PUBLIC_VALIDATION, deprecated_getattr
 from statsmodels.formula._manager import FormulaManager
-from statsmodels.stats.multitest import multipletests
+from statsmodels.stats.multitest import (
+    _multipletests_nan_as_1,
+    multipletests,  # noqa: F401 (can be imported from this module)
+)
 from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import array_like, bool_like, float_like
 from statsmodels.tools._validation.validation import _check_complex
@@ -804,6 +807,16 @@ def t_test_multi(
         The dataframe contains the results of the t_test and additional columns
         for multiplicity corrected p-values and boolean indicator for whether
         the Null hypothesis is rejected.
+
+    Notes
+    -----
+    A contrast with a NaN p-value is not rejected and its corrected p-value
+    is NaN. The other p-values are corrected as if this p-value was 1.
+
+    .. versionchanged:: 0.16.0
+
+       This also holds for ``fdr_bh`` and the other methods that returned NaN
+       for all corrected p-values, and could still reject, if one was NaN.
     """
     # the same table and p-values for both shapes, and True does not warn
     tt = result.t_test(contrasts, future_shape=True)
@@ -812,7 +825,7 @@ def t_test_multi(
     if type(method) is not list:
         method = [method]
     for meth in method:
-        mt = multipletests(tt.pvalue, method=meth, alpha=alpha)
+        mt = _multipletests_nan_as_1(tt.pvalue, method=meth, alpha=alpha)
         res_df[f"pvalue-{meth}"] = mt[1]
         res_df[f"reject-{meth}"] = mt[0]
     return res_df
@@ -967,6 +980,9 @@ def t_test_pairwise(
     Currently there are no multiple testing corrected confidence intervals
     available.
 
+    A comparison with a NaN p-value is not rejected and its corrected p-value
+    is NaN. The other p-values are corrected as if this p-value was 1.
+
     Interaction terms are not supported. If the factor of `term_name` also
     appears in an interaction term, the comparisons use only the
     coefficients of `term_name`, so they depend on the coding of the other
@@ -985,6 +1001,10 @@ def t_test_pairwise(
        factor's columns. Before, the positions of the columns were taken as
        positions in the parameters, which start with those of the inflation
        or zero model. MixedLM results raised.
+
+       A NaN p-value is treated in the same way by all methods. ``fdr_bh``
+       and others returned NaN for all corrected p-values, and could still
+       reject.
     """
     if ignore is not None:
         bool_like(ignore, "ignore")

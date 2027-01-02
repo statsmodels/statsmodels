@@ -196,12 +196,22 @@ class AllPairsResults:
         -------
         ndarray
             Corrected p-values.
+
+        Notes
+        -----
+        The corrected p-value of a NaN p-value is NaN. The other p-values are
+        corrected as if the NaN p-value was 1.
+
+        .. versionchanged:: 0.16.0
+
+           This also holds for ``fdr_bh`` and the other methods that returned
+           NaN for all p-values if one was NaN.
         """
         import statsmodels.stats.multitest as smt
         if method is None:
             method = self.multitest_method
         # TODO: breaks with method=None
-        return smt.multipletests(self.pvals_raw, method=method)[1]
+        return smt._multipletests_nan_as_1(self.pvals_raw, method=method)[1]
 
     def __str__(self):
         return self.summary()

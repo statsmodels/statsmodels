@@ -15,7 +15,10 @@ import numpy as np
 
 from statsmodels.graphics._regressionplots_doc import _plot_influence_doc
 from statsmodels.regression.linear_model import OLS, WLS
-from statsmodels.stats.multitest import multipletests
+from statsmodels.stats.multitest import (
+    _multipletests_nan_as_1,
+    multipletests,  # noqa: F401 (can be imported from this module)
+)
 from statsmodels.tools._decorators import _returns_python_scalars, cache_readonly
 from statsmodels.tools._lstsq import default_rcond
 from statsmodels.tools._validation import array_like, int_like, is_int_like
@@ -83,6 +86,15 @@ def outlier_test(
     -----
     The unadjusted p-value is stats.t.sf(abs(resid), df) where
     df = df_resid - 1.
+
+    The studentized residual of an observation can be NaN, for example if a
+    dummy variable is 1 only for this observation. Its p-values are NaN and
+    the other p-values are corrected as if its unadjusted p-value was 1.
+
+    .. versionchanged:: 0.16.0
+
+       This also holds for ``fdr_bh`` and the other methods that returned NaN
+       for all corrected p-values if one was NaN.
     """
     from scipy import stats  # lazy import
 
@@ -104,7 +116,7 @@ def outlier_test(
             labels = np.asarray(labels)[idx]
     df = model_results.df_resid - 1
     unadj_p = stats.t.sf(np.abs(resid), df) * 2
-    adj_p = multipletests(unadj_p, alpha=alpha, method=method)
+    adj_p = _multipletests_nan_as_1(unadj_p, alpha=alpha, method=method)
 
     data = np.c_[resid, unadj_p, adj_p[1]]
     if cutoff is not None:

@@ -57,6 +57,58 @@ def _ecdf(x):
     return np.arange(1, nobs + 1) / float(nobs)
 
 
+def _raise_if_nan(x, name, values):
+    """
+    Raise a ValueError if an array contains NaN
+
+    Parameters
+    ----------
+    x : array_like
+        The array to check.
+    name : str
+        Name of the argument, used in the message.
+    values : str
+        What the array contains, used in the message.
+    """
+    if np.isnan(x).any():
+        raise ValueError(
+            f"{name} contains NaN. Correct only the {values} that are not NaN, "
+            f"{name}[~np.isnan({name})]."
+        )
+
+
+def _multipletests_nan_as_1(pvals, alpha=0.05, method="hs"):
+    """
+    multipletests for p-values computed by statsmodels, which can be NaN
+
+    A NaN p-value, e.g. of a comparison with missing values in the data, is
+    counted as a test. The other p-values are corrected as if it was 1. Its
+    corrected p-value is NaN and it is not rejected.
+
+    Parameters
+    ----------
+    pvals : array_like, 1-d
+        Uncorrected p-values.
+    alpha : float, optional
+        See `multipletests`.
+    method : str, optional
+        See `multipletests`.
+
+    Returns
+    -------
+    tuple
+        The return values of `multipletests`.
+    """
+    pvals = array_like(pvals, "pvals", dtype=np.double, ndim=1)
+    isnan = np.isnan(pvals)
+    reject, pvals_corrected, alphac_sidak, alphac_bonf = multipletests(
+        np.where(isnan, 1.0, pvals), alpha=alpha, method=method
+    )
+    reject[isnan] = False
+    pvals_corrected[isnan] = np.nan
+    return reject, pvals_corrected, alphac_sidak, alphac_bonf
+
+
 multitest_methods_names = {
     "b": "Bonferroni",
     "s": "Sidak",
@@ -155,8 +207,8 @@ def multipletests(
     ------
     ValueError
         If ``alpha`` is not in the range (0, 1), if any of the p-values is
-        not in the range [0, 1], if ``pvals`` is not 1-dimensional, or if
-        ``method`` is not one of the methods or aliases listed above.
+        NaN or not in the range [0, 1], if ``pvals`` is not 1-dimensional, or
+        if ``method`` is not one of the methods or aliases listed above.
     TypeError
         If ``method`` is not a string, ``alpha`` is not a float, or
         ``is_sorted`` or ``returnsorted`` is not a bool.
@@ -165,14 +217,8 @@ def multipletests(
     -----
     There may be API changes for this function in the future.
 
-    NaN p-values are not rejected as input, but their treatment is not
-    defined. A NaN p-value is counted as a test and sorted last, its corrected
-    p-value is NaN and it is not rejected. For the methods ``bonferroni``,
-    ``sidak``, ``holm``, ``holm-sidak`` and ``lfdr``, the other p-values are
-    corrected as if the NaN was a p-value of 1. For all other methods the
-    corrected p-values of all p-values are NaN and ``reject`` is not
-    meaningful. Remove NaN p-values before the call to correct for the number
-    of valid tests only.
+    NaN p-values raise a ValueError. Correct only the p-values that are not
+    NaN, ``pvals[~np.isnan(pvals)]``, which also counts only these as tests.
 
     Except for 'fdr_twostage', the p-value correction is independent of the
     alpha specified as argument. In these cases the corrected p-values
@@ -215,6 +261,11 @@ def multipletests(
 
        The two-stage methods with ``maxiter`` other than 0 or 1 stop at a
        stage that rejects all hypotheses. All corrected p-values were 0.
+
+    .. versionchanged:: 0.16.0
+
+       NaN p-values raise a ValueError. Many methods returned NaN for all
+       corrected p-values and could still reject hypotheses.
     """
     import gc
 
@@ -222,6 +273,7 @@ def multipletests(
     method = string_like(method, "method", options=tuple(multitest_alias))
     is_sorted = bool_like(is_sorted, "is_sorted")
     returnsorted = bool_like(returnsorted, "returnsorted")
+    _raise_if_nan(pvals, "pvals", "p-values")
     # sums of probabilities, as in exact tests, can round to more than 1
     pvals = np.where((pvals > 1) & (pvals <= 1 + 1e-8), 1.0, pvals)
     if pvals.size and (pvals.min() < 0 or pvals.max() > 1):
@@ -466,6 +518,11 @@ def fdrcorrection(pvals, alpha=0.05, method="indep", is_sorted=False):
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
 
+    .. versionchanged:: 0.16.0
+
+       NaN p-values raise a ValueError. All corrected p-values were NaN, and
+       hypotheses could still be rejected.
+
     See Also
     --------
     multipletests
@@ -474,6 +531,7 @@ def fdrcorrection(pvals, alpha=0.05, method="indep", is_sorted=False):
     pvals = array_like(pvals, "pvals", dtype=np.floating, mindim=0, allow_complex=False)
     if pvals.ndim != 1:
         raise ValueError("pvals must be 1-dimensional, that is of shape (n,)")
+    _raise_if_nan(pvals, "pvals", "p-values")
     # alpha == 1 is allowed here: fdrcorrection_twostage legitimately calls
     # this with a capped stage-2 alpha of 1 (reject every p-value <= 1)
     alpha = float_like(alpha, "alpha")
@@ -752,6 +810,9 @@ def fdrcorrection_twostage(
        Complex ``pvals`` with a nonzero imaginary part is deprecated and gives a
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
+
+       NaN p-values raise a ValueError. All corrected p-values were NaN, and
+       hypotheses could still be rejected.
     iter : None, optional
         Removed keyword that is kept only for backwards compatibility.
         Passing anything other than the default ``None`` raises a
@@ -776,7 +837,8 @@ def fdrcorrection_twostage(
     Raises
     ------
     ValueError
-        If ``alpha`` is not in the range (0, 1).
+        If ``alpha`` is not in the range (0, 1), or if any of the p-values is
+        NaN.
     TypeError
         If the removed keyword ``iter`` is not None.
 
@@ -917,6 +979,9 @@ def local_fdr(zscores, null_proportion=1.0, null_pdf=None, deg=7, nbins=30, alph
 
        Integer `zscores` are converted to double. They raised a UFuncTypeError.
 
+       NaN `zscores` raise a ValueError. They were counted as observations,
+       which made the FDR values of the other z-scores too large.
+
     References
     ----------
     .. [1] B Efron (2008).  Microarrays, Empirical Bayes, and the Two-Groups
@@ -954,6 +1019,7 @@ def local_fdr(zscores, null_proportion=1.0, null_pdf=None, deg=7, nbins=30, alph
     zscores = _to_float(
         np.asarray(zscores) if isinstance(zscores, (list, tuple)) else zscores
     )
+    _raise_if_nan(zscores, "zscores", "z-scores")
     # Bins for Poisson modeling of the marginal Z-score density
     minz = min(zscores)
     maxz = max(zscores)
@@ -1058,6 +1124,9 @@ class NullDistribution:
        Complex ``zscores`` with a nonzero imaginary part is deprecated and gives a
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
+
+       NaN ``zscores`` raise a ValueError. They were counted as z-scores outside
+       of [null_lb, null_ub], which changed the estimates.
     """
 
     def __init__(
@@ -1070,6 +1139,7 @@ class NullDistribution:
         estimate_null_proportion=False,
     ):
         zscores = array_like(zscores, "zscores", dtype=np.floating, allow_complex=False)
+        _raise_if_nan(zscores, "zscores", "z-scores")
 
         # Extract the null z-scores
         ii = np.flatnonzero((zscores >= null_lb) & (zscores <= null_ub))
