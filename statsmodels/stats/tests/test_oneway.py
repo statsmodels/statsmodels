@@ -1594,6 +1594,21 @@ def test_anova_generic_bf_scalar_variance(variances):
 
 
 @pytest.mark.parametrize("use_var", ["unequal", "equal", "bf"])
+def test_anova_generic_scalar_nobs(use_var):
+    # a scalar nobs is the number of observations of each sample
+    means, variances = [0.2, 1.0, 1.7], [1.0, 2.0, 0.5]
+    res = anova_generic(means, variances, 10, use_var=use_var)
+    expected = anova_generic(means, variances, [10, 10, 10], use_var=use_var)
+    assert res.nobs_total == 30
+    assert_equal(res.nobs, [10, 10, 10])
+    assert_allclose(
+        [res.statistic, res.pvalue, *res.df],
+        [expected.statistic, expected.pvalue, *expected.df],
+        rtol=1e-13,
+    )
+
+
+@pytest.mark.parametrize("use_var", ["unequal", "equal", "bf"])
 def test_anova_generic_lists(use_var):
     # means and nobs were documented as ndarray and lists raised
     # AttributeError, a list of variances raised TypeError with "bf"

@@ -1036,6 +1036,10 @@ def anova_generic(
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
 
+       A scalar ``nobs`` is the number of observations of each sample, and
+       `nobs_total` is the sum over the samples. It was ``nobs`` with
+       ``use_var="unequal"``, and "equal" and "bf" raised an error.
+
     """
     m = _match_elementwise(
         means,
@@ -1056,8 +1060,11 @@ def anova_generic(
     options = {"use_var": use_var, "welch_correction": welch_correction}
     if means.ndim != 1:
         raise ValueError("data (means, ...) has to be one-dimensional")
-    nobs_t = nobs.sum()
     n_groups = len(means)
+    if nobs.size == 1:
+        # a scalar is the number of observations of each sample
+        nobs = np.full(n_groups, nobs.item())
+    nobs_t = nobs.sum()
     # mean_t = (nobs * means).sum() / nobs_t
     if use_var == "unequal":
         weights = nobs / variances

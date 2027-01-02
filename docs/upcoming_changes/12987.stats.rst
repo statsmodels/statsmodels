@@ -1,0 +1,2 @@
+- ``anova_generic`` uses a scalar ``nobs`` as the number of observations of
+  every sample. It raised, or reported it as the total. :pr:`12987`
