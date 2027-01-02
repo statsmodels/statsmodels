@@ -496,6 +496,26 @@ def test_cdflink(m, link1, link2):
     assert_allclose(res1, res2, atol=1e-8, rtol=1e-8)
 
 
+@pytest.mark.parametrize(
+    "link, p, expected",
+    [
+        (links.LogC(), 1e-12, -1.0000000000004999799e-12),
+        (links.LogC(), 1e-6, -1.0000005000003332883e-6),
+        (links.NegativeBinomial(alpha=1.0), 1e8, -9.9999999500000003333e-9),
+        (links.NegativeBinomial(alpha=0.3), 1e6, -3.3333277777901235493e-6),
+        (links.NegativeBinomial(alpha=2.0), 3e7, -1.6666666527777779321e-8),
+    ],
+    ids=["LogC-1e-12", "LogC-1e-6", "nb-1e8", "nb-1e6", "nb-3e7"],
+)
+def test_link_keeps_digits_near_log_one(link, p, expected):
+    # log of a number next to 1 lost up to half of the digits. Reference values
+    # from mpmath 1.4.1 with 50 digits: log(1 - p) and log(p / (p + 1 / alpha))
+    # of the double p.
+    z = link(np.array([p]))
+    assert_allclose(z, expected, rtol=1e-14)
+    assert_allclose(link.inverse(z), p, rtol=1e-14)
+
+
 def test_link_base_class_placeholders():
     # Link is a generic base class documented as laying out the methods
     # "expected of any subclass"; __call__/inverse/deriv are explicitly
