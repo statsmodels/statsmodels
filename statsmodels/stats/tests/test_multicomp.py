@@ -1170,6 +1170,42 @@ def test_multicomparison_input_forms(form):
     assert_allclose(res.pvalues, expected[:, 3], rtol=1e-6)
 
 
+def test_multicomparison_data_columns():
+    # the second column was used as the group labels
+    data = np.column_stack([Y4, Y4])
+    groups = np.repeat([1, 2, 3, 4], NOBS4)
+    with pytest.raises(ValueError, match="data"):
+        MultiComparison(data, groups)
+    with pytest.raises(ValueError, match="data"):
+        pairwise_tukeyhsd(data, groups)
+    # a single column is the data
+    res = MultiComparison(Y4[:, None], groups)
+    assert_allclose(
+        res.tukeyhsd().pvalues,
+        MultiComparison(Y4, groups).tukeyhsd().pvalues,
+        rtol=1e-13,
+    )
+    assert_allclose(
+        res.allpairtest(stats.ttest_ind)[1][1],
+        MultiComparison(Y4, groups).allpairtest(stats.ttest_ind)[1][1],
+        rtol=1e-13,
+    )
+
+
+def test_multicomparison_missing_group_label():
+    # the observations without a label were compared as a group
+    groups = np.repeat([1.0, 2, 3, 4], NOBS4)
+    groups[[0, 20]] = np.nan
+    with pytest.raises(ValueError, match="groups contains NaN"):
+        MultiComparison(Y4, groups)
+    with pytest.raises(ValueError, match="groups contains NaN"):
+        pairwise_tukeyhsd(Y4, groups)
+    # group_order leaves them out
+    with pytest.warns(ValueWarning, match="dropping observations"):
+        res = MultiComparison(Y4, groups, group_order=[1, 2, 3, 4])
+    assert res.nobs == len(Y4) - 2
+
+
 def test_group_order():
     order = ["C", "A", "D", "B"]
     mc = MultiComparison(Y4, G4, group_order=order)
@@ -1247,6 +1283,29 @@ def test_tukeyhsd_function_balanced(nobs):
     assert_allclose(res[4][:, 1], BALANCED_R[:, 0] + halfwidth, rtol=1e-12)
     assert_equal(res[1], np.abs(BALANCED_R[:, 0]) > halfwidth)
     assert_allclose(res[8], BALANCED_R[:, 3], rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "name, kwargs",
+    [
+        ("nobs_all", {"nobs_all": np.full(6, 10), "var_all": 1.0}),
+        ("var_all", {"nobs_all": 10, "var_all": np.ones(3)}),
+        ("df", {"nobs_all": 10, "var_all": 1.0, "df": np.full(6, 9)}),
+        ("df", {"nobs_all": 10, "var_all": np.ones(4), "df": np.full(3, 9)}),
+    ],
+)
+def test_tukeyhsd_function_wrong_number_of_values(name, kwargs):
+    # only some of the values were used
+    with pytest.raises(ValueError, match=f"{name} must be a single number"):
+        tukeyhsd([10.2, 11.0, 12.1, 10.5], **kwargs)
+
+
+def test_tukeyhsd_function_column_of_means():
+    means = [10.2, 11.0, 12.1, 10.5]
+    res = tukeyhsd(np.array(means)[:, None], 6, 1.3)
+    expected = tukeyhsd(means, 6, 1.3)
+    assert_allclose(res[2], expected[2], rtol=1e-13)
+    assert_allclose(res[8], expected[8], rtol=1e-13)
 
 
 @pytest.mark.parametrize("alpha", [0.05, 0.01])
