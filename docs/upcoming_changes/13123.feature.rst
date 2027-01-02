@@ -1,0 +1,2 @@
+- ``ARDLResults.append`` accepts the new ``fixed`` argument for models with
+  fixed regressors. :pr:`13123`
