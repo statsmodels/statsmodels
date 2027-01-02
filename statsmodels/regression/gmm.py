@@ -154,7 +154,29 @@ class NonlinearIVGMM(IVGMM):
     # TODO: move to higher class after testing
 
     def jac_func(self, params, weights, args=None, centered=True, epsilon=None):
+        """
+        Numerical derivative of `func` at the explanatory variables
 
+        Parameters
+        ----------
+        params : ndarray
+            The parameters at which the derivative is computed.
+        weights : ndarray
+            The weight matrix, it is not used.
+        args : tuple, optional
+            It is not used, `func` is called with the parameters and `exog`.
+        centered : bool, optional
+            If True (the default), central differences, otherwise forward
+            differences.
+        epsilon : float or ndarray, optional
+            The step of the finite differences. The default depends on
+            `params`.
+
+        Returns
+        -------
+        ndarray
+            The derivative of `func`, (nobs, k_params).
+        """
         # TODO: Why are ther weights in the signature - copy-paste error?
         deriv = approx_fprime(
             params, self.func, args=(self.exog,), centered=centered, epsilon=epsilon
@@ -171,7 +193,23 @@ class NonlinearIVGMM(IVGMM):
         return -jac_func
 
     def score(self, params, weights, **kwds):
-        # **kwds for compatibility not used
+        """
+        Derivative of the GMM objective function with respect to the parameters
+
+        Parameters
+        ----------
+        params : ndarray
+            The parameters at which the derivative is computed.
+        weights : ndarray
+            The weight matrix of the objective function.
+        **kwds
+            Accepted for compatibility with `GMM.score`, they are not used.
+
+        Returns
+        -------
+        ndarray
+            The derivative, using a numerical derivative of `func`.
+        """
         # Note: I coud use general formula with gradient_momcond instead
 
         z = self.instrument

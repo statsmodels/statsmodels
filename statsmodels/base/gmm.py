@@ -661,7 +661,19 @@ class GMM(Model):
         return params
 
     def start_weights(self, inv=True):
-        """Create identity matrix for starting weights"""
+        """
+        Create identity matrix for starting weights
+
+        Parameters
+        ----------
+        inv : bool, optional
+            Not used, the inverse of the identity is the identity.
+
+        Returns
+        -------
+        ndarray
+            The identity matrix, (k_moms, k_moms).
+        """
         return np.eye(self.nmoms)
 
     def gmmobjective(self, params, weights):
