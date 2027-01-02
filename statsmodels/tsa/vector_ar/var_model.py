@@ -497,8 +497,14 @@ def orth_ma_rep(results, maxn=10, P=None):
     results : VARResults or VECMResults
     maxn : int, optional
         Number of coefficient matrices to compute
-    P : ndarray (neqs x neqs), optional
+    P : array_like (neqs x neqs), optional
         Matrix such that Sigma_u = PP', defaults to the Cholesky decomposition.
+
+        .. versionchanged:: 0.16.0
+
+           A matrix that is not finite or does not have the shape
+           (neqs, neqs), and a scalar such as False, raise a
+           ValueError.
 
     Returns
     -------
@@ -1489,8 +1495,14 @@ class VARProcess:
         ----------
         maxn : int, optional
             Number of coefficient matrices to compute
-        P : ndarray (k x k), optional
+        P : array_like (k x k), optional
             Matrix such that Sigma_u = PP', defaults to Cholesky decomposition
+
+            .. versionchanged:: 0.16.0
+
+               A matrix that is not finite or does not have the shape
+               (neqs, neqs), and a scalar such as False, raise a
+               ValueError.
 
         Returns
         -------
@@ -2551,9 +2563,16 @@ class VARResults(VARProcess):
         Parameters
         ----------
         periods : int, optional
-        var_decomp : ndarray (k x k), lower triangular, optional
+        var_decomp : array_like (k x k), lower triangular, optional
             Must satisfy Omega = P P', where P is the passed matrix. Defaults
             to Cholesky decomposition of Omega
+
+            .. versionchanged:: 0.16.0
+
+               A matrix that is not finite or does not have the shape
+               (neqs, neqs), and a scalar such as False, raise a
+               ValueError.
+
         var_order : sequence, optional
             Alternate variable order for Cholesky decomposition. Not
             implemented: any value other than None raises
@@ -2580,9 +2599,15 @@ class VARResults(VARProcess):
         ----------
         periods : int, optional
             Number of periods to compute the FEVD for.
-        var_decomp : ndarray (k x k), lower triangular, optional
+        var_decomp : array_like (k x k), lower triangular, optional
             Must satisfy Omega = P P', where P is the passed matrix. Defaults
             to Cholesky decomposition of Omega.
+
+            .. versionchanged:: 0.16.0
+
+               A matrix that is not finite or does not have the shape
+               (neqs, neqs), and a scalar such as False, raise a
+               ValueError.
 
         Returns
         -------
