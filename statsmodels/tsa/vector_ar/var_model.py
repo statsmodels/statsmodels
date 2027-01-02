@@ -2666,6 +2666,12 @@ class VARResults(VARProcess):
                With None, the results name the complement of `caused` as
                `causing`; they named `caused`. Unless `caused` held half of
                the variables, the test raised an error.
+
+            .. versionchanged:: 0.16.0
+
+               A test without restrictions, for an empty `caused` or
+               `causing` or for None with all variables in `caused`, raises a
+               ValueError. It returned a nan p-value and "reject".
         kind : {'f', 'wald'}, optional
             Perform F-test or Wald (chi-sq) test
         signif : float, optional
@@ -2731,6 +2737,11 @@ class VARResults(VARProcess):
         else:
             causing_ind = [i for i in range(self.neqs) if i not in caused_ind]
             causing = [self.names[c] for c in causing_ind]
+        if not caused_ind or not causing_ind:
+            raise ValueError(
+                "caused and causing must each contain a variable. With "
+                "causing=None, caused cannot contain all variables."
+            )
 
         k, p = self.neqs, self.k_ar
         if p == 0:
@@ -2800,6 +2811,11 @@ class VARResults(VARProcess):
                A 0-d integer array is an index, as an int is. It raised a
                TypeError. A bool is not an index and raises a TypeError:
                True was the variable with index 1.
+
+            .. versionchanged:: 0.16.0
+
+               No variables or all variables raise a ValueError. The test
+               returned a nan or 0 statistic and "reject".
         signif : float, optional
             Significance level, between 0 and 1, for computing critical
             values for test, defaulting to standard 0.05 level
@@ -2854,6 +2870,11 @@ class VARResults(VARProcess):
 
         caused_ind = [i for i in range(self.neqs) if i not in causing_ind]
         caused = [self.names[c] for c in caused_ind]
+        if not caused_ind or not causing_ind:
+            raise ValueError(
+                "causing must contain at least one variable and cannot contain "
+                "all variables."
+            )
 
         # Note: JMulTi seems to be using k_ar+1 instead of k_ar
         k, t = self.neqs, self.nobs
