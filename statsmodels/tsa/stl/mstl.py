@@ -249,7 +249,7 @@ class MSTL:
     ) -> tuple[Sequence[int], Sequence[int]]:
         periods = self._process_periods(periods)
 
-        if windows:
+        if windows is not None:
             windows = self._process_windows(windows, num_seasons=len(periods))
             periods, windows = self._sort_periods_and_windows(periods, windows)
         else:

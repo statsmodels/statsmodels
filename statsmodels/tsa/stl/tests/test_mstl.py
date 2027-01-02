@@ -54,6 +54,14 @@ def test_numpy_integer_periods_and_windows(data):
     assert_allclose(res_np.trend, res.trend)
 
 
+@pytest.mark.parametrize("container", [np.array, pd.Series])
+def test_windows_array(data, container):
+    res = MSTL(endog=data, periods=(5, 7), windows=container([11, 9])).fit()
+    expected = MSTL(endog=data, periods=(5, 7), windows=(11, 9)).fit()
+    assert_allclose(res.seasonal, expected.seasonal)
+    assert_allclose(res.trend, expected.trend)
+
+
 def test_seasonal_is_datafame_when_input_pandas_and_multiple_periods(data_pd):
     mod = MSTL(endog=data_pd, periods=(3, 5))
     res = mod.fit()
