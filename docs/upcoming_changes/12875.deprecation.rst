@@ -59,7 +59,8 @@
   ``FutureWarning``; they will raise a ``ValueError`` in statsmodels 0.18.
   :pr:`12875`
 - ``anova_oneway`` and ``equivalence_oneway``: a Series ``groups`` with more
-  labels than a Series ``data`` gives a ``FutureWarning``; it will raise a
+  labels than a Series ``data`` with a non-default index gives a
+  ``FutureWarning``; it will raise a
   ``ValueError`` in statsmodels 0.18. :pr:`12875`
 - ``confint_noncentrality`` and ``confint_effectsize_oneway``: ``alpha`` equal
   to 1, a 1-d array ``alpha`` with a float ``f_stat``, ``f_stat`` with more
@@ -82,7 +83,9 @@
 - ``solve_power`` gives a ``FutureWarning`` for an invalid ``alternative`` that
   is not used because ``effect_size`` is 0, which will raise in 0.18.
   :pr:`12875`
-- ``proportion_confint`` gives a ``FutureWarning`` for ``nobs=0``, for counts
+- ``proportion_confint`` gives a ``FutureWarning`` for ``nobs=0`` (if every
+  ``nobs`` is 0, only with the methods jeffreys, agresti_coull and
+  binom_test, the others raise), for counts
   outside [0, ``nobs``] by rounding error and for an ``alpha`` of 0 or 1 where
   the limit of the interval exists. These will raise in 0.18. :pr:`12875`
 - ``confint_proportions_2indep`` gives a ``FutureWarning`` for samples with
@@ -94,11 +97,13 @@
   ``power_ztost_prop`` also for an ``alpha`` of 0 or 1.
   ``binom_tost_reject_interval``, ``binom_test_reject_interval``,
   ``power_binom_tost`` and ``power_ztost_prop`` give a ``FutureWarning`` for
-  ``nobs=0``. These will raise in 0.18. :pr:`12875`
+  ``nobs=0``, the last two only if other elements of ``nobs`` are positive.
+  These will raise in 0.18. :pr:`12875`
 - ``proportions_ztest`` and ``proportions_ztost`` give a ``FutureWarning`` for
   a one-sample bound that is a little outside [0, 1], for nan elements of
   ``value``, for ``low`` equal to ``upp`` and for a count above ``nobs`` by
-  rounding error. These will raise in 0.18. :pr:`12875`
+  rounding error if ``prop_var`` is given. These will raise in 0.18.
+  :pr:`12875`
 - ``proportion_effectsize``, ``samplesize_confint_proportion``,
   ``power_proportions_2indep`` and ``samplesize_proportions_2indep_onetail``
   give a ``FutureWarning`` for nan elements, and ``proportion_effectsize`` also

@@ -1,8 +1,8 @@
 - ``OaxacaBlinder`` raises ValueError if the ``bifurcate`` column does not have
   exactly two groups. With more than two it fitted the group regressions to the
   first two and the pooled regressions to all observations; with one it raised
-  IndexError. Rows with nan in the ``bifurcate`` column, which were left out of
-  the group regressions, are now dropped with a ``FutureWarning`` if the other
+  IndexError. Rows with nan in the ``bifurcate`` column, which raised an
+  error in 0.15.0, are now dropped with a ``FutureWarning`` if the other
   rows have two groups, and will raise a ``ValueError`` in statsmodels 0.18.
   :pr:`11768`
 - ``OaxacaBlinder.variance`` raises ValueError for a ``decomp_type`` other than
