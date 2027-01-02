@@ -481,6 +481,7 @@ def _reordered(self, order):
 def _mc_error_band(sims, signif):
     # The band between the signif / 2 and 1 - signif / 2 quantiles of the
     # simulated impulse responses, whose first dimension is the replication
+    util.check_signif(signif)
     repl = len(sims)
     sims = np.sort(sims, axis=0)
     # With few replications, round(signif / 2 * repl) is 0 and the lower
@@ -544,6 +545,7 @@ def test_normality(results, signif=0.05):
        Normality in Autoregressions: Asymptotic Theory and Simulation
        Evidence." Journal of Business & Economic Statistics
     """
+    util.check_signif(signif)
     resid_c = results.resid - results.resid.mean(0)
     sig = np.dot(resid_c.T, resid_c) / results.nobs
     Pinv = np.linalg.inv(np.linalg.cholesky(sig))
@@ -2360,6 +2362,11 @@ class VARResults(VARProcess):
         signif : float, optional
             Significance level for error bars, must be between 0 and 1,
             defaults to 95% CI (0.05).
+
+            .. versionchanged:: 0.16.0
+
+               A value outside [0, 1] raises a ValueError. The results were
+               nan or wrong.
         rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             Source of random numbers used for the Monte Carlo
             replications. If `rng` is None, a new ``Generator`` is
@@ -3018,6 +3025,11 @@ class VARResults(VARProcess):
         ----------
         signif : float, optional
             Test significance level.
+
+            .. versionchanged:: 0.16.0
+
+               A value outside [0, 1] raises a ValueError. The critical value
+               was nan.
 
         Returns
         -------

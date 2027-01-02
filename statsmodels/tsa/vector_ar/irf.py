@@ -191,6 +191,11 @@ class BaseIRAnalysis:
         signif : float, optional
             Significance level for the confidence interval, between 0 and
             1. The default is 0.05, giving a 95% confidence interval.
+
+            .. versionchanged:: 0.16.0
+
+               A value outside [0, 1] raises a ValueError. The results were
+               nan or wrong.
         subplot_params : dict, optional
             Only the key ``"fontsize"`` is used, as the font size of the
             subplot titles. The default font size is 12.
@@ -401,6 +406,11 @@ class BaseIRAnalysis:
         signif : float, optional
             Significance level for the confidence interval, between 0 and
             1. The default is 0.05, giving a 95% confidence interval.
+
+            .. versionchanged:: 0.16.0
+
+               A value outside [0, 1] raises a ValueError. The results were
+               nan or wrong.
         subplot_params : dict, optional
             Only the key ``"fontsize"`` is used, as the font size of the
             subplot titles. The default font size is 12.
@@ -700,6 +710,11 @@ class IRAnalysis(BaseIRAnalysis):
         signif : float, optional
             Significance level for the confidence interval, between 0 and
             1. The default is 0.05, giving a 95% confidence interval.
+
+            .. versionchanged:: 0.16.0
+
+               A value outside [0, 1] raises a ValueError. The results were
+               nan or wrong.
         rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             Source of random numbers used for the Monte Carlo
             replications. If `rng` is None, a new ``Generator`` is
@@ -794,6 +809,11 @@ class IRAnalysis(BaseIRAnalysis):
         signif : float, optional
             Significance level for the confidence interval, between 0 and
             1. The default is 0.05, giving a 95% confidence interval.
+
+            .. versionchanged:: 0.16.0
+
+               A value outside [0, 1] raises a ValueError. The results were
+               nan or wrong.
         rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             Source of random numbers used for the Monte Carlo
             replications. If `rng` is None, a new ``Generator`` is
@@ -855,6 +875,7 @@ class IRAnalysis(BaseIRAnalysis):
         Response". Econometrica 67: 1113-1155.
         """
 
+        util.check_signif(signif)
         model = self.model
         periods = self.periods
         irfs = self._choose_irfs(orth, svar)
@@ -962,6 +983,11 @@ class IRAnalysis(BaseIRAnalysis):
         signif : float, optional
             Significance level for the confidence interval, between 0 and
             1. The default is 0.05, giving a 95% confidence interval.
+
+            .. versionchanged:: 0.16.0
+
+               A value outside [0, 1] raises a ValueError. The results were
+               nan or wrong.
         rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             Source of random numbers used for the Monte Carlo
             replications. If `rng` is None, a new ``Generator`` is
@@ -1028,6 +1054,7 @@ class IRAnalysis(BaseIRAnalysis):
         Response". Econometrica 67: 1113-1155.
         """
         _check_sz_replications(repl, self.periods, "periods")
+        util.check_signif(signif)
         model = self.model
         periods = self.periods
         irfs = self._choose_irfs(orth, svar)
@@ -1125,6 +1152,11 @@ class IRAnalysis(BaseIRAnalysis):
         signif : float, optional
             Significance level for the confidence interval, between 0 and
             1. The default is 0.05, giving a 95% confidence interval.
+
+            .. versionchanged:: 0.16.0
+
+               A value outside [0, 1] raises a ValueError. The results were
+               nan or wrong.
         rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             Source of random numbers used for the Monte Carlo
             replications. If `rng` is None, a new ``Generator`` is
@@ -1193,6 +1225,7 @@ class IRAnalysis(BaseIRAnalysis):
         """
         _check_sz_replications(repl, self.neqs * self.periods, "neqs * periods")
 
+        util.check_signif(signif)
         model = self.model
         periods = self.periods
         irfs = self._choose_irfs(orth, svar)
@@ -1455,6 +1488,11 @@ class IRAnalysis(BaseIRAnalysis):
         signif : float, optional
             Significance level for the confidence interval, between 0 and
             1. The default is 0.05, giving a 95% confidence interval.
+
+            .. versionchanged:: 0.16.0
+
+               A value outside [0, 1] raises a ValueError. The results were
+               nan or wrong.
         rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             Source of random numbers used for the Monte Carlo
             replications. If `rng` is None, a new ``Generator`` is

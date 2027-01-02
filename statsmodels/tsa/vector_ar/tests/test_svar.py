@@ -119,6 +119,10 @@ class TestSVAR:
         with pytest.raises(NotImplementedError, match="variable order"):
             self.res1.irf(var_order=[2, 0, 1])
 
+    def test_sirf_errband_mc_signif_outside_unit_interval_raises(self):
+        with pytest.raises(ValueError, match="signif must be between 0 and 1"):
+            self.res1.sirf_errband_mc(repl=5, steps=3, signif=1.5)
+
     @pytest.mark.parametrize(
         "rng",
         [0, np.random.RandomState(0), np.random.default_rng(0)],
