@@ -2226,6 +2226,26 @@ def test_uecm_ci_pvalues(use_t):
     assert_allclose(np.abs(ci.loc["ide"]).min(), 0, atol=1e-10)
 
 
+@pytest.mark.parametrize("model", [ARDL, UECM])
+@pytest.mark.parametrize("cov_type, use_t", [("nonrobust", True), ("HC1", False)])
+def test_fit_use_t_none(model, cov_type, use_t):
+    # None defers to cov_type, as in OLS. The normal distribution was used
+    # also for the nonrobust covariance, which gives t inference
+    y = dane_data.lrm
+    x = dane_data[["lry", "ibo"]]
+    mod = model(y, 2, x, 2)
+    res = mod.fit(cov_type=cov_type, use_t=None)
+    assert res.use_t is use_t
+    expected = mod.fit(cov_type=cov_type, use_t=use_t)
+    assert_allclose(res.bse, expected.bse, rtol=1e-12)
+    assert_allclose(res.pvalues, expected.pvalues, rtol=1e-12)
+    assert_allclose(res.conf_int(), expected.conf_int(), rtol=1e-12)
+    dist = stats.t(mod.nobs - res.params.shape[0]) if use_t else stats.norm()
+    assert_allclose(res.pvalues, 2 * dist.sf(np.abs(res.tvalues)), rtol=1e-12)
+    if model is UECM:
+        assert_allclose(res.ci_pvalues, expected.ci_pvalues, rtol=1e-12)
+
+
 @pytest.mark.parametrize("use_t", [True, False])
 def test_uecm_ci_summary_alpha(use_t):
     y = dane_data.lrm
