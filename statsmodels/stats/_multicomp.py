@@ -574,6 +574,10 @@ class MultiComparison:
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
 
+       ``data`` with more than one column and NaN in numeric ``groups`` raise a
+       ValueError. The second column was used as the groups, and the missing
+       labels were a group.
+
     .. deprecated:: 0.16.0
 
        `allpairtest` with a testfunc that needs integer data gives a
@@ -584,7 +588,10 @@ class MultiComparison:
 
     def __init__(self, data, groups, group_order=None):
         groups = _match_groups(data, groups, "MultiComparison")
-        self.data = array_like(data, "data", dtype=np.floating, allow_complex=False)
+        # a second column of data would be used as the group labels
+        self.data = array_like(
+            data, "data", dtype=np.floating, ndim=1, allow_complex=False
+        )
         # for a testfunc of allpairtest that needs integers
         raw = np.asarray(data)
         self._int_data = None
@@ -594,6 +601,11 @@ class MultiComparison:
 
         # Allow for user-provided sorting of groups
         if group_order is None:
+            if groups.dtype.kind == "f" and np.isnan(groups).any():
+                raise ValueError(
+                    "groups contains NaN. Remove the observations without a "
+                    "group."
+                )
             self.groupsunique, self.groupintlab = np.unique(groups, return_inverse=True)
         else:
             # check if group_order has any names not in groups
@@ -1178,6 +1190,12 @@ def tukeyhsd(mean_all, nobs_all, var_all, df=None, alpha=0.05, q_crit=None):
     nobs_all : int or ndarray
         The number of observations of each group, or a single number if all
         groups have the same number of observations.
+
+        .. versionchanged:: 0.16.0
+
+           `nobs_all`, `var_all` and `df` that have neither one value nor one
+           value for each mean raise a ValueError. Only part of the values
+           was used.
     var_all : float or array_like
         If a single number, the pooled within-group variance, for example the
         mean squared error of a one-way ANOVA. The comparisons are then Tukey's
@@ -1251,7 +1269,7 @@ def tukeyhsd(mean_all, nobs_all, var_all, df=None, alpha=0.05, q_crit=None):
     array([0.6247, 0.0418, 0.9677, 0.3642, 0.8715, 0.1033])
     """
     # differences of small integer means wrap around
-    mean_all = array_like(mean_all, "mean_all", dtype=np.floating)
+    mean_all = array_like(mean_all, "mean_all", dtype=np.floating, ndim=1)
     # check if or when other ones need to be arrays
 
     n_means = len(mean_all)
@@ -1260,6 +1278,13 @@ def tukeyhsd(mean_all, nobs_all, var_all, df=None, alpha=0.05, q_crit=None):
         df = nobs_all - 1
     # n_means * df of a small integer df wraps around
     df = array_like(df, "df", dtype=np.floating, mindim=0)
+
+    for name, value in (("nobs_all", nobs_all), ("var_all", var_all), ("df", df)):
+        if np.size(value) not in (1, n_means):
+            raise ValueError(
+                f"{name} must be a single number or have one value for each "
+                f"of the {n_means} means"
+            )
 
     if np.size(df) == 1:  # assumes balanced samples with df = n - 1, n_i = n
         df_total = n_means * df
