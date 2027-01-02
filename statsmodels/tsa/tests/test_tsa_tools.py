@@ -960,6 +960,26 @@ def test_add_trend_input_forms(form, trend):
         assert isinstance(res, np.ndarray)
 
 
+@pytest.mark.parametrize("pandas", [False, True])
+@pytest.mark.parametrize("has_constant", ["skip", "add", "raise"])
+def test_add_trend_bool(pandas, has_constant):
+    # a column of True is a constant, a column of True and False is not
+    x = np.array([[True, False], [True, True], [True, False]])
+    data = pd.DataFrame(x, columns=["a", "b"]) if pandas else x
+    if has_constant == "raise":
+        with pytest.raises(ValueError, match="constant"):
+            tools.add_trend(data, "c", has_constant=has_constant)
+    else:
+        res = tools.add_trend(data, "c", has_constant=has_constant)
+        expected = x.astype(float)
+        if has_constant == "add":
+            expected = np.column_stack([expected, np.ones(3)])
+        assert_allclose(np.asarray(res, dtype=float), expected)
+    # no constant column
+    res = tools.add_trend(data[["b"]] if pandas else x[:, 1], "c")
+    assert_allclose(np.asarray(res, dtype=float), [[0, 1], [1, 1], [0, 1]])
+
+
 def _lags_of(x, col, lags):
     # Columns t-1, ..., t-lags of x[:, col], for t = lags, ..., nobs - 1
     nobs = x.shape[0]

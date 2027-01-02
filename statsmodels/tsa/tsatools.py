@@ -8,6 +8,7 @@ import warnings
 import numpy as np
 import pandas as pd
 from pandas import DataFrame
+from pandas.api.types import is_bool_dtype
 from pandas.tseries import offsets
 from pandas.tseries.frequencies import to_offset
 
@@ -91,6 +92,11 @@ def add_trend(x, trend="c", prepend=False, has_constant="skip"):
     -----
     Returns columns as ['ctt','ct','c'] whenever applicable. There is currently
     no checking for an existing trend.
+
+    .. versionchanged:: 0.16.0
+
+       A boolean column that is True in every row is found to be a constant,
+       so `has_constant` applies to it.
     """
     prepend = bool_like(prepend, "prepend")
     trend = string_like(trend, "trend", options=("n", "c", "t", "ct", "ctt"))
@@ -142,13 +148,20 @@ def add_trend(x, trend="c", prepend=False, has_constant="skip"):
             # Mixed type protection
             def safe_is_const(s):
                 try:
+                    if is_bool_dtype(s):
+                        # ptp subtracts, which bool does not support
+                        s = s.astype(float)
                     return np.ptp(s) == 0.0 and np.any(s != 0.0)
                 except Exception:
                     return False
 
             col_const = x.apply(safe_is_const, 0)
         else:
-            ptp0 = np.ptp(np.asanyarray(x), axis=0)
+            values = np.asanyarray(x)
+            if values.dtype == bool:
+                # ptp subtracts, which bool does not support
+                values = values.astype(float)
+            ptp0 = np.ptp(values, axis=0)
             col_is_const = ptp0 == 0
             nz_const = col_is_const & (x[0] != 0)
             col_const = nz_const
