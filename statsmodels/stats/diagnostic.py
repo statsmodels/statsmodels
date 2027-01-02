@@ -927,12 +927,15 @@ def compare_encompassing(results_x, results_z, cov_type="nonrobust", cov_kwds=No
     z = results_z.model.wexog
 
     def _test_nested(endog, a, b, cov_est, cov_kwds):
+        # Unit norm columns make the ranks independent of the units
+        norm_a, norm_b = np.linalg.norm(a, axis=0), np.linalg.norm(b, axis=0)
+        a = a / np.where(norm_a > 0, norm_a, 1)
+        b = b / np.where(norm_b > 0, norm_b, 1)
+        # the number of directions of b that are not spanned by a
+        rank = np.linalg.matrix_rank(np.column_stack((a, b)))
+        k_new = rank - np.linalg.matrix_rank(a)
         err = b - a @ np.linalg.lstsq(a, b, rcond=None)[0]
-        u, s, v = np.linalg.svd(err)
-        eps = np.finfo(np.double).eps
-        tol = s.max(axis=-1, keepdims=True) * max(err.shape) * eps
-        non_zero = np.abs(s) > tol
-        aug = err @ v[:, non_zero]
+        aug = np.linalg.svd(err, full_matrices=False)[0][:, :k_new]
         aug_reg = np.hstack([a, aug])
         k_a = aug.shape[1]
         k = aug_reg.shape[1]
