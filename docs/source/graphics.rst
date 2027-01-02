@@ -29,6 +29,7 @@ Boxplots
 
    violinplot
    beanplot
+   adjusted_boxplot
 
 Correlation Plots
 ------------------

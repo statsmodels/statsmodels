@@ -1,0 +1,4 @@
+- ``statsmodels.graphics.api.adjusted_boxplot`` draws the boxplot of Hubert and
+  Vandervieren for skewed data, whose fences depend on the medcouple, so that
+  fewer observations in the long tail are marked as outliers. :issue:`5362`,
+  :pr:`12896`
