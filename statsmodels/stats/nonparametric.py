@@ -24,7 +24,12 @@ from statsmodels.stats.weightstats import (
     _zstat_generic,
 )
 from statsmodels.tools._decorators import _returns_python_scalars
-from statsmodels.tools._validation import array_like, match_by_labels, string_like
+from statsmodels.tools._validation import (
+    array_like,
+    bool_like,
+    match_by_labels,
+    string_like,
+)
 from statsmodels.tools._validation.validation import _check_complex
 
 
@@ -557,6 +562,12 @@ def rank_compare_2indep(x1, x2, use_t=True):
         degrees of freedom is used for p-value and confidence interval.
         If use_t is false, then the normal distribution is used.
 
+        .. deprecated:: 0.16.0
+
+           A value that is not a bool, such as "False", which counts as True,
+           gives a ``FutureWarning`` and will raise a ``TypeError`` in
+           statsmodels 0.18.
+
     Returns
     -------
     res : RankCompareResult
@@ -630,6 +641,7 @@ def rank_compare_2indep(x1, x2, use_t=True):
            https://doi.org/10.1080/00031305.2017.1305291.
 
     """
+    use_t = bool_like(use_t, "use_t")
     x1 = array_like(x1, "x1", dtype=np.floating)
     x2 = array_like(x2, "x2", dtype=np.floating)
 
@@ -725,6 +737,12 @@ def rank_compare_2ordinal(count1, count2, ddof=1, use_t=True):
         degrees of freedom is used for p-value and confidence interval.
         If use_t is false, then the normal distribution is used.
 
+        .. deprecated:: 0.16.0
+
+           A value that is not a bool, such as "False", which counts as True,
+           gives a ``FutureWarning`` and will raise a ``TypeError`` in
+           statsmodels 0.18.
+
     Returns
     -------
     res : RankCompareResult
@@ -744,6 +762,7 @@ def rank_compare_2ordinal(count1, count2, ddof=1, use_t=True):
     function `rank_compare_2indep`.
 
     """
+    use_t = bool_like(use_t, "use_t")
     m = match_by_labels(
         count1, count2, names=["count1", "count2"], func="rank_compare_2ordinal"
     )

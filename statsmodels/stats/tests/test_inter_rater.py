@@ -747,6 +747,14 @@ def test_cohens_kappa_array_like(convert):
     assert_allclose(cohens_kappa(table, return_results=False), 0.64, rtol=1e-13)
 
 
+def test_cohens_kappa_return_results_not_bool_deprecated():
+    table = [[10, 2], [3, 12]]
+    with pytest.warns(FutureWarning, match="return_results"):
+        res = cohens_kappa(table, return_results="False")
+    # converted as before, the string is True
+    assert_allclose(res.kappa, cohens_kappa(table).kappa, rtol=1e-13)
+
+
 @pytest.mark.parametrize(
     "table",
     [np.array([1, 2, 3]), np.ones((2, 2, 2)), np.ones((2, 2, 1)), 5.0],

@@ -43,6 +43,7 @@ from statsmodels.stats.base import LimitedIterationMixin
 from statsmodels.tools._decorators import _returns_python_scalars
 from statsmodels.tools._validation import (
     array_like,
+    bool_like,
     float_like,
     int_like,
     match_by_labels,
@@ -919,6 +920,12 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
     return_results : bool, optional
         If True (default), then an instance of KappaResults is returned.
         If False, then only kappa is computed and returned.
+
+        .. deprecated:: 0.16.0
+
+           A value that is not a bool, such as "False", which counts as True,
+           gives a ``FutureWarning`` and will raise a ``TypeError`` in
+           statsmodels 0.18.
     wt : {None, 'ca', 'linear', 'fc', 'quadratic', 'toeplitz'}, optional
         If wt and weights are None, then the simple kappa is computed.
         If wt is given, but weights is None, then the weights are set to
@@ -1025,6 +1032,7 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
     >>> print(f"{cohens_kappa(table_rare, return_results=False):.4f}")
     0.0658
     '''
+    return_results = bool_like(return_results, "return_results")
     if not return_results and weights is None and wt is None:
         counts = np.asarray(table)
         if (
