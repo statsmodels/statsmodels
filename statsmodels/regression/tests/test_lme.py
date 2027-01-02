@@ -2168,6 +2168,29 @@ def test_groups_length_raises(n_groups, missing):
             MixedLM(y2, exog, groups2, missing="drop")
 
 
+@pytest.mark.parametrize("extra", ["exog_re", "groups", "names"])
+def test_extra_design_raises(extra):
+    # extra rows of exog_re and extra matrices of exog_vc were ignored, so
+    # that the others were paired with the wrong observations or groups
+    y, x, z, groups = _input_forms_data()
+    exog = np.column_stack([np.ones_like(y), x])
+    sizes = pd.Series(groups).value_counts().sort_index().to_numpy()
+    mats = [np.ones((size, 1)) for size in sizes]
+    colnames = [["a"]] * len(mats)
+    kwds = {}
+    if extra == "exog_re":
+        kwds["exog_re"] = np.ones((len(y) + 1, 1))
+        match = "exog_re has"
+    elif extra == "groups":
+        kwds["exog_vc"] = VCSpec(["a"], [colnames * 2], [mats + mats[:1]])
+        match = "exog_vc has more"
+    else:
+        kwds["exog_vc"] = VCSpec(["a"], [colnames, colnames], [mats, mats])
+        match = "exog_vc has more"
+    with pytest.raises(ValueError, match=match):
+        MixedLM(y, exog, groups, **kwds)
+
+
 @pytest.mark.parametrize("vc_formula", [None, {"vc": "0 + C(h)"}])
 def test_groups_formula_name_in_list(vc_formula):
     # groups=["g"] is one entry, not the column g
@@ -3601,6 +3624,23 @@ def test_exog_re_nullable(container, dtype):
     res_ref = ref.fit()
     assert_allclose(res.params, res_ref.params, rtol=1e-8)
     assert_allclose(res.llf, res_ref.llf, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "alpha", [-1.0, np.nan, np.array([0.0, -1.0]), [1.0, np.nan]]
+)
+@pytest.mark.parametrize("method", ["l1", "l2"])
+def test_fit_regularized_negative_alpha(alpha, method):
+    # a negative weight gave estimates and NaN gave zeros
+    rng = np.random.default_rng(1418)
+    groups = np.repeat(np.arange(20), 5)
+    exog = np.column_stack([np.ones(100), rng.standard_normal(100)])
+    endog = exog @ [1.0, 1.0] + rng.standard_normal(100)
+    model = MixedLM(endog, exog, groups)
+    if method == "l2":
+        method = penalties.L2()
+    with pytest.raises(ValueError, match="alpha must be non-negative"):
+        model.fit_regularized(method=method, alpha=alpha)
 
 
 def test_fit_regularized_invalid_method_and_no_iterations():

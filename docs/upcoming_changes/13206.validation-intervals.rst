@@ -1,0 +1,7 @@
+- ``GMM`` with ``weights_method="flatkernel"`` raises a ``ValueError`` for a
+  negative ``maxlag``, which gave the weights of ``maxlag=0``. :pr:`13206`
+- ``MixedLM.fit_regularized`` raises a ``ValueError`` for a negative or NaN
+  ``alpha``. NaN set every fixed effect to zero. :pr:`13206`
+- ``MixedLM`` raises a ``ValueError`` if ``exog_re`` has more rows than
+  ``endog``, or if ``exog_vc`` has design matrices for more names or groups
+  than the model. The extra ones were ignored. :pr:`13206`

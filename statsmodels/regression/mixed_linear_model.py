@@ -725,6 +725,12 @@ class MixedLM(base.LikelihoodModel):
 
            The FutureWarning for a dict names statsmodels 0.17.0 as the
            release in which a dict will raise.
+
+        .. versionchanged:: 0.16.0
+
+           A ValueError is raised if `exog_re` has more rows than `endog`,
+           or if a VCSpec has matrices for more names or groups than the
+           model. The extra ones were ignored.
     use_sqrt : bool, optional
         If True, optimization is carried out using the lower
         triangle of the square root of the random effects
@@ -902,6 +908,12 @@ class MixedLM(base.LikelihoodModel):
         nobs_orig = len(endog)
         # Checked before rows with missing values are dropped
         array_like(groups, "groups", dtype=None, ndim=1, shape=(nobs_orig,))
+        # The rows of exog_re are paired with those of endog by position
+        if exog_re is not None and len(exog_re) > nobs_orig:
+            raise ValueError(
+                f"exog_re has {len(exog_re)} rows, it must have one for each of "
+                f"the {nobs_orig} rows of endog"
+            )
         if missing == "drop":
             # The upstream missing data handling drops rows and columns of 2d
             # arrays, which is not correct for exog_re, so drop rows here
@@ -983,6 +995,13 @@ class MixedLM(base.LikelihoodModel):
         self.row_indices = row_indices
         self.group_labels = group_labels
         self.n_groups = len(self.group_labels)
+        # The matrices of exog_vc are paired with the groups by position
+        mats = self.exog_vc.mats
+        if len(mats) > self.k_vc or any(len(mat) > self.n_groups for mat in mats):
+            raise ValueError(
+                f"exog_vc has more design matrices than the {self.k_vc} names "
+                f"and {self.n_groups} groups of the model"
+            )
 
         # Split the data by groups
         self.endog_li = self.group_list(self.endog)
@@ -1507,6 +1526,11 @@ class MixedLM(base.LikelihoodModel):
                integers is matched to the names of the fixed effects, and a
                Series or an array with one value is the weight of every
                fixed effect. Before, these raised an exception.
+
+            .. versionchanged:: 0.16.0
+
+               A negative or NaN weight raises a ValueError. It returned a
+               solution of a non-convex problem, or, for NaN, zeros.
         ceps : positive real scalar, optional
             Fixed effects parameters smaller than this value
             in magnitude are treated as being zero.
@@ -1569,6 +1593,8 @@ class MixedLM(base.LikelihoodModel):
             f"{type(self).__name__}.fit_regularized",
             lookup=not isinstance(method, Penalty),
         )
+        if not np.all(np.asarray(alpha, dtype=float) >= 0):
+            raise ValueError("alpha must be non-negative")
 
         # If method is a smooth penalty just optimize directly.
         if isinstance(method, Penalty):
