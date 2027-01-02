@@ -1,0 +1,4 @@
+- ``test_proportions_2indep`` and ``score_test_proportions_2indep`` with
+  ``compare="diff"`` raise a ``ValueError`` for a ``value`` outside [-1, 1],
+  and ``tost_proportions_2indep`` raises for ``low > upp``. ``low == upp`` is
+  deprecated. :pr:`12956`
