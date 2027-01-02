@@ -1,0 +1,2 @@
+- Monte Carlo impulse response bands of a VAR with exog simulate the exog
+  terms; they were too wide. :pr:`13181`
