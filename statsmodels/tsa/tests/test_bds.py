@@ -292,5 +292,5 @@ def test_bds_non_finite_raises(value, epsilon):
 
 
 def test_bds_constant_raises():
-    with pytest.raises(ValueError, match="standard deviation of x is not positive"):
+    with pytest.raises(ValueError, match="x is constant"):
         bds(np.full(30, 2.5))
