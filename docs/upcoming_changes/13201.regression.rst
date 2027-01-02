@@ -1,0 +1,3 @@
+- ``IVGMM.from_formula`` accepts an ``instrument`` with a row for each row of
+  the data when the data have missing values. It raised a ``ValueError``.
+  :pr:`13201`
