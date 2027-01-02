@@ -829,7 +829,7 @@ def get_robustcov_results(self, cov_type="HC1", use_t=None, **kwds):
         use_correction = kwds.get("use_correction", False)
         res.cov_kwds["use_correction"] = use_correction
         res.cov_kwds["description"] = descriptions["HAC"].format(
-            maxlags=maxlags, correction=["without", "with"][use_correction]
+            maxlags=maxlags, correction=["without", "with"][bool(use_correction)]
         )
 
         res.cov_params_default = sw.cov_hac_simple(
