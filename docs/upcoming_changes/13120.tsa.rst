@@ -1,0 +1,3 @@
+- ``x13_arima_analysis`` quotes the names of ``exog`` that contain blanks,
+  commas or other special characters. X-13 split them into several names, which
+  gave wrong estimates or an error. :pr:`13120`
