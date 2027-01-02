@@ -197,10 +197,30 @@ def _binom_test_lower_outer(count: int, nobs: int, alpha: float, limit: float):
     accepted proportion is either a p_i, or the root of the p-value in the
     interval before the first p_i whose p-value is above alpha.
     """
-    i = np.arange(count)
-    log_ratio = stats.binom.logpmf(i, nobs, 0.5) - stats.binom.logpmf(count, nobs, 0.5)
-    log_odds = (log_ratio - np.log(_BINOMTEST_RELERR)) / (count - i)
-    p_jump = 1 / (1 + np.exp(-log_odds))
+
+    def p_counted(i):
+        # p_i in the Notes, increasing in i
+        log_ratio = stats.binom.logpmf(i, nobs, 0.5) - stats.binom.logpmf(
+            count, nobs, 0.5
+        )
+        log_odds = (log_ratio - np.log(_BINOMTEST_RELERR)) / (count - i)
+        return 1 / (1 + np.exp(-log_odds))
+
+    # The p-value is at most (nobs + 1) * _BINOMTEST_RELERR times the
+    # probability of count, which increases in the proportion below
+    # count / nobs. Skip the outcomes whose p_i is too small to be accepted, so
+    # that memory does not grow with nobs. Keep the last of them, it starts the
+    # bracket of the root finding.
+    log_rejected = np.log(alpha / (2 * (nobs + 1)))
+    first, last = 0, count
+    while first < last:
+        mid = (first + last) // 2
+        if stats.binom.logpmf(count, nobs, p_counted(mid)) <= log_rejected:
+            first = mid + 1
+        else:
+            last = mid
+    i = np.arange(max(first - 1, 0), count)
+    p_jump = p_counted(i)
     # The root finding error of limit is far below this relative margin.
     below = p_jump < limit * (1 - 1e-10)
     i, p_jump = i[below], p_jump[below]

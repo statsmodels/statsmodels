@@ -9,6 +9,7 @@ import copy
 import dataclasses
 from pathlib import Path
 import pickle
+import tracemalloc
 import warnings
 
 import numpy as np
@@ -3076,6 +3077,28 @@ def test_proportion_confint_binom_test_outer_limit(count, nobs, alpha, expected)
     assert stats.binomtest(count, nobs, p=inside).pvalue > alpha
     pvalues = [stats.binomtest(count, nobs, p=p).pvalue for p in outside]
     assert max(pvalues) <= alpha
+
+
+@pytest.mark.thread_unsafe(reason="traces memory allocations")
+def test_proportion_confint_binom_test_memory():
+    # The search of the gaps in the accepted proportions looked at all nobs
+    # outcomes, and used about 100 MB for nobs=10**6 and 1 GB for 10**7.
+    tracemalloc.start()
+    try:
+        low, upp = proportion_confint(
+            np.array([5, 999_995]), 10**6, method="binom_test"
+        )
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 10e6
+    # R 4.6.2 with exactci 1.4.5
+    # > binom.exact(c, 10^6, tsmethod = "minlike",
+    # +             control = exactci:::binomControl(tol = 1e-12))$conf.int
+    # printed to 7 to 11 digits. Only the limits on the side of 0 or 1 are
+    # compared, the other two are at a jump of the p-value.
+    assert_allclose(low[0], 1.97015e-06, rtol=1e-5)
+    assert_allclose(upp[1], 0.99999802985, rtol=1e-9)
 
 
 def test_binom_test_alternative_deprecated_alias():
