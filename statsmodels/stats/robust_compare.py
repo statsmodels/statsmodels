@@ -120,10 +120,17 @@ def trim_mean(a, proportiontocut, axis=0):
     -------
     trim_mean : ndarray
         Mean of trimmed array.
+
+    Notes
+    -----
+    .. versionchanged:: 0.16.0
+
+       A NaN in `a` gives nan. NaN is sorted to the end, and was trimmed as if
+       it were the largest observation.
     """
     a = array_like(a, "a", dtype=np.floating, allow_complex=False)
     newa = trimboth(np.sort(a, axis), proportiontocut, axis=axis)
-    return np.mean(newa, axis=axis)
+    return np.where(np.isnan(a).any(axis=axis), np.nan, np.mean(newa, axis=axis))[()]
 
 
 class TrimmedMean:
@@ -208,8 +215,16 @@ class TrimmedMean:
     @property
     @_returns_python_scalars
     def mean_trimmed(self):
-        """mean of trimmed data"""
-        return np.mean(self.data_sorted[tuple(self.sl)], self.axis)
+        """
+        mean of trimmed data
+
+        .. versionchanged:: 0.16.0
+
+           A NaN in the data gives nan. NaN is sorted to the end, and was
+           trimmed as if it were the largest observation.
+        """
+        mean = np.mean(self.data_sorted[tuple(self.sl)], self.axis)
+        return np.where(np.isnan(self.data_sorted).any(self.axis), np.nan, mean)[()]
 
     @property
     @_returns_python_scalars
