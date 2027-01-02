@@ -140,6 +140,24 @@ def test_equi_repeated_eigenvalues(corr, seed):
     assert_allclose(kn.exog.T @ kn.exog, expected, rtol=1e-10, atol=1e-10)
 
 
+def test_fdr_of_statistics_not_positive():
+    # The estimate at a zero statistic was (number <= 0) / (number >= 0), here
+    # 4 / 40, although threshold never selects the variable.
+    class FixedEffects(kr.RegressionEffects):
+        def stats(self, parent):
+            return w
+
+    w = np.r_[np.linspace(5, 2, 36), 0.0, 0.0, 0.0, -0.5]
+    rng = np.random.default_rng(2820)
+    x = rng.standard_normal((100, len(w)))
+    res = RegressionFDR(rng.standard_normal(100), x, FixedEffects(), rng=rng)
+
+    assert_array_equal(res.fdr[36:], 1)
+    assert_array_equal(res.fdrp[36:], 1)
+    assert_allclose(res.fdr[:36], 0, rtol=0, atol=0)
+    assert_array_equal(res.fdr <= 0.1, res.stats >= res.threshold(0.1))
+
+
 def test_threshold():
     # The knockoff threshold of Barber and Candes (2015) is the smallest t
     # among the nonzero |W_j| with #{j: W_j <= -t} / max(1, #{j: W_j >= t})

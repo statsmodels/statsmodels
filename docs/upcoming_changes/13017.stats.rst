@@ -1,0 +1,3 @@
+- ``RegressionFDR.fdr`` and ``fdrp`` of a variable with a zero or negative
+  statistic are 1. They could be small, although ``threshold`` never selects
+  the variable. :pr:`13017`
