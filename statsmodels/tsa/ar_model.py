@@ -25,6 +25,7 @@ from statsmodels.tools._validation import (
     int_like,
     is_bool_like,
     is_int_like,
+    match_by_labels,
     string_like,
 )
 from statsmodels.tools._validation.validation import _check_complex, _to_float
@@ -849,6 +850,26 @@ class AutoReg(tsa_model.TimeSeriesModel):
             return converted
         return self._oos_array(matched)
 
+    def _match_exog_columns(self, exog):
+        """
+        Match the columns of a replacement or new exog to the exog names
+        """
+        orig = self.data.orig_exog
+        if (
+            isinstance(exog, pd.DataFrame)
+            and isinstance(orig, pd.DataFrame)
+            and exog.shape[1] == orig.shape[1]
+        ):
+            exog = match_by_labels(
+                exog,
+                names=["exog"],
+                reference=orig.columns,
+                reference_name="the exog names of the model",
+                axis=1,
+                stacklevel=None,
+            ).arrays[0]
+        return exog
+
     def _parse_dynamic(self, dynamic, start):
         if isinstance(dynamic, (str, bytes, pd.Timestamp, dt.datetime, pd.Period)):
             dynamic_loc, _, _ = self._get_index_loc(dynamic)
@@ -927,6 +948,15 @@ class AutoReg(tsa_model.TimeSeriesModel):
         exog : array_like, optional
             A replacement exogenous array.  Must have the same shape as the
             exogenous data array used when the model was created.
+
+            .. deprecated:: 0.16.0
+
+               The columns of a DataFrame are used by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the predictions. After statsmodels 0.18 is released, they are
+               matched to the exog names of the model, as they are now with
+               the option ``future.match_labels`` (see
+               :ref:`labelled_inputs`).
         exog_oos : array_like, optional
             An array containing out-of-sample values of the exogenous variable.
             Must have the same number of columns as the exog used when the
@@ -951,6 +981,7 @@ class AutoReg(tsa_model.TimeSeriesModel):
             forecasts.
         """
 
+        exog = self._match_exog_columns(exog)
         exog_oos_in = exog_oos
         params, exog, exog_oos, start, end, num_oos = self._prepare_prediction(
             params, exog, exog_oos, start, end
@@ -1615,6 +1646,15 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         exog : array_like, optional
             A replacement exogenous array.  Must have the same shape as the
             exogenous data array used when the model was created.
+
+            .. deprecated:: 0.16.0
+
+               The columns of a DataFrame are used by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the predictions. After statsmodels 0.18 is released, they are
+               matched to the exog names of the model, as they are now with
+               the option ``future.match_labels`` (see
+               :ref:`labelled_inputs`).
         exog_oos : array_like, optional
             An array containing out-of-sample values of the exogenous variable.
             Must have the same number of columns as the exog used when the
@@ -2013,6 +2053,15 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
             New observations from the modeled time-series process.
         exog : array_like, optional
             New observations of exogenous regressors, if applicable.
+
+            .. deprecated:: 0.16.0
+
+               The columns of a DataFrame are used by position, with a
+               ``LabelMatchingWarning`` where matching by label would change
+               the results. After statsmodels 0.18 is released, they are
+               matched to the exog names of the model, as they are now with
+               the option ``future.match_labels`` (see
+               :ref:`labelled_inputs`).
         refit : bool, optional
             Whether to re-fit the parameters, using the new dataset.
             Default is False (so parameters from the current results object
@@ -2076,6 +2125,7 @@ class AutoRegResults(tsa_model.TimeSeriesModelResults):
         Freq: Y-DEC, dtype: float64
         """
         existing = self.model
+        exog = existing._match_exog_columns(exog)
         try:
             deterministic = existing.deterministic
             if deterministic is not None:
