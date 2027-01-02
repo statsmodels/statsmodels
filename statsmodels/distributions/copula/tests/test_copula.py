@@ -2164,6 +2164,52 @@ def test_elliptical_corr_forms(cls, corr):
     assert_allclose(copula.tau(), 2 * np.arcsin(0.3) / np.pi, rtol=1e-14)
 
 
+@pytest.mark.parametrize("cls", [GaussianCopula, StudentTCopula])
+@pytest.mark.parametrize("k_dim", [3, 4])
+@pytest.mark.parametrize(
+    "corr",
+    [0.3, np.float64(0.3), np.array([0.3])],
+    ids=["python-scalar", "numpy-scalar", "size-one-array"],
+)
+def test_elliptical_scalar_corr_requires_bivariate(cls, k_dim, corr):
+    kwargs = {"df": 4} if cls is StudentTCopula else {}
+    with pytest.raises(
+        ValueError,
+        match=r"scalar.*only supported for.*k_dim=2.*\(k_dim, k_dim\) matrix",
+    ):
+        cls(corr=corr, k_dim=k_dim, **kwargs)
+
+
+@pytest.mark.parametrize("cls", [GaussianCopula, StudentTCopula])
+@pytest.mark.parametrize(
+    "corr",
+    [0.3, np.float64(0.3), np.array([0.3])],
+    ids=["python-scalar", "numpy-scalar", "size-one-array"],
+)
+def test_elliptical_scalar_corr_is_bivariate(cls, corr):
+    kwargs = {"df": 4} if cls is StudentTCopula else {}
+    copula = cls(corr=corr, k_dim=2, **kwargs)
+    assert_allclose(copula.corr, [[1, 0.3], [0.3, 1]])
+
+
+@pytest.mark.parametrize("cls", [GaussianCopula, StudentTCopula])
+@pytest.mark.parametrize("k_dim", [3, 4])
+def test_elliptical_default_corr_is_identity_for_dimension(cls, k_dim):
+    kwargs = {"df": 4} if cls is StudentTCopula else {}
+    copula = cls(k_dim=k_dim, **kwargs)
+    assert_allclose(copula.corr, np.eye(k_dim))
+
+
+@pytest.mark.parametrize("cls", [GaussianCopula, StudentTCopula])
+@pytest.mark.parametrize("k_dim", [3, 4])
+def test_elliptical_full_corr_matrix_for_dimension(cls, k_dim):
+    kwargs = {"df": 4} if cls is StudentTCopula else {}
+    corr = np.full((k_dim, k_dim), 0.1)
+    np.fill_diagonal(corr, 1)
+    copula = cls(corr=corr, k_dim=k_dim, **kwargs)
+    assert_allclose(copula.corr, corr)
+
+
 def test_student_t_copula_attributes():
     copula = StudentTCopula(corr=0.3, df=4)
     assert copula.df == 4
