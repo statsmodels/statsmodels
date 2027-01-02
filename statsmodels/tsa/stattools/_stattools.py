@@ -473,6 +473,13 @@ def adfuller(
     to significant, then the critical values should be used to judge whether
     to reject the null.
 
+    This test is not valid for the residuals of an estimated cointegrating
+    regression, which need other critical values. Use `coint` for that.
+
+    The test needs a series with noise. If the regression fits exactly, as for
+    an exact linear trend, the statistic is determined by rounding errors and
+    the p-value is not meaningful; a ``SingularMatrixWarning`` is then issued.
+
     The autolag option and maxlag for it are described in Greene.
 
     See the notebook `Stationarity and detrending (ADF/KPSS)
@@ -3295,6 +3302,16 @@ def coint(
 
     P-values and critical values are obtained through regression surface
     approximation from MacKinnon 1994 and 2010.
+
+    `coint_t` is the `adfuller` statistic of the residuals of the regression
+    of `y0` on `y1`, computed with ``regression="n"``. The p-value and the
+    critical values are not those of `adfuller`: the residuals come from an
+    estimated regression, and the distribution depends on the number of
+    variables. Do not judge a test on residuals with the p-value of
+    `adfuller`. The test is not symmetric: which variable is `y0` changes the
+    result. The p-value is asymptotic, while the critical values depend on the
+    number of observations, so in a small sample they can disagree about a
+    result that is close to the critical value.
 
     If the two series are almost perfectly collinear, then computing the
     test is numerically unstable. However, the two series will be cointegrated

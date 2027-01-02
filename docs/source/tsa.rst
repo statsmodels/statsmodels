@@ -528,3 +528,196 @@ Results Class
 
    PredictionResults
 
+
+
+.. _tsa-prediction-methods:
+
+Which prediction method to use
+""""""""""""""""""""""""""""""
+
+The results of most time series models have some of four methods:
+
+=================== ============================== ===========================
+Method              Periods                        Returns
+=================== ============================== ===========================
+``forecast``        after the end of the sample    point forecasts
+``predict``         in and after the sample        point predictions
+``get_forecast``    after the end of the sample    standard errors, intervals
+``get_prediction``  in and after the sample        standard errors, intervals
+=================== ============================== ===========================
+
+The state space models (ARIMA, SARIMAX, UnobservedComponents, VARMAX,
+DynamicFactor) have all four. AutoReg, ARDL and ETSModel have no
+``get_forecast``: use ``get_prediction`` with ``start`` and ``end`` after the
+sample. The Holt-Winters :class:`~statsmodels.tsa.holtwinters.ExponentialSmoothing`
+results have only ``forecast`` and ``predict``.
+
+Inside the sample, ``predict`` gives one step ahead predictions by default;
+``dynamic=`` of the state space models and of AutoReg and ARDL uses earlier
+predictions instead of observed values from a given date. The intervals are
+conditional on the estimated parameters: the uncertainty of the parameters is
+not included. A model with ``exog`` needs the future values of the regressors,
+passed as ``exog=``, to predict after the end of the sample.
+
+.. code-block:: python
+
+    import pandas as pd
+    import statsmodels.api as sm
+    from statsmodels.tsa.statespace.sarimax import SARIMAX
+
+    data = sm.datasets.macrodata.load_pandas().data
+    data.index = pd.period_range("1959Q1", "2009Q3", freq="Q")
+    res = SARIMAX(data["infl"], order=(2, 0, 0), trend="c").fit(disp=False)
+
+    # point forecasts
+    print(res.forecast(2))
+    # in-sample and out-of-sample point predictions
+    print(res.predict(start="2009Q2", end="2010Q1"))
+    # the same with standard errors and intervals
+    print(res.get_forecast(2).summary_frame(alpha=0.05))
+    print(res.get_prediction(start="2009Q2", end="2010Q1").summary_frame())
+
+
+.. _tsa-new-data:
+
+Using estimated parameters with new data
+""""""""""""""""""""""""""""""""""""""""
+
+Parameters that were estimated on one sample can be used to filter or forecast
+a longer or a different sample, without estimating them again. This is also
+the way to evaluate a model out of sample, or to update forecasts when new
+observations arrive.
+
+============================================= ==================================
+Model                                         Method
+============================================= ==================================
+ARIMA, SARIMAX, UnobservedComponents,         ``res.append``, ``res.extend``,
+VARMAX, DynamicFactor                         ``res.apply``
+AutoReg, ARDL                                 ``res.append``, ``res.apply``
+ETSModel                                      ``smooth`` of a new model
+ExponentialSmoothing (Holt-Winters)           a new model with known initial
+                                              states and fixed parameters
+VAR                                           ``res.forecast`` of the last
+                                              ``res.k_ar`` observations
+ThetaModel                                    not available
+MarkovRegression, MarkovAutoregression        ``smooth`` of a new model, for
+                                              in-sample results only
+============================================= ==================================
+
+``append`` returns results for the training sample followed by the new
+observations, ``extend`` for the new observations only, and ``apply`` for any
+other sample. See :ref:`statespace` for the details of the state space models.
+Out-of-sample forecasts of the Markov switching models are not implemented.
+
+.. code-block:: python
+
+    import numpy as np
+    import pandas as pd
+    import statsmodels.api as sm
+    from statsmodels.tsa.api import ARIMA, VAR, AutoReg, ExponentialSmoothing
+    from statsmodels.tsa.exponential_smoothing.ets import ETSModel
+
+    data = sm.datasets.macrodata.load_pandas().data
+    data.index = pd.period_range("1959Q1", "2009Q3", freq="Q")
+    infl = data["infl"]
+    train, new = infl[:"2004Q4"], infl["2005Q1":]
+
+    # ARIMA, SARIMAX, UnobservedComponents, VARMAX, DynamicFactor
+    res = ARIMA(train, order=(2, 0, 0)).fit()
+    updated = res.append(new)  # the new values follow the training sample
+    print(updated.forecast(2))
+    print(updated.predict(start="2005Q1", end="2005Q4"))  # one step ahead
+    other = res.apply(infl["1980Q1":"1989Q4"])  # any other sample
+    print(other.forecast(2))
+
+    # AutoReg and ARDL
+    ar = AutoReg(train, 2).fit()
+    print(ar.append(new).forecast(2))
+    print(ar.apply(infl["1980Q1":"1989Q4"]).forecast(2))
+
+    # ETSModel: use the estimated parameters in a model of the new data
+    ets = ETSModel(train, error="add").fit(disp=False, param_index="names")
+    ets_new = ETSModel(infl, error="add").smooth(ets.params, param_index="names")
+    print(ets_new.forecast(2))
+
+    # Holt-Winters: fix the parameters and the initial states
+    hw = ExponentialSmoothing(
+        train, trend="add", initialization_method="estimated"
+    ).fit()
+    par = hw.params
+    hw_new = ExponentialSmoothing(
+        infl,
+        trend="add",
+        initialization_method="known",
+        initial_level=par["initial_level"],
+        initial_trend=par["initial_trend"],
+    ).fit(
+        smoothing_level=par["smoothing_level"],
+        smoothing_trend=par["smoothing_trend"],
+        optimized=False,
+    )
+    print(hw_new.forecast(2))
+
+    # VAR: forecast from the last k_ar observations
+    growth = np.log(data[["realgdp", "realcons"]]).diff().dropna()
+    var = VAR(growth[:"2004Q4"]).fit(2)
+    latest = growth.to_numpy()[-var.k_ar :]
+    print(var.forecast(latest, steps=2))
+    point, lower, upper = var.forecast_interval(latest, steps=2)
+    print(lower)
+
+
+.. _tsa-seasonality:
+
+Modeling seasonality
+""""""""""""""""""""
+
+Which approach fits depends on the length of the period and on whether the
+seasonal pattern changes over time.
+
+- Short periods, such as 4, 7 or 12: seasonal terms in
+  :class:`~statsmodels.tsa.statespace.sarimax.SARIMAX` (``seasonal_order``),
+  seasonal exponential smoothing, or ``seasonal=True`` in AutoReg.
+- Long, non-integer or several periods, for example daily data with weekly and
+  yearly patterns: Fourier terms as regressors, built with
+  :class:`~statsmodels.tsa.deterministic.DeterministicProcess`, or the
+  ``freq_seasonal`` components of
+  :class:`~statsmodels.tsa.statespace.structural.UnobservedComponents`.
+  A seasonal SARIMA with a long period is impractical: the state vector grows
+  with the period (366 states for a period of 365).
+- Decomposition: :class:`~statsmodels.tsa.seasonal.STL`, or
+  :class:`~statsmodels.tsa.seasonal.MSTL` for several periods, and
+  :class:`~statsmodels.tsa.forecasting.stl.STLForecast` to forecast with a
+  non-seasonal model of the deseasonalized series.
+
+.. code-block:: python
+
+    import numpy as np
+    import pandas as pd
+    from statsmodels.tsa.arima.model import ARIMA
+    from statsmodels.tsa.deterministic import DeterministicProcess, Fourier
+    from statsmodels.tsa.seasonal import MSTL
+
+    rng = np.random.default_rng(0)
+    index = pd.date_range("2020-01-01", periods=1460, freq="D")
+    t = np.arange(1460)
+    y = pd.Series(
+        10
+        + 3 * np.sin(2 * np.pi * t / 7)
+        + 5 * np.sin(2 * np.pi * t / 365.25)
+        + rng.normal(size=1460),
+        index=index,
+    )
+
+    # Fourier terms for both periods, and ARMA errors
+    dp = DeterministicProcess(
+        index,
+        constant=True,
+        additional_terms=[Fourier(7, 2), Fourier(365.25, 2)],
+        drop=True,
+    )
+    res = ARIMA(y, exog=dp.in_sample(), order=(1, 0, 0), trend="n").fit()
+    print(res.forecast(3, exog=dp.out_of_sample(3)))
+
+    # decomposition into a trend and two seasonal components
+    print(MSTL(y, periods=(7, 365)).fit().seasonal.head())

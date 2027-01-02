@@ -1,0 +1,4 @@
+- The time series page explains which of ``forecast``, ``predict``,
+  ``get_forecast`` and ``get_prediction`` to use, how to apply estimated
+  parameters to new data, and how to model seasonality. :issue:`2788`,
+  :issue:`3687`, :pr:`12916`
