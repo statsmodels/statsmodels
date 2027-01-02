@@ -1282,7 +1282,8 @@ def _power_ztost(
     k_upp = mean_upp - np.sqrt(var_upp) * crit
     if discrete or dist == "binom":
         k_low = np.ceil(k_low * nobs + 0.5 * critval_continuity)
-        k_upp = np.trunc(k_upp * nobs - 0.5 * critval_continuity)
+        # floor, not trunc: a negative limit must stay below a count of 0
+        k_upp = np.floor(k_upp * nobs - 0.5 * critval_continuity)
         if dist == "norm":
             # need proportion
             k_low = (k_low) * 1.0 / nobs  # -1 to match PASS
@@ -2000,6 +2001,11 @@ def power_ztost_prop(
        different labels raised. A Series next to a DataFrame is paired with its columns,
        as NumPy pairs a 1-d array with the last axis. This used to raise or give nan for
        some of the arguments.
+
+    .. versionchanged:: 0.16.0
+
+       With ``low=0``, an empty rejection region could include a count of 0,
+       and the power was the probability of that count instead of zero.
 
     References
     ----------
