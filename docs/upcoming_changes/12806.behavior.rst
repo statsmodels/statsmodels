@@ -1,0 +1,5 @@
+- The standard errors of the average probabilities of an ``OrderedModel`` with
+  a probit or ``gumbel_r`` distribution are no longer NaN for the lowest and
+  the highest level. The standard errors of predictions of a logit
+  ``OrderedModel`` change for regressors with large values, where they were
+  wrong. :pr:`12806`

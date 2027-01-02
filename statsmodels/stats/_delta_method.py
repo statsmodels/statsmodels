@@ -65,6 +65,18 @@ class NonlinearDeltaCov:
         """
         First derivative, jacobian of func evaluated at params
 
+        If `deriv` was not provided, then the complex step derivative is used.
+        If `func` does not support complex values, or if the result has nan,
+        then finite differences are used.
+
+        .. versionchanged:: 0.16.0
+
+           Finite differences are used if the complex step derivative has nan,
+           so that for example the standard errors of the average
+           probabilities of an ordered probit are not nan. The steps of the
+           finite differences are reduced for parameters with very small
+           standard errors.
+
         Parameters
         ----------
         params : ndarray or None, optional
@@ -87,14 +99,34 @@ class NonlinearDeltaCov:
             return self._grad(params)
         else:
             # copied from discrete_margins
-            try:
-                from statsmodels.tools.numdiff import approx_fprime_cs
-                jac = approx_fprime_cs(params, self.fun, **kwds)
-            except TypeError:  # norm.cdf doesn't take complex values
-                from statsmodels.tools.numdiff import approx_fprime
-                jac = approx_fprime(params, self.fun, **kwds)
+            from statsmodels.tools.numdiff import (
+                EPS,
+                approx_fprime,
+                approx_fprime_cs,
+            )
 
-            return jac
+            shape = None
+            try:
+                jac = approx_fprime_cs(params, self.fun, **kwds)
+                # The cdf of scipy.stats distributions is nan for complex
+                # values at infinity, an average over it has a nan derivative
+                if not np.isnan(jac).any():
+                    return jac
+                shape = jac.shape
+            except TypeError:  # logistic.cdf doesn't take complex values
+                pass
+
+            # The default step, EPS**0.5 * max(abs(params), 0.1), is too large
+            # for a small parameter of a regressor with large values. The
+            # standard error of such a parameter is very small. A parameter
+            # that is fixed has a standard error of 0 or nan.
+            bse = np.sqrt(np.abs(np.diag(np.atleast_2d(self.cov_params))))
+            floor = np.where(bse > 0, np.minimum(1000 * bse, 0.1), 0.1)
+            step = EPS**0.5 * np.maximum(np.abs(params), floor)
+            kwds.setdefault("epsilon", step)
+            jac = approx_fprime(params, self.fun, **kwds)
+            # approx_fprime drops axes of length 1
+            return jac if shape is None else jac.reshape(shape)
 
     def cov(self):
         """Covariance matrix of the transformed random variable"""
