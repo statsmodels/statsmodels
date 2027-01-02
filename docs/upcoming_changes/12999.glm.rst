@@ -1,0 +1,4 @@
+- ``Logit`` with proportions as ``endog`` computes ``llf``, ``llnull`` and
+  ``resid_dev`` from the likelihood that ``fit`` maximizes. The methods that
+  use only the likelihood, such as ``nm``, returned different estimates.
+  :pr:`12999`
