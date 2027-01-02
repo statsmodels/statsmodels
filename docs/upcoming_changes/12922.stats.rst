@@ -1,0 +1,3 @@
+- ``nonequivalence_poisson_2indep`` returns a p-value of at most 1. It was
+  twice the smaller one-sided p-value, up to 2, if the estimated ratio is well
+  inside the interval. :pr:`12922`
