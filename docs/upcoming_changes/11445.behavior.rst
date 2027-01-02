@@ -1,5 +1,8 @@
-- The LM statistic of ``compare_lm_test`` for HAC results with a kernel
-  other than Bartlett changes. Nested models with large values, such as
-  Longley, return the test instead of raising "Restricted model is not
-  nested", and non-nested models with small values raise ``ValueError``.
-  :issue:`1787`, :pr:`11445`
+- ``compare_lm_test`` (and ``compare_lr_test`` with ``large_sample=True``)
+  uses the HAC kernel of the results instead of always the Bartlett kernel,
+  so that the LM statistic of HAC results with another kernel changes.
+  ``compare_lm_test`` checks that the models are nested with a scale-free
+  relative tolerance: nested models with large values, such as Longley,
+  return the test instead of raising "Restricted model is not nested", and
+  non-nested models with small values raise ``ValueError``. It accepts a
+  restricted model fit with pandas data. :issue:`1787`, :pr:`11445`

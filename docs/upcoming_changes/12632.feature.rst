@@ -1,3 +1,3 @@
-- ``summary`` and ``summary2`` of ``GLM`` results show the names of the offset
-  and of the exposure if the model has them, and so does ``summary2`` of
-  ``GEE`` results. :issue:`2002`, :pr:`12632`
+- ``summary`` and ``summary2`` of ``GLM`` and ``GEE`` results show the names
+  of the offset and of the exposure if the model has them. :issue:`2002`,
+  :pr:`12632`, :pr:`12712`
