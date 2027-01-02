@@ -216,6 +216,7 @@ class GLMGamResults(GLMResults):
         With frequency weights ``f``, it is that of the data with each
         observation repeated ``f`` times,
         ``(f * (resid_pearson / (1 - hat_matrix_diag / f))**2).sum() / f.sum()``.
+        Observations with a frequency weight of zero do not count.
 
         .. versionchanged:: 0.16.0
 
@@ -742,7 +743,8 @@ class GLMGamResults(GLMResults):
         # hat_matrix_diag is the leverage of all freq_weights copies of an
         # observation, leaving one out uses the leverage of one copy
         freq = self.model.freq_weights
-        leverage = self.hat_matrix_diag / freq
+        # an observation with zero weight has zero leverage and does not count
+        leverage = self.hat_matrix_diag / np.where(freq == 0, 1, freq)
         cv_ = (freq * (self.resid_pearson / (1.0 - leverage)) ** 2).sum()
         cv_ /= self.model.wnobs
         return cv_

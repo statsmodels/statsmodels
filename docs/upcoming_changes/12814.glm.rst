@@ -1,0 +1,6 @@
+- An observation with a zero in ``freq_weights`` or ``var_weights`` made the
+  observed Hessian of ``GLM`` nan. ``GLMGam`` then returned nan for ``edf``,
+  ``df_resid``, ``scale``, ``bse`` and ``cv``, and for ``GLM`` the ``bse`` of
+  ``newton`` and ``bfgs`` fits were nan and ``get_influence`` raised. With a
+  zero in ``freq_weights`` the results are now those of the data without the
+  observation. :pr:`12814`

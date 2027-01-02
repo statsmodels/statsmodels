@@ -2420,6 +2420,55 @@ def test_glmgam_missing_smooth_variable():
         GLMGam(endog, exog, smoother=smoother, alpha=1.0)
 
 
+@pytest.mark.parametrize("method", ["pirls", "newton"])
+@pytest.mark.parametrize(
+    "family",
+    [
+        Gaussian(),
+        Poisson(),
+        Gamma(Log()),
+    ],
+)
+def test_glmgam_zero_freq_weights(family, method):
+    # edf, df_resid and cv were nan with a zero in freq_weights
+    rng = np.random.default_rng(20261231)
+    nobs = 80
+    x = rng.uniform(size=nobs)
+    mean = np.exp(np.sin(2 * np.pi * x))
+    endog = rng.poisson(mean) + rng.uniform(0.5, 1.0, size=nobs)
+    if isinstance(family, Poisson):
+        endog = np.floor(endog)
+    weights = rng.integers(1, 4, size=nobs).astype(float)
+    weights[[3, 40, 67]] = 0
+    keep = weights > 0
+    bsplines = BSplines(x[:, None], df=[8], degree=[3])
+    exog = np.ones((nobs, 1))
+
+    def fit(rows):
+        # the same basis and penalty without the other observations
+        smoother = bsplines._take_rows(np.flatnonzero(rows))
+        mod = GLMGam(
+            endog[rows],
+            exog=exog[rows],
+            smoother=smoother,
+            alpha=0.1,
+            family=family,
+            freq_weights=weights[rows],
+            pen_weight=nobs,
+        )
+        return mod.fit(method=method, disp=False)
+
+    res = fit(np.ones(nobs, bool))
+    res_drop = fit(keep)
+    for name in ["params", "bse", "edf", "df_resid", "scale", "aic", "gcv", "cv"]:
+        # the tolerance of the optimizer
+        assert_allclose(
+            getattr(res, name), getattr(res_drop, name), rtol=1e-5, err_msg=name
+        )
+    assert_allclose(res.hat_matrix_diag[keep], res_drop.hat_matrix_diag, rtol=1e-5)
+    assert np.all(res.hat_matrix_diag[~keep] == 0)
+
+
 def test_scalar_results_are_python_floats():
     rng = np.random.default_rng(0)
     x = np.linspace(0, 1, 60)
