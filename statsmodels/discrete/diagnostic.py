@@ -298,6 +298,12 @@ class PoissonDiagnostic(CountDiagnostic):
 
         .. versionchanged:: 0.16.0
 
+           With `exog_infl`, the ``cov_type`` of the results does not change
+           the test, which uses the information matrix. The covariance of a
+           robust ``cov_type`` was used, which gave a wrong statistic.
+
+        .. versionchanged:: 0.16.0
+
            Complex ``exog_infl`` with a nonzero imaginary part is deprecated and gives a
            ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
            released.
