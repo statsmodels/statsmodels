@@ -156,6 +156,13 @@ def test_init_negative_horizons_raises():
         LocalProjections(rs.standard_normal((100, 2)), horizons=-1)
 
 
+@pytest.mark.parametrize("nw_lags", [-1, -5])
+def test_init_negative_nw_lags_raises(nw_lags):
+    y, _ = _make_var1(T=50)
+    with pytest.raises(ValueError, match="nw_lags must be non-negative"):
+        LocalProjections(y, nw_lags=nw_lags)
+
+
 def test_init_bad_trend_raises():
     rs = np.random.default_rng(238291)
     with pytest.raises(ValueError, match="trend"):

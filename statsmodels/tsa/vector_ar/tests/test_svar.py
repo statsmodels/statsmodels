@@ -5,6 +5,7 @@ Test SVAR estimation
 from statsmodels.compat.platform import PLATFORM_WIN
 
 from contextlib import nullcontext
+import functools
 import pickle
 import warnings
 
@@ -155,6 +156,15 @@ class TestSVAR:
         with pytest.warns(ConvergenceWarning, match="5 of 5 Monte Carlo") as record:
             self.res1.sirf_errband_mc(repl=5, steps=3, rng=rng, burn=10)
         assert len(record) == 1
+
+    @pytest.mark.parametrize("method", ["sirf_errband_mc", "err_band_sz1"])
+    def test_sirf_negative_burn_raises(self, method):
+        if method == "sirf_errband_mc":
+            call = self.res1.sirf_errband_mc
+        else:
+            call = functools.partial(self.res1.irf(3).err_band_sz1, svar=True)
+        with pytest.raises(ValueError, match="burn must be non-negative, got -5"):
+            call(repl=5, burn=-5)
 
     def test_sirf_errband_mc_reproducible_with_int_seed(self):
         # the ML fits of the replications may not converge, depending on the platform

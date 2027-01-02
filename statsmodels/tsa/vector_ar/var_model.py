@@ -2377,6 +2377,11 @@ class VARResults(VARProcess):
         burn : int, optional
             number of initial observations to discard for simulation. The
             default is 100.
+
+            .. versionchanged:: 0.16.0
+
+               A negative value raises a ValueError. Only the last -burn
+               simulated values were used.
         cum : bool, optional
             produce cumulative irf error bands. The default is False.
 
@@ -2430,6 +2435,11 @@ class VARResults(VARProcess):
         burn : int, optional
             number of initial observations to discard for simulation. The
             default is 100.
+
+            .. versionchanged:: 0.16.0
+
+               A negative value raises a ValueError. Only the last -burn
+               simulated values were used.
         cum : bool, optional
             produce cumulative irf error bands. The default is False.
 
@@ -2450,6 +2460,8 @@ class VARResults(VARProcess):
         intercept = self.intercept
         nobs = self.nobs
         nobs_original = nobs + k_ar
+        if burn < 0:
+            raise ValueError(f"burn must be non-negative, got {burn}")
 
         ma_coll = np.zeros((repl, steps + 1, neqs, neqs))
 

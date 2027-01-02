@@ -1259,6 +1259,14 @@ def test_irf_resim_replications_differ(rng):
     assert not np.allclose(sim[1], sim[2])
 
 
+@pytest.mark.parametrize("method", ["irf_resim", "irf_errband_mc", "err_band_sz1"])
+def test_irf_resim_negative_burn_raises(bivariate_var_result, method):
+    res = bivariate_var_result
+    obj = res.irf(3) if method == "err_band_sz1" else res
+    with pytest.raises(ValueError, match="burn must be non-negative, got -5"):
+        getattr(obj, method)(repl=3, burn=-5)
+
+
 def test_irf_resim_reproducible_with_int_seed():
     rs = np.random.RandomState(3489)
     y = rs.standard_normal((60, 2)).cumsum(axis=0)
