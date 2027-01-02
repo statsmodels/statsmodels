@@ -299,6 +299,23 @@ def test_score_test_separate_constrained(poisson_data):
     assert_allclose(st1.pvalue[1:3], st_joint.pvalue, rtol=1e-9)
 
 
+@pytest.mark.parametrize("from_fit", [False, True])
+@pytest.mark.parametrize("model", ["glm", "poisson"])
+def test_score_test_separate_robust_not_implemented(poisson_data, model, from_fit):
+    # the joint chisquare test was returned for hypothesis="separate"
+    endog, exog, exog_extra = poisson_data
+    fit_kwds = {"cov_type": "HC0"} if from_fit else {}
+    if model == "glm":
+        res = GLM(endog, exog, family=families.Poisson()).fit(**fit_kwds)
+    else:
+        res = Poisson(endog, exog).fit(disp=0, **fit_kwds)
+    kwds = {} if from_fit else {"cov_type": "HC0"}
+    with pytest.raises(NotImplementedError, match="separate"):
+        res.score_test(
+            exog_extra=exog_extra, hypothesis="separate", demean=False, **kwds
+        )
+
+
 def test_score_test_separate_in_span(poisson_data):
     # the score of a column in the span of exog has no variance
     endog, exog, exog_extra = poisson_data
