@@ -165,10 +165,16 @@ def var_acf(coefs, sig_u, nlags=None):
     p, k, _ = coefs.shape
     if nlags is None:
         nlags = p
+    if nlags < 0:
+        raise ValueError(f"nlags must be non-negative, got {nlags}")
 
     # p x k x k, ACF for lags 0, ..., p-1
     result = np.zeros((nlags + 1, k, k))
-    result[:p] = _var_acf(coefs, sig_u)
+    if p:
+        result[:p] = _var_acf(coefs, sig_u)[: nlags + 1]
+    else:
+        # white noise
+        result[0] = sig_u
 
     # yule-walker equations
     for h in range(p, nlags + 1):
@@ -1530,6 +1536,12 @@ class VARProcess:
         nlags : int, optional
             The number of lags to include in the autocovariance function. The
             default is the number of lags included in the model.
+
+            .. versionchanged:: 0.16.0
+
+               Values below k_ar - 1, such as 0 for a VAR(2), and processes
+               without lags are accepted, here and in `acorr`. They raised a
+               ValueError.
 
         Returns
         -------

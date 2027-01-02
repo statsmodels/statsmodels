@@ -1,0 +1,2 @@
+- ``acf`` and ``acorr`` of a VAR accept ``nlags`` below ``k_ar - 1`` and
+  processes without lags. :pr:`13179`
