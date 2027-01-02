@@ -95,6 +95,73 @@ for _alias_sub_list in _alias_list:
         multitest_alias[_alias] = _formal_name
 
 
+def _hommel_adjusted(pvals):
+    """Compute Hommel-adjusted p-values by pruning dominated partitions.
+
+    Returns the adjusted p-value array when candidate pruning succeeds, or
+    ``None`` to signal that the caller should fall back to the quadratic loop.
+    """
+    n = len(pvals)
+    q = pvals[::-1]
+    # An earlier column that wins at the largest m also wins at all smaller m.
+    # Each factor m * q[j] / (m - j) and crossover ratio r = q[b] / q[a] incurs
+    # only a few ULPs of IEEE-754 rounding, so a 64 * eps margin conservatively
+    # retains all near-ties for direct evaluation in stock arithmetic.
+    eps = 64 * np.finfo(float).eps
+    stop = n - np.searchsorted(pvals, np.finfo(float).tiny)
+    j = np.arange(stop)
+    f = q[:stop] * stop / (stop - j)
+    f_min = float(f.min())
+    j = j[f <= (1 + eps) * np.minimum.accumulate(f)]
+    # For a < b, m*q[b]/(m-b) beats m*q[a]/(m-a) once
+    # m >= b + (b-a)*r/(1-r), r=q[b]/q[a]. Enclose the crossover
+    # from both sides so an almost-tie is always evaluated directly.
+    for _ in range(32):
+        b = j[1:]
+        gap = np.diff(j)
+        r = q[b] / q[j[:-1]]
+        low, high = r - eps, r + eps
+        first = b + np.maximum(1, np.ceil(gap * low / (1 - low)))
+        last = b + np.floor(gap * high / np.maximum(1 - high, 1 / (stop + 1)))
+        lo = np.r_[1, np.minimum(first, stop + 1).astype(np.intp)]
+        hi = np.r_[np.minimum(last, stop).astype(np.intp), stop]
+        # A column whose interval only reaches m = stop loses to its left
+        # neighbor for all m < stop and cannot win at stop if it exceeds f_min.
+        keep = (hi >= lo) & ((lo < stop) | (f[j] <= (1 + eps) * f_min))
+        if keep.all():
+            break
+        j = j[keep]
+    else:
+        return None
+
+    lengths = hi - lo + 1
+    total = int(lengths.sum())
+    if total > 4 * stop:
+        return None
+    col = np.repeat(j, lengths)
+    m = np.arange(total) + np.repeat(hi + 1 - lengths.cumsum(), lengths)
+    c = np.full(n + 3, np.inf)
+    np.minimum.at(c, m, m * q[col] / (m - col))
+    # Tiny inputs can produce subnormal quotients. Preserve the original
+    # arithmetic there. A partition containing a zero has minimum zero.
+    positive = n - np.searchsorted(pvals, 0, side="right")
+    for k in range(stop + 1, positive + 1):
+        c[k] = np.min(k * pvals[-k:] / np.arange(1, k + 1.0))
+    c[positive + 1 :] = 0
+    # max_m min(m*p, c[m]) is unchanged by replacing c with its suffix
+    # maximum. The increasing and decreasing sequences then cross once.
+    np.maximum.accumulate(c[::-1], out=c[::-1])
+    m = np.arange(1, n + 1)
+    k = np.searchsorted(-(c[1 : n + 1] / m), -pvals, side="right")
+    left = np.minimum(k * pvals, c[k])
+    right = np.minimum((k + 1) * pvals, c[k + 1])
+    result = np.maximum(left, right)
+    # Certify both omitted tails even if the division rounded at a tie.
+    if (result < (k - 1) * pvals).any() or (result < c[k + 2]).any():
+        return None
+    return result
+
+
 @_returns_python_scalars
 def multipletests(
     pvals, alpha=0.05, method="hs", maxiter=1, is_sorted=False, returnsorted=False
@@ -199,8 +266,8 @@ def multipletests(
     efficient to presort the pvalues, and put the results back into the
     original order outside of the function.
 
-    Method='hommel' is very slow for large arrays, since it requires the
-    evaluation of n partitions, where n is the number of p-values.
+    Method='hommel' prunes dominated partition candidates for large
+    arrays. Its fallback evaluates all partitions in quadratic time.
 
     .. versionchanged:: 0.16.0
 
@@ -313,12 +380,25 @@ def multipletests(
         del pvals_corrected_raw
 
     elif method.lower() in ["ho", "hommel"]:
-        # we need a copy because we overwrite it in a loop
-        a = pvals.copy()
-        for m in range(ntests, 1, -1):
-            cim = np.min(m * pvals[-m:] / np.arange(1, m + 1.0))
-            a[-m:] = np.maximum(a[-m:], cim)
-            a[:-m] = np.maximum(a[:-m], np.minimum(m * pvals[:-m], cim))
+        a = None
+        # Below 256 the quadratic loop is already fast; above 2**30, intermediate
+        # index arrays (up to 4 * stop elements) could overflow 32-bit counters
+        # or allocate excessive memory.
+        if (
+            256 <= ntests <= 2**30
+            and type(pvals) is np.ndarray
+            and np.all(pvals[1:] >= pvals[:-1])
+            and not np.signbit(pvals).any()
+            and pvals[-1] >= np.finfo(float).tiny
+            and np.geterr()["under"] == "ignore"
+        ):
+            a = _hommel_adjusted(pvals)
+        if a is None:
+            a = pvals.copy()
+            for m in range(ntests, 1, -1):
+                cim = np.min(m * pvals[-m:] / np.arange(1, m + 1.0))
+                a[-m:] = np.maximum(a[-m:], cim)
+                a[:-m] = np.maximum(a[:-m], np.minimum(m * pvals[:-m], cim))
         pvals_corrected = a
         reject = a <= alphaf
 

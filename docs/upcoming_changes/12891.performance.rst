@@ -1,0 +1,3 @@
+- Sped up :func:`~statsmodels.stats.multitest.multipletests` with
+  ``method="hommel"`` for large arrays by pruning dominated candidate
+  partitions while retaining the quadratic fallback. :issue:`12711`, :pr:`12891`
