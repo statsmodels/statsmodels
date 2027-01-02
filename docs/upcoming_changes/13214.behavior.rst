@@ -1,0 +1,4 @@
+- ``VECMResults.test_granger_causality``, ``test_inst_causality`` and
+  ``select_order`` use ``exog_coint`` with a lag of one, as the VECM does, and
+  the causality tests start the ``"lo"`` trend at 1. Their results change for
+  models with ``exog_coint``, and for ``"lo"`` without a constant. :pr:`13214`

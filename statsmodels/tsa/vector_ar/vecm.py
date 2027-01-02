@@ -111,7 +111,12 @@ def select_order(
     deterministic terms as exogenous variables and the constant that ``VAR``
     adds by default. For ``"co"`` and ``"ci"`` the two constants are collinear,
     which is not reported as a ``SingularMatrixWarning``, as it is not for a
-    collinear ``exog`` or ``exog_coint``.
+    collinear ``exog`` or ``exog_coint``. As in :class:`VECM`, the terms of
+    `exog_coint` enter with a lag of one, :math:`D_{t-1}`.
+
+    .. versionchanged:: 0.16.0
+
+       `exog_coint` is lagged by one observation. It was used without a lag.
     """
     ic = defaultdict(list)
     deterministic = string_like(deterministic, "deterministic")
@@ -137,7 +142,7 @@ def select_order(
         if "lo" in deterministic or "li" in deterministic:
             exogs.append(1 + np.arange(len(data)).reshape(-1, 1))
         if exog_coint is not None:
-            exogs.append(exog_coint)
+            exogs.append(_lag_exog_coint(exog_coint))
         if seasons > 0:
             exogs.append(seasonal_dummies(seasons, len(data)).reshape(-1, seasons - 1))
         if exog is not None:
@@ -235,6 +240,16 @@ def _num_det_vars(det_string, seasons=0):
     return num
 
 
+def _lag_exog_coint(exog_coint):
+    """
+    The values of the terms inside the cointegration relation, D_{t-1}.
+
+    The first row belongs to the presample, which is not in the estimation
+    sample of the VAR in levels.
+    """
+    return np.concatenate((exog_coint[:1], exog_coint[:-1]))
+
+
 def _deterministic_to_exog(
     deterministic,
     seasons,
@@ -270,7 +285,7 @@ def _deterministic_to_exog(
         relation.
     exog_coint : ndarray (nobs_tot x #det_terms_coint), optional
         An ndarray representing deterministic terms inside the cointegration
-        relation.
+        relation. They are lagged by one observation.
 
     Returns
     -------
@@ -283,9 +298,12 @@ def _deterministic_to_exog(
     if "co" in deterministic or "ci" in deterministic:
         exogs.append(np.ones(nobs_tot))
     if exog_coint is not None:
-        exogs.append(exog_coint)
-    if "lo" in deterministic or "li" in deterministic:
+        exogs.append(_lag_exog_coint(exog_coint))
+    # the trend is t = 1, 2, ..., and t - 1 inside the cointegration relation
+    if "li" in deterministic:
         exogs.append(np.arange(nobs_tot))
+    elif "lo" in deterministic:
+        exogs.append(1 + np.arange(nobs_tot))
     if seasons > 0:
         exogs.append(
             seasonal_dummies(
@@ -2540,6 +2558,15 @@ class VECMResults:
         -------
         results : :class:`statsmodels.tsa.vector_ar.hypothesis_test_results.CausalityTestResults`
 
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The terms of `exog_coint` enter with a lag of one, as in the VECM,
+           and the linear trend of ``"lo"`` starts at 1. Before, `exog_coint`
+           was not lagged and the trend started at 0, which changed the
+           results for ``"lo"`` without a constant.
+
         References
         ----------
         .. [1] Lütkepohl, H. 2005. *New Introduction to Multiple Time Series Analysis*. Springer.
@@ -2707,6 +2734,13 @@ class VECMResults:
         accordance to pp. 104, 320-321 in [1]_) whereas `JMulTi` seems to be
         using a VAR(k_ar+1) model. Reducing the lag order by one in `JMulTi`
         leads to equal results in `statsmodels` and `JMulTi`.
+
+        .. versionchanged:: 0.16.0
+
+           The terms of `exog_coint` enter with a lag of one, as in the VECM,
+           and the linear trend of ``"lo"`` starts at 1. Before, `exog_coint`
+           was not lagged and the trend started at 0, which changed the
+           results for ``"lo"`` without a constant.
 
         References
         ----------
