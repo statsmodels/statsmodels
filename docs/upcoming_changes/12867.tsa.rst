@@ -1,0 +1,6 @@
+- ``irf``, ``fevd`` and ``orth_ma_rep`` of VAR results raise a
+  ``ValueError`` if the decomposition matrix (``var_decomp`` or ``P``) is
+  not finite or does not have one row and column for each equation. A bool
+  was used as a scalar, which gave wrong orthogonalized responses and an
+  ``AttributeError`` in ``plot_cum_effects``. Lists are now supported.
+  :issue:`9437`, :pr:`12867`

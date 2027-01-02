@@ -428,6 +428,14 @@ def var_loglike(resid, omega, nobs):
     return part1 + part2
 
 
+def _check_decomp(decomp, name, neqs):
+    # A scalar, for example a bool, would be multiplied with the MA matrices
+    decomp = array_like(decomp, name, ndim=2, shape=(neqs, neqs), optional=True)
+    if decomp is not None and not np.all(np.isfinite(decomp)):
+        raise ValueError(f"{name} must be finite")
+    return decomp
+
+
 def _reordered(self, order):
     # Create new arrays to hold rearranged results from .fit()
     endog = self.endog
@@ -501,14 +509,21 @@ def orth_ma_rep(results, maxn=10, P=None):
     results : VARResults or VECMResults
     maxn : int, optional
         Number of coefficient matrices to compute
-    P : ndarray (neqs x neqs), optional
+    P : array_like (neqs x neqs), optional
         Matrix such that Sigma_u = PP', defaults to the Cholesky decomposition.
+
+        .. versionchanged:: 0.16.0
+
+           A matrix that is not finite or does not have the shape
+           (neqs, neqs), and a scalar such as False, raise a
+           ValueError.
 
     Returns
     -------
     coefs : ndarray (maxn + 1 x neqs x neqs)
         The matrices for the horizons 0, 1, ..., maxn.
     """
+    P = _check_decomp(P, "P", results.neqs)
     if P is None:
         P = results._chol_sigma_u
 
@@ -1492,8 +1507,14 @@ class VARProcess:
         ----------
         maxn : int, optional
             Number of coefficient matrices to compute
-        P : ndarray (k x k), optional
+        P : array_like (k x k), optional
             Matrix such that Sigma_u = PP', defaults to Cholesky decomposition
+
+            .. versionchanged:: 0.16.0
+
+               A matrix that is not finite or does not have the shape
+               (neqs, neqs), and a scalar such as False, raise a
+               ValueError.
 
         Returns
         -------
@@ -2547,9 +2568,16 @@ class VARResults(VARProcess):
         Parameters
         ----------
         periods : int, optional
-        var_decomp : ndarray (k x k), lower triangular, optional
+        var_decomp : array_like (k x k), lower triangular, optional
             Must satisfy Omega = P P', where P is the passed matrix. Defaults
             to Cholesky decomposition of Omega
+
+            .. versionchanged:: 0.16.0
+
+               A matrix that is not finite or does not have the shape
+               (neqs, neqs), and a scalar such as False, raise a
+               ValueError.
+
         var_order : sequence, optional
             Alternate variable order for Cholesky decomposition. Not
             implemented: any value other than None raises
@@ -2565,6 +2593,7 @@ class VARResults(VARProcess):
         periods = int_like(periods, "periods")
         if periods < 0:
             raise ValueError(f"periods must be non-negative, got {periods}")
+        var_decomp = _check_decomp(var_decomp, "var_decomp", self.neqs)
         return IRAnalysis(self, P=var_decomp, periods=periods)
 
     def fevd(self, periods=10, var_decomp=None):
@@ -2575,9 +2604,15 @@ class VARResults(VARProcess):
         ----------
         periods : int, optional
             Number of periods to compute the FEVD for.
-        var_decomp : ndarray (k x k), lower triangular, optional
+        var_decomp : array_like (k x k), lower triangular, optional
             Must satisfy Omega = P P', where P is the passed matrix. Defaults
             to Cholesky decomposition of Omega.
+
+            .. versionchanged:: 0.16.0
+
+               A matrix that is not finite or does not have the shape
+               (neqs, neqs), and a scalar such as False, raise a
+               ValueError.
 
         Returns
         -------

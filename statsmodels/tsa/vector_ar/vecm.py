@@ -2297,9 +2297,15 @@ class VECMResults:
         ----------
         maxn : int, optional
             Number of coefficient matrices to compute
-        P : ndarray (neqs x neqs), optional
+        P : array_like (neqs x neqs), optional
             Matrix such that :math:`\\Sigma_u = PP'`. Defaults to Cholesky
             decomposition.
+
+            .. versionchanged:: 0.16.0
+
+               A matrix that is not finite or does not have the shape
+               (neqs, neqs), and a scalar such as False, raise a
+               ValueError.
 
         Returns
         -------
