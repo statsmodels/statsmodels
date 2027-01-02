@@ -1,0 +1,3 @@
+- ``Mediation`` with formula models uses positions of the exposure and
+  mediator, and raises if a variable is not a column of the data, for example
+  ``C(x)[T.1]`` or a misspelled moderator. The effects were zero. :pr:`13073`
