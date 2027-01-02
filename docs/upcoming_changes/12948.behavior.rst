@@ -1,0 +1,3 @@
+- ``proportions_ztest`` and ``proportions_ztost`` use a single ``count`` for
+  each of two samples. It was counted once in the pooled proportion, so that
+  the statistic and p-value were wrong. :pr:`12948`

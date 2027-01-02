@@ -1377,6 +1377,25 @@ def test_proportions_ztest_two_sample_pooled():
     assert_allclose(stat, expected, rtol=1e-12)
 
 
+@pytest.mark.parametrize("count", [5, [5], np.array(5)], ids=["int", "list", "0d"])
+@pytest.mark.parametrize("value", [None, 0])
+def test_proportions_ztest_single_count(count, value):
+    # a single count was only added once to the pooled proportion
+    res = smprop.proportions_ztest(count, [10, 12], value=value)
+    # R 4.6.2
+    # > prop.test(c(5, 5), c(10, 12), correct = FALSE)[c("statistic", "p.value")]
+    # X-squared = 0.1527777777777775, p-value = 0.695894823170777
+    assert_allclose(res, (np.sqrt(0.1527777777777775), 0.695894823170777), rtol=1e-13)
+
+
+def test_proportions_ztost_single_count_zero_margin():
+    # with a margin of 0, the one-sided test uses the pooled proportion
+    res = smprop.proportions_ztost(5, [10, 12], -0.2, 0)
+    expected = smprop.proportions_ztost([5, 5], [10, 12], -0.2, 0)
+    assert_allclose(res[0], expected[0], rtol=1e-13)
+    assert_allclose(res[2], expected[2], rtol=1e-13)
+
+
 def test_proportions_ztest_nonzero_value_size():
     # exact size of the 5% test at p1 = 0.5 and p2 = 0.1; it was 0.17
     x = np.arange(51)[:, None]
