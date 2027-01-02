@@ -7,8 +7,8 @@ The dependence functions are checked against
 - reference values of the R package copula (``A`` and ``dAdu``, ``pCopula``
   and ``dCopula`` of the Gumbel, Galambos, Husler-Reiss, t-EV and Tawn
   copulas), see the comments at ``R_CASES``,
-- closed forms for special cases and independent computations of the
-  bilogistic function,
+- reference values of the R package evd for the bilogistic function,
+- closed forms for special cases,
 - finite difference derivatives of the dependence function.
 
 The extreme value copula ``C(u, v) = exp(log(uv) A(log(u) / log(uv)))`` is
@@ -20,7 +20,6 @@ import numpy as np
 from numpy.testing import assert_allclose
 import pandas as pd
 import pytest
-from scipy.optimize import brentq
 
 import statsmodels.distributions.copula.depfunc_ev as dep
 from statsmodels.distributions.copula.extreme_value import (
@@ -344,7 +343,6 @@ R_IDS = [c[0] for c in R_CASES]
 NO_DERIV = (dep.TEV,)
 
 # (dependence function, args), parameters inside the restrictions
-# bilogistic: not vectorized
 ev_cases = [
     pytest.param(dep.transform_tawn, (0.5, 0.75, 0.25), id="alog-asym"),
     pytest.param(dep.transform_tawn, (0.3, 0.9, 0.7), id="alog-asym2"),
@@ -359,8 +357,6 @@ ev_cases = [
     pytest.param(dep.transform_hr, (2.0,), id="hr-2"),
     pytest.param(dep.transform_tev, (0.8, 4), id="tev-0.8-4"),
     pytest.param(dep.transform_tev, (0.3, 1.5), id="tev-0.3-1.5"),
-]
-bilogistic_cases = [
     pytest.param(dep.transform_bilogistic, (0.5, 0.5), id="bilogistic-0.5"),
     pytest.param(dep.transform_bilogistic, (0.3, 0.7), id="bilogistic-0.3-0.7"),
     pytest.param(dep.transform_bilogistic, (-1.0, -1.0), id="bilogistic-neg"),
@@ -400,21 +396,6 @@ class TestDependenceFunctions:
         assert np.all(np.diff(tr(np.linspace(0.05, 0.95, 19), *args), 2) >= -1e-12)
 
     @pytest.mark.parametrize(
-        "tr, args", [c.values for c in bilogistic_cases if c.id != "bilogistic-0.3-0.7"]
-    )
-    def test_pickands_properties_bilogistic(self, tr, args):
-        # not vectorized, interior of [0, 1]: the numerical integration is not
-        # accurate close to the boundary and warns for some arguments, for
-        # example for (0.3, 0.7) at t = 0.15, see
-        # wip-distributions-bilogistic-quad
-        grid = np.linspace(0.05, 0.95, 19)
-        a = np.array([tr(t, *args) for t in grid])
-        # tolerance is the accuracy of the numerical integration
-        assert np.all(a >= np.maximum(grid, 1 - grid) - 1e-9)
-        assert np.all(a <= 1 + 1e-9)
-        assert np.all(np.diff(a, 2) >= -1e-9)
-
-    @pytest.mark.parametrize(
         "tr, args",
         [
             (dep.transform_tawn, (1.0, 1.0, 0.5)),
@@ -430,10 +411,7 @@ class TestDependenceFunctions:
     def test_symmetric(self, tr, args):
         # A(t) = A(1 - t) for the symmetric special cases
         t = np.linspace(0.05, 0.95, 19)
-        if tr is dep.transform_bilogistic:
-            a = np.array([tr(ti, *args) for ti in t])
-        else:
-            a = tr(t, *args)
+        a = tr(t, *args)
         assert_allclose(a, a[::-1], rtol=1e-8)
 
     @pytest.mark.parametrize("tr, args", [c.values for c in ev_cases])
@@ -541,30 +519,114 @@ class TestDependenceFunctions:
         )
 
 
-def bilogistic_root(t, beta, delta):
-    """Bilogistic dependence function by root finding
+# Reference values from R 4.3.3, package evd 2.3-6.1
+# library(evd)
+# w <- c(0.1, 0.25, 0.5, 0.75, 0.9)
+# u <- cbind(c(0.3, 0.5, 0.8, 0.6), c(0.6, 0.9, 0.2, 0.7))
+# q <- -log(-log(u))   # standard Gumbel margins
+# g <- function(x) exp(-x - exp(-x))
+# abvevd(w, alpha=alpha, beta=beta, model=model)
+# pbvevd(q, alpha=alpha, beta=beta, model=model)
+# dbvevd(q, alpha=alpha, beta=beta, model=model) / (g(q[, 1]) * g(q[, 2]))
+# alpha and beta of evd are abs(delta) and abs(beta) here, the model is
+# "bilog" for positive and "negbilog" for negative parameters.
+# (args, A, cdf, pdf)
+EVD_BILOGISTIC = [
+    (
+        (0.5, 0.9),
+        [
+            0.9589354651124840,
+            0.9163074450332633,
+            0.8745817006325953,
+            0.8780741709743700,
+            0.9248648319443951,
+        ],
+        [
+            0.2240580125834816,
+            0.4835652144397581,
+            0.1747832401343981,
+            0.4704523143955329,
+        ],
+        [
+            1.094999871619034,
+            1.048784148487764,
+            0.775976303227057,
+            1.110147804025407,
+        ],
+    ),
+    (
+        (0.3, 0.7),
+        [
+            0.9189701981340510,
+            0.8257036922917169,
+            0.7387617879366681,
+            0.7828033496349875,
+            0.9012743388769133,
+        ],
+        [
+            0.2717187351448259,
+            0.4986290452649928,
+            0.1909072436269122,
+            0.5286124225293541,
+        ],
+        [
+            1.2591440723620522,
+            0.3885167498793256,
+            0.4444569729689501,
+            1.5621946014353600,
+        ],
+    ),
+    (
+        (-0.5, -2.0),
+        [
+            0.9043317452984204,
+            0.8050260162812976,
+            0.7664229216767794,
+            0.8370269533376967,
+            0.9215303302954370,
+        ],
+        [
+            0.2465057914473825,
+            0.4871103871307590,
+            0.1971898729107978,
+            0.5078598334101584,
+        ],
+        [
+            0.9189218739428389,
+            0.6195105651324582,
+            0.3999065431763796,
+            1.1844753149666940,
+        ],
+    ),
+]
 
-    The two terms of the integrand cross once, at w*, and the integral
-    over each side has a closed form.
-    """
 
-    def term_diff(w):
-        return (1 - beta) * (1 - t) * w**-beta - (1 - delta) * t * (1 - w) ** -delta
-
-    ws = brentq(term_diff, 1e-300, 1 - 1e-16, xtol=1e-300, rtol=1e-15)
-    if beta > 0:
-        # w**-beta decreasing, (1 - w)**-delta increasing:
-        # first term is larger for w < ws
-        return (1 - t) * ws ** (1 - beta) + t * (1 - ws) ** (1 - delta)
-    return t * (1 - (1 - ws) ** (1 - delta)) + (1 - t) * (1 - ws ** (1 - beta))
+@pytest.mark.parametrize("args, a_ref, cdf_ref, pdf_ref", EVD_BILOGISTIC)
+def test_bilogistic_evd(args, a_ref, cdf_ref, pdf_ref):
+    assert_allclose(dep.transform_bilogistic(W, *args), a_ref, rtol=1e-13)
+    cop = ExtremeValueCopula(dep.transform_bilogistic)
+    assert_allclose(cop.cdf(U, args), cdf_ref, rtol=1e-13)
+    assert_allclose(copula_bv_ev(U.T, dep.transform_bilogistic, args), cdf_ref)
+    # the density of evd is less accurate, about 8 digits
+    assert_allclose(cop.pdf(U, args), pdf_ref, rtol=1e-7)
+    assert_allclose(cop.logpdf(U, args), np.log(pdf_ref), rtol=1e-7, atol=1e-7)
 
 
-@pytest.mark.parametrize("tr, args", [c.values for c in bilogistic_cases])
-@pytest.mark.parametrize("t", [0.3, 0.5, 0.7])
-def test_bilogistic(tr, args, t):
-    # independent computation of the integral by root finding. The tolerance
-    # is the accuracy of the numerical integration
-    assert_allclose(tr(t, *args), bilogistic_root(t, *args), rtol=1e-7)
+@pytest.mark.parametrize(
+    "args", [(0.3, 0.7), (0.01, 0.99), (0.999, 0.999), (-0.01, -50.0), (-20.0, -0.01)]
+)
+def test_bilogistic_limits(args):
+    # A is 1 and its slope is -1 and 1 at t = 0 and t = 1
+    t = np.array([0.0, 1.0])
+    tr = dep.transform_bilogistic
+    assert_allclose(tr(t, *args), 1, rtol=1e-14)
+    assert_allclose(tr.deriv(t, *args), [-1, 1], rtol=1e-14)
+    # bounds and symmetry A(t; beta, delta) = A(1 - t; delta, beta)
+    t = np.array([1e-10, 1e-3, 0.2, 0.5, 0.875, 1 - 1e-3])
+    a = tr(t, *args)
+    assert np.all(a >= np.maximum(t, 1 - t) - 1e-15)
+    assert np.all(a <= 1)
+    assert_allclose(tr(1 - t, *args[::-1]), a, rtol=1e-13)
 
 
 class TestExtremeValueCopula:
@@ -707,21 +769,6 @@ class TestExtremeValueCopula:
             cop.fit_corr_param(U)
         with pytest.raises(NotImplementedError):
             cop.rvs(10)
-
-    def test_bilogistic_cdf(self):
-        # not vectorized, scalar arguments: cdf from the independent root
-        # finding computation of the dependence function
-        beta, delta = 0.5, 0.5
-        cop = ExtremeValueCopula(dep.transform_bilogistic)
-        for u, v in [(0.5, 0.7), (0.3, 0.4)]:
-            t = np.log(u) / np.log(u * v)
-            expected = np.exp(np.log(u * v) * bilogistic_root(t, beta, delta))
-            assert_allclose(cop.cdf([u, v], (beta, delta)), expected, rtol=1e-7)
-            assert_allclose(
-                copula_bv_ev((u, v), dep.transform_bilogistic, (beta, delta)),
-                expected,
-                rtol=1e-7,
-            )
 
 
 @pytest.mark.parametrize("box", [np.array, pd.Series, list])

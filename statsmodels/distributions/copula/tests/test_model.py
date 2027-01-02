@@ -185,6 +185,18 @@ class TestEVAsymMixed(CheckEVfit):
         )
 
 
+class TestEVAsymBiLogistic(CheckEVfit):
+
+    @classmethod
+    def setup_class(cls):
+        cls.copula = ExtremeValueCopula(transform=dep.AsymBiLogistic())
+        cls.cop_args = (0.8, 0.85)
+        cls.k_copparams = 2
+        cls.copula_fixed = ExtremeValueCopula(
+            transform=dep.AsymBiLogistic(), args=cls.cop_args
+        )
+
+
 class TestFrank(CheckEVfit):
 
     @classmethod

@@ -57,7 +57,7 @@ RESULTS_R = json.loads(
 
 ev_list = [
     # bilogistic: reference value from an independent computation of the
-    # dependence function by root finding, see test_bilogistic_quad
+    # dependence function by root finding
     [trev.transform_bilogistic, 0.5, 0.9, (0.25, 0.05), 0.4999772416110633],
     [trev.transform_tawn, 0.5, 0.9, (0.5, 0.5, 0.5), 0.4724570876035117],
     # note evd has asymmetry reversed, interchange variables
@@ -460,29 +460,30 @@ def test_ev_dep(case):
 )
 @pytest.mark.parametrize("t", [0.01, 0.1, 0.15, 0.5, 0.9, 0.99])
 def test_bilogistic_quad(args, t):
-    # The integrand of the bilogistic dependence function is the maximum of
-    # two terms that cross once. Compare with the integral computed from
-    # the root w* of the crossing, where each side has a closed form.
-    # The result must not warn: the test fails on IntegrationWarning
+    # The dependence function is the integral of the maximum of two terms that
+    # cross at most once. Compare the closed form with numerical integration
+    # on each side of the crossing, where the integrand has a kink.
+    from itertools import pairwise
+
+    from scipy.integrate import quad
     from scipy.optimize import brentq
 
     beta, delta = args
 
-    def diff(w):
-        return (1 - beta) * (1 - t) * w**-beta - (1 - delta) * t * (1 - w) ** -delta
+    def term1(w):
+        return (1 - beta) * (1 - t) * w**-beta
 
-    # no crossing if a term is larger everywhere
+    def term2(w):
+        return (1 - delta) * t * (1 - w) ** -delta
+
     lo, hi = 1e-300, 1 - 1e-16
-    if diff(lo) * diff(hi) > 0:
-        expected = (1 - t) if diff(lo) > 0 else t
-    else:
-        ws = brentq(diff, lo, hi, xtol=1e-300, rtol=1e-15, maxiter=1000)
-        if beta > 0:
-            expected = (1 - t) * ws ** (1 - beta) + t * (1 - ws) ** (1 - delta)
-        else:
-            expected = t * (1 - (1 - ws) ** (1 - delta)) + (1 - t) * (
-                1 - ws ** (1 - beta)
-            )
+    limits = [0, 1]
+    if (term1(lo) - term2(lo)) * (term1(hi) - term2(hi)) < 0:
+        limits.insert(1, brentq(lambda w: term1(w) - term2(w), lo, hi, xtol=1e-14))
+    expected = sum(
+        quad(lambda w: max(term1(w), term2(w)), low, upp)[0]
+        for low, upp in pairwise(limits)
+    )
     # tolerance of the quadrature for an integrand that is singular at the
     # boundary
     assert_allclose(trev.transform_bilogistic(t, *args), expected, rtol=1e-8)
@@ -538,11 +539,9 @@ def test_ev_copula_distr(case):
     assert cdfd.shape == ()
 
     # check vector values for u
-    # bilogistic is not vectorized, uses integrate.quad
-    if ev_tr != trev.transform_bilogistic:
-        cdfd = cev.cdf(np.array(u) * np.ones((3, 1)), cop_args=args)
-        assert_allclose(cdfd, res1, rtol=1e-13)
-        assert cdfd.shape == (3,)
+    cdfd = cev.cdf(np.array(u) * np.ones((3, 1)), cop_args=args)
+    assert_allclose(cdfd, res1, rtol=1e-13)
+    assert cdfd.shape == (3,)
 
 
 @pytest.mark.parametrize("theta", [-2.0, -0.5, 0.5, 2.0, 8.0])
