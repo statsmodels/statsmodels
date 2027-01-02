@@ -1,0 +1,3 @@
+- ``PoissonGMLE``, ``PoissonOffsetGMLE`` and ``PoissonZiGMLE`` raise a
+  ``ValueError`` for negative values in ``endog``. ``fit`` returned the start
+  parameters. :pr:`13176`

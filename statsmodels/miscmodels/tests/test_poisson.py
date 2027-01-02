@@ -318,6 +318,23 @@ def test_poisson_zi_gmle_fit():
     assert res.df_resid == nobs - 4
 
 
+@pytest.mark.parametrize(
+    "model_class", [PoissonGMLE, PoissonOffsetGMLE, PoissonZiGMLE]
+)
+def test_gmle_negative_endog_raises(model_class):
+    # a missing value code such as -1 is not a count, the log-likelihood was
+    # infinite and fit returned the start parameters
+    rng = np.random.default_rng(83202)
+    exog = np.column_stack((np.ones(50), rng.standard_normal(50)))
+    endog = rng.poisson(2, size=50)
+    endog[:3] = -1
+    with pytest.raises(ValueError, match="endog must be counts"):
+        model_class(endog, exog)
+    # zero is a count
+    endog[:3] = 0
+    model_class(endog, exog)
+
+
 def test_maxabs_maxabsrel():
     arr1 = np.array([1.0, 2.0, 4.0])
     arr2 = np.array([1.5, 1.2, 5.0])

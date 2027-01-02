@@ -139,7 +139,19 @@ class PoissonGMLEResults(GenericLikelihoodModelResults):
         return self.model.predict_distribution(exog, params=self.params)
 
 
-class PoissonGMLE(GenericLikelihoodModel):
+class _GMLECountModel(GenericLikelihoodModel):
+    """
+    Base class of the generic maximum likelihood count models
+    """
+
+    def initialize(self):
+        # complex endog is deprecated and only warns until 0.18
+        if np.isrealobj(self.endog) and np.any(self.endog < 0):
+            raise ValueError("endog must be counts, it has negative values")
+        super().initialize()
+
+
+class PoissonGMLE(_GMLECountModel):
     """
     Maximum Likelihood Estimation of Poisson Model
 
@@ -155,6 +167,11 @@ class PoissonGMLE(GenericLikelihoodModel):
     ----------
     endog : array_like
         1-d endogenous response variable. The dependent variable.
+
+        .. versionchanged:: 0.16.0
+
+           Negative values raise a ValueError. The log-likelihood was
+           infinite and ``fit`` returned the start parameters.
     exog : array_like, optional
         A nobs x k array where `nobs` is the number of observations and
         `k` is the number of regressors. An intercept is not included by
@@ -274,7 +291,7 @@ class PoissonGMLE(GenericLikelihoodModel):
         return stats.poisson(mu, loc=0)
 
 
-class PoissonOffsetGMLE(GenericLikelihoodModel):
+class PoissonOffsetGMLE(_GMLECountModel):
     """
     Maximum Likelihood Estimation of Poisson Model
 
@@ -290,6 +307,11 @@ class PoissonOffsetGMLE(GenericLikelihoodModel):
     ----------
     endog : array_like
         1-d endogenous response variable. The dependent variable.
+
+        .. versionchanged:: 0.16.0
+
+           Negative values raise a ValueError. The log-likelihood was
+           infinite and ``fit`` returned the start parameters.
     exog : array_like, optional
         A nobs x k array where `nobs` is the number of observations and
         `k` is the number of regressors.
@@ -348,7 +370,7 @@ class PoissonOffsetGMLE(GenericLikelihoodModel):
         return nloglik
 
 
-class PoissonZiGMLE(GenericLikelihoodModel):
+class PoissonZiGMLE(_GMLECountModel):
     """
     Maximum Likelihood Estimation of Poisson Model
 
@@ -366,6 +388,11 @@ class PoissonZiGMLE(GenericLikelihoodModel):
     ----------
     endog : array_like
         1-d endogenous response variable. The dependent variable.
+
+        .. versionchanged:: 0.16.0
+
+           Negative values raise a ValueError. The log-likelihood was
+           infinite and ``fit`` returned the start parameters.
     exog : array_like, optional
         A nobs x k array where `nobs` is the number of observations and
         `k` is the number of regressors. If None, a column of ones is
