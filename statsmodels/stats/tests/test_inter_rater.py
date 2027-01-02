@@ -927,6 +927,33 @@ def test_cohens_kappa_toeplitz_equal_first_and_last_weights():
 
 
 @pytest.mark.parametrize(
+    "weights, wt",
+    [
+        (np.eye(3), None),  # unweighted agreement weights
+        # Cicchetti-Allison agreement weights
+        (1 - np.abs(np.subtract.outer(np.arange(3), np.arange(3))) / 2, None),
+        ([[0, 1, 1], [1, 0.5, 1], [1, 1, 0]], None),
+        ([1, 2, 3], "toeplitz"),
+    ],
+    ids=["identity", "agreement", "one-diagonal-entry", "toeplitz"],
+)
+def test_cohens_kappa_rejects_nonzero_diagonal(weights, wt):
+    # agreement weights were used as disagreement weights, which gave a
+    # negative kappa for raters that mostly agree
+    table = [[10, 2, 1], [3, 12, 2], [1, 2, 9]]
+    with pytest.raises(ValueError, match="must be zero on the diagonal"):
+        cohens_kappa(table, weights=weights, wt=wt)
+
+
+def test_cohens_kappa_diagonal_rounding():
+    # a diagonal that is zero up to rounding is accepted
+    table = [[10, 2, 1], [3, 12, 2], [1, 2, 9]]
+    weights = 1 - np.eye(3)
+    res = cohens_kappa(table, weights=weights + 1e-16 * np.eye(3))
+    assert_allclose(res.kappa, cohens_kappa(table).kappa, rtol=1e-13)
+
+
+@pytest.mark.parametrize(
     "weights",
     [np.ones((2, 2)), np.ones((3, 4)), np.ones((3, 3, 1)), 1.0],
     ids=["2x2", "3x4", "3x3x1", "scalar"],

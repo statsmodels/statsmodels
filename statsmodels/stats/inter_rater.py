@@ -902,6 +902,12 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
 
         .. versionchanged:: 0.16.0
 
+           Weights that are not zero on the diagonal, such as agreement
+           weights or `wt` "toeplitz" with a first weight that is not zero,
+           raise a ValueError. They gave a wrong kappa.
+
+        .. versionchanged:: 0.16.0
+
            One dimensional weights of another length raise a ValueError.
            Weights of length 1 were broadcast and gave nan, or a kappa of
            zero up to rounding with ``wt="toeplitz"``. Linear and quadratic
@@ -947,8 +953,7 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
     ``weights`` of its results use disagreement weights, as in Wikipedia: the
     weight is 0 if the raters agree. The SAS manual uses agreement weights,
     where the weight is 1 if the raters agree. For a matrix ``W`` of agreement
-    weights use ``weights=1 - W``. Passing ``W`` itself gives a different,
-    wrong, kappa.
+    weights use ``weights=1 - W``. Passing ``W`` itself raises a ValueError.
 
     Weights for 'linear' and 'quadratic' are interpreted as scores for the
     categories, the weights in the computation are based on the pairwise
@@ -1171,6 +1176,13 @@ def cohens_kappa(table, weights=None, return_results=True, wt=None):
                     f"have the shape of table, {table.shape}, but they have "
                     f"shape {weights.shape}"
                 )
+        # disagreement weights, agreement needs weight zero
+        if np.abs(np.diagonal(weights)).max() > 1e-10 * np.abs(weights).max():
+            raise ValueError(
+                "weights are disagreement weights and must be zero on the "
+                "diagonal, which is the first weight with wt='toeplitz'. For "
+                "a matrix W of agreement weights use 1 - W."
+            )
         # this is formula from Wikipedia
         if one_category:
             kappa = one_category_value

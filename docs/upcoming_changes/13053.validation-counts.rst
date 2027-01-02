@@ -1,0 +1,2 @@
+- ``cohens_kappa`` raises a ValueError for weights that are not zero on the
+  diagonal, such as agreement weights. They gave a wrong kappa. :pr:`13053`
