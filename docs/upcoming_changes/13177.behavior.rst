@@ -1,0 +1,2 @@
+- ``OrderedModel.from_formula`` uses ``subset`` and ``drop_cols``. Both were
+  ignored, and the model was fit to all rows and columns. :pr:`13177`
