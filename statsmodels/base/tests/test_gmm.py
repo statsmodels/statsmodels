@@ -528,6 +528,27 @@ def test_calc_weightmatrix_flatkernel_maxlag():
         mod.calc_weightmatrix(moms, weights_method="flatkernel")
 
 
+@pytest.mark.parametrize("key", ["centred", "Centered", "weights_func"])
+@pytest.mark.parametrize("method", ["cov", "hac"])
+def test_wargs_unknown_key(method, key):
+    # the key was ignored without a warning
+    mod = IVGMM(endog, exog, instrument)
+    kwds = {"weights_method": method, "optim_args": {"disp": 0}}
+    expected = mod.fit(wargs={"maxlag": 2}, **kwds).params
+    with pytest.warns(FutureWarning, match=f"'{key}' is not a key") as record:
+        res = mod.fit(wargs={"maxlag": 2, key: False}, **kwds)
+    assert record[0].filename == __file__
+    assert_allclose(res.params, expected, rtol=1e-12)
+
+
+def test_calc_weightmatrix_flatkernel_negative_maxlag():
+    # it gave the weight matrix of maxlag=0
+    mod = IVGMM(endog, exog, instrument)
+    moms = mod.momcond(_params_2sls_griliches())
+    with pytest.raises(ValueError, match="maxlag must be non-negative"):
+        mod.calc_weightmatrix(moms, "flatkernel", wargs={"maxlag": -1})
+
+
 @pytest.mark.parametrize("centered", [True, False])
 def test_gradient_momcond(centered):
     # moment conditions Z * (y - X b), the derivative of their mean is

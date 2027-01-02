@@ -665,6 +665,16 @@ def test_ps_bounds_invalid(bounds):
         TreatmentEffect(mod, tind, results_select=res_probit, ps_bounds=bounds)
 
 
+def test_unknown_keyword_deprecated():
+    # a misspelt ps_bounds was ignored without a warning
+    mod = OLS.from_formula("bweight ~ mage", dta_cat)
+    tind = np.asarray(dta_cat["mbsmoke_"])
+    with pytest.warns(FutureWarning, match="'ps_bound'") as record:
+        teff = TreatmentEffect(mod, tind, res_probit, ps_bound=(0.1, 0.9))
+    assert record[0].filename == __file__
+    assert_allclose(teff.ps_bounds, [0.001, 0.999])
+
+
 @pytest.mark.parametrize("bounds", [(0.1,), (0.1, 0.5, 0.9), 0.5])
 def test_ps_bounds_shape(bounds):
     formula_outcome = "bweight ~ prenatal1_ + mmarried_ + mage + fbaby_"

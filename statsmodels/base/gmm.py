@@ -842,6 +842,17 @@ class GMM(Model):
            and its transpose. Before, the transpose was missing, and the
            weight matrix was not symmetric.
 
+        .. versionchanged:: 0.16.0
+
+           A negative ``maxlag`` of "flatkernel" raises a ValueError. It gave
+           the weight matrix of ``maxlag=0``.
+
+        .. deprecated:: 0.16.0
+
+           A key in ``wargs`` that no ``weights_method`` uses, for example a
+           misspelt one, has no effect and gives a ``FutureWarning``. It will
+           raise a ``TypeError`` after statsmodels 0.18 is released.
+
         References
         ----------
         Greene
@@ -849,6 +860,16 @@ class GMM(Model):
 
         """
         nobs, k_moms = moms.shape
+        for key in wargs:
+            if key not in ("centered", "ddof", "maxlag", "kernel"):
+                warnings.warn(
+                    f"{key!r} is not a key of wargs and has no effect. The keys "
+                    "are 'centered', 'ddof', 'maxlag' and 'kernel'. Other keys "
+                    "are deprecated and will raise a TypeError after "
+                    "statsmodels 0.18 is released.",
+                    FutureWarning,
+                    stacklevel=_stacklevel_outside_statsmodels(),
+                )
         centered = not ("centered" in wargs and not wargs["centered"])
         if not centered:
             # caller does not want centered moment conditions
@@ -881,6 +902,8 @@ class GMM(Model):
                 raise ValueError("flatkernel requires maxlag")
 
             maxlag = wargs["maxlag"]
+            if maxlag < 0:
+                raise ValueError("maxlag must be non-negative")
             h = np.ones(maxlag + 1)
             w = np.dot(moms_.T, moms_) / nobs
             for i in range(1, maxlag + 1):

@@ -644,6 +644,13 @@ class TreatmentEffect:
     **kwds
         Currently not used.
 
+        .. deprecated:: 0.16.0
+
+           A keyword that is not an argument of ``TreatmentEffect``, for
+           example a misspelt ``ps_bounds``, has no effect and gives a
+           ``FutureWarning``. It will raise a ``TypeError`` after statsmodels
+           0.18 is released.
+
     Notes
     -----
     The outcome model is currently limited to a linear model based on OLS.
@@ -668,6 +675,15 @@ class TreatmentEffect:
         # Note _cov_type is only for preliminary estimators,
         # cov in GMM always corresponds to HC0
         self.__dict__.update(kwds)  # currently not used
+        if kwds:
+            warnings.warn(
+                "Unknown keyword arguments of TreatmentEffect have no effect. "
+                "They are deprecated and will raise a TypeError after "
+                "statsmodels 0.18 is released: "
+                f"{', '.join(map(repr, kwds))}.",
+                FutureWarning,
+                stacklevel=_stacklevel_outside_statsmodels(),
+            )
         from statsmodels.base.covtype import _match_model_rows
 
         treatment = _match_model_rows(
