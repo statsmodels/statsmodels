@@ -4294,15 +4294,19 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
         -------
         ndarray
             An array with two columns.  The first column contains the
-            values to which the parameter of interest is constrained, in
-            the units of `cov_re` and `vcomp`.  The parameter is
-            constrained relative to the scale, so these are the grid
-            values times the scale of each constrained fit.  The second
-            column contains the corresponding likelihood values.
+            values of the variance, in the units of `cov_re` and `vcomp`.
+            The second column contains the profile log-likelihood at these
+            values, the maximum over all of the other parameters,
+            including the error variance (scale).
 
         Notes
         -----
         Only variance parameters can be profiled.
+
+        For each value, the model is first fit by `MixedLM.fit` with the
+        ratio of the variance to the scale held fixed, using `fit_kwargs`.
+        This fit is the start of a maximization over the other parameters and
+        the scale with the variance held fixed.
 
         The fixed effects are not penalized in the profile likelihood. For
         the results of `MixedLM.fit_regularized`, this is the profile of the
@@ -4314,6 +4318,13 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
 
            Available for the results of `MixedLM.fit_regularized`, where it
            raised an AttributeError.
+
+        .. versionchanged:: 0.16.0
+
+           The variance is held fixed, so that the second column is the
+           profile log-likelihood of the variance. Before, the ratio of the
+           variance to the scale was held fixed, which gave a curve that was
+           too steep and intervals that were too short.
         """
         vtype = string_like(vtype, "vtype", options=("re", "vc"), lower=False)
         pmodel = self.model
@@ -4336,31 +4347,29 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
             cov_re_unscaled = params.cov_re
             cov_re_unscaled = cov_re_unscaled[np.ix_(ix, ix)]
             params.cov_re = cov_re_unscaled
-            ru0 = cov_re_unscaled[0, 0]
 
-            # Convert dist_low and dist_high to the profile
-            # parameterization
-            cov_re = self.scale * cov_re_unscaled
-            low = (cov_re[0, 0] - dist_low) / self.scale
-            high = (cov_re[0, 0] + dist_high) / self.scale
+            # The estimate of the variance, and its position in the packed
+            # parameters
+            estimate = self.cov_re[re_ix, re_ix]
+            position = 0
 
         else:  # vtype == "vc"
             re_ix = self.model.exog_vc.names.index(re_ix)
             params = self.params_object.copy()
-            vcomp = self.vcomp
-            low = (vcomp[re_ix] - dist_low) / self.scale
-            high = (vcomp[re_ix] + dist_high) / self.scale
-            ru0 = vcomp[re_ix] / self.scale
+            estimate = self.vcomp[re_ix]
+            position = k_re * (k_re + 1) // 2 + re_ix
 
         # Define the sequence of values to which the parameter of
         # interest will be constrained.
+        low = estimate - dist_low
+        high = estimate + dist_high
         if low <= 0:
             raise ValueError(
                 "dist_low is too large and would result in a "
                 "negative variance. Try a smaller value."
             )
-        left = np.linspace(low, ru0, num_low + 1)
-        right = np.linspace(ru0, high, num_high + 1)[1:]
+        left = np.linspace(low, estimate, num_low + 1)
+        right = np.linspace(estimate, high, num_high + 1)[1:]
         rvalues = np.concatenate((left, right))
 
         # Indicators of which parameters are free and fixed.
@@ -4395,12 +4404,13 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
 
             model = klass(endog, exog, **init_kwargs)
 
+            # A fit with the ratio of the variance to the scale held fixed
             if vtype == "re":
                 cov_re = params.cov_re.copy()
-                cov_re[0, 0] = x
+                cov_re[0, 0] = x / self.scale
                 params.cov_re = cov_re
             else:
-                params.vcomp[re_ix] = x
+                params.vcomp[re_ix] = x / self.scale
 
             rslt = model.fit(
                 start_params=params,
@@ -4409,11 +4419,109 @@ class MixedLMResults(base.LikelihoodModelResults, base.ResultMixin):
                 cov_pen=self.cov_pen,
                 **fit_kwargs,
             )._results
-            likev.append([x * rslt.scale, rslt.llf])
+            with model._fit_state(self.reml, self.cov_pen, free):
+                llf = _max_loglike_fixed_variance(model, rslt, free, position, x)
+            likev.append([x, llf])
 
         likev = np.asarray(likev)
 
         return likev
+
+
+def _max_loglike_fixed_variance(model, rslt, free, position, variance):
+    """
+    Maximum of the log-likelihood with one variance held fixed
+
+    Parameters
+    ----------
+    model : MixedLM
+        The model.
+    rslt : MixedLMResults
+        A fit of the model, used as the start.
+    free : MixedLMParams
+        The parameters that are free are 1, the others, including the
+        profiled variance, are 0.
+    position : int
+        The position of the variance in the packed parameters.
+    variance : float
+        The value of the variance.
+
+    Returns
+    -------
+    float
+        The maximum over the scale and the other free parameters.
+    """
+    k_fe, k_re = model.k_fe, model.k_re
+    packed = rslt.params_object.get_packed(use_sqrt=True, has_fe=False)
+    var_free = free.get_packed(use_sqrt=False, has_fe=False) != 0
+    k_var = var_free.sum()
+    fe_free = model._fe_free(free)
+    nobs = model.n_totobs - (k_fe if model.reml else 0)
+    # [exog, residuals of the start] by group, the residuals avoid the loss of
+    # precision of the sum of squares of endog
+    data = [
+        np.column_stack((x, y - x @ rslt.fe_params))
+        for x, y in zip(model.exog_li, model.endog_li, strict=True)
+    ]
+
+    def negative_loglike(theta):
+        # loglike is at the scale that maximizes it, here the scale is given
+        scale = np.exp(theta[0])
+        # the other variances are square roots, relative to the scale
+        pa = packed.copy()
+        pa[var_free] = theta[1 : k_var + 1]
+        pa[position] = np.sqrt(variance / scale)
+        params = MixedLMParams.from_packed(pa, k_fe, k_re, True, has_fe=False)
+
+        cov_re = params.cov_re
+        re_good, cov_re_inv, cov_re_logdet = None, np.empty((0, 0)), 0.0
+        if k_re > 0:
+            re_good = model._re_degenerate(cov_re)
+            if re_good is None:
+                cov_re_inv = np.linalg.inv(cov_re)
+                cov_re_logdet = np.linalg.slogdet(cov_re)[1]
+            else:
+                cov_re_logdet = np.sum(np.log(re_good[1]))
+
+        moments, logdet = 0.0, 0.0
+        for group_ix, z in enumerate(data):
+            vc_var = model._expand_vcomp(params.vcomp, group_ix)
+            solver, ld = model._group_solver(
+                group_ix, cov_re_inv, re_good, vc_var, logdet=cov_re_logdet
+            )
+            moments += z.T @ solver(z)
+            logdet += ld
+        xvx, xvr, rvr = moments[:-1, :-1], moments[:-1, -1], moments[-1, -1]
+
+        # the change of the fixed effects from those of the start
+        delta = np.zeros(k_fe)
+        if fe_free.all():
+            delta = np.linalg.solve(xvx, xvr)
+        else:
+            delta[fe_free] = theta[k_var + 1 :] - rslt.fe_params[fe_free]
+        qf = rvr - 2 * delta @ xvr + delta @ xvx @ delta
+
+        if model.reml:
+            logdet += np.linalg.slogdet(xvx)[1]
+        llf = -(nobs * np.log(2 * np.pi * scale) + logdet + qf / scale) / 2
+        if model.cov_pen is not None and k_re > 0:
+            llf -= model.cov_pen.func(cov_re, np.linalg.pinv(cov_re))
+        return -llf
+
+    # The derivative is zero at a zero square root, do not start there
+    start = packed[var_free]
+    start = np.where(np.abs(start) < 0.1, 0.1, start)
+    start = np.r_[np.log(rslt.scale), start]
+    if not fe_free.all():
+        start = np.r_[start, rslt.fe_params[fe_free]]
+    opt = minimize(negative_loglike, start, method="BFGS", options={"gtol": 1e-6})
+    if not opt.success and np.max(np.abs(opt.jac)) > 1e-3:
+        warnings.warn(
+            "The profile likelihood did not converge",
+            ConvergenceWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+    return -opt.fun
 
 
 class MixedLMResultsWrapper(base.LikelihoodResultsWrapper):

@@ -1,0 +1,4 @@
+- ``MixedLMResults.profile_re`` returns the profile log-likelihood of the
+  variance. Before, the ratio of the variance to the scale was held fixed at
+  each point, so the curve was too steep and confidence intervals read from it
+  were too short. :pr:`12757`

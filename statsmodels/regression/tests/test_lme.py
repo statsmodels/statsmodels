@@ -4454,6 +4454,97 @@ def test_mixedlm_t_test_pairwise(re_formula):
     assert_allclose(pw["coef"].iloc[2], by_name.effect[0], rtol=1e-8)
 
 
+@pytest.mark.parametrize(
+    "reml, expected",
+    [
+        (True, [-126.650981924, -123.508429168, -125.146819725]),
+        (False, [-127.152841929, -124.010289172, -125.761857944]),
+    ],
+)
+def test_profile_re_fixes_variance_vc(reml, expected):
+    # The log-likelihood with the variance of cask fixed at 4, 8 and 16,
+    # maximized over the other variances with R optim and the dense normal
+    # density
+    data = pd.read_csv(Path(__file__).parent / "results" / "pastes.csv")
+    model = MixedLM.from_formula(
+        "strength ~ 1",
+        data,
+        groups="batch",
+        re_formula="1",
+        vc_formula={"cask": "0 + C(cask)"},
+    )
+    with warnings.catch_warnings():
+        # the variance of batch is zero for ML
+        warnings.simplefilter("ignore", ConvergenceWarning)
+        res = model.fit(reml=reml)
+        estimate = res.vcomp[0]
+        for values, llf in (([4, 16], expected[::2]), ([8, 16], expected[1:])):
+            likev = res.profile_re(
+                "cask",
+                "vc",
+                num_low=1,
+                dist_low=estimate - values[0],
+                num_high=1,
+                dist_high=values[1] - estimate,
+            )
+            assert_allclose(likev[:, 0], [values[0], estimate, values[1]], rtol=1e-12)
+            assert_allclose(likev[[0, 2], 1], llf, rtol=1e-9)
+            assert_allclose(likev[1, 1], res.llf, rtol=1e-7)
+
+
+@pytest.mark.parametrize(
+    "reml, expected",
+    [
+        (True, [-2224.11331178, -2217.88438967]),
+        (False, [-2222.53737106, -2216.70582431]),
+    ],
+)
+def test_profile_re_fixes_variance_slope(reml, expected):
+    # As above, with the variance of the random intercept fixed at 10 and 25,
+    # maximized over the covariance, the variance of the slope and the scale
+    data = pd.read_csv(Path(__file__).parent / "results" / "dietox.csv")
+    model = MixedLM.from_formula(
+        "Weight ~ Time", data, groups="Pig", re_formula="~Time"
+    )
+    res = model.fit(reml=reml)
+    estimate = np.asarray(res.cov_re)[0, 0]
+    likev = res.profile_re(
+        0,
+        "re",
+        num_low=1,
+        dist_low=estimate - 10,
+        num_high=1,
+        dist_high=25 - estimate,
+    )
+    assert_allclose(likev[:, 0], [10, estimate, 25], rtol=1e-12)
+    assert_allclose(likev[[0, 2], 1], expected, rtol=1e-9)
+
+
+def test_profile_re_held_fixed_effect():
+    # With ML, holding a slope fixed at b is the model without the slope for
+    # endog - b * x
+    rng = np.random.default_rng(8821)
+    groups = np.repeat(np.arange(20), 5)
+    x = rng.standard_normal(100)
+    endog = 1 + 0.5 * x + rng.standard_normal(20)[groups] + rng.standard_normal(100)
+    exog = np.column_stack((np.ones(100), x))
+    free = MixedLMParams.from_components(
+        fe_params=np.array([1.0, 0.0]), cov_re=np.eye(1)
+    )
+    start = MixedLMParams.from_components(
+        fe_params=np.array([0.0, 0.3]), cov_re=np.eye(1)
+    )
+    res = MixedLM(endog, exog, groups).fit(start_params=start, free=free, reml=False)
+    res_offset = MixedLM(endog - 0.3 * x, exog[:, :1], groups).fit(reml=False)
+
+    kwds = {"num_low": 1, "dist_low": 0.3, "num_high": 1, "dist_high": 0.5}
+    likev = res.profile_re(0, "re", **kwds)
+    likev_offset = res_offset.profile_re(0, "re", **kwds)
+    # rtol: the two estimates of the variance differ by the tolerance of fit
+    assert_allclose(likev[:, 0], likev_offset[:, 0], rtol=1e-4)
+    assert_allclose(likev[:, 1], likev_offset[:, 1], rtol=1e-7)
+
+
 @pytest.mark.parametrize("missing", ["none", "drop"])
 @pytest.mark.parametrize("name, label", [(None, "x_re1"), (0, "0"), ("z", "z")])
 def test_exog_re_series_names(name, label, missing):
