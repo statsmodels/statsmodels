@@ -293,6 +293,7 @@ def test_multivariate_ls(use_endog_names):
     assert type(res._results.fittedvalues) is np.ndarray
 
 
+@pytest.mark.usefixtures("labelled")
 @pytest.mark.parametrize("pred_type", ["lhr", "hr", "cumhaz", "surv"])
 def test_phreg_bunch(pred_type):
     # PHReg returns a Bunch, whose arrays are labelled for the data

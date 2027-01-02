@@ -5287,6 +5287,7 @@ def test_null_options():
     assert_equal(res._cache["llnull"], 999)
 
 
+@option_context("future.pandas_predict", True)
 def test_optim_kwds_prelim():
     # test that fit options for preliminary fit is correctly transmitted
 
@@ -5575,13 +5576,13 @@ def test_mlogit_t_test():
     exog = sm.add_constant(data.exog, prepend=False)
     res1 = sm.MNLogit(data.endog, exog).fit(disp=0)
     r = np.ones(res1.cov_params().shape[0])
-    t1 = res1.t_test(r)
+    t1 = res1.t_test(r, future_shape=True)
     f1 = res1.f_test(r)
 
     exog = sm.add_constant(data.exog, prepend=False)
     endog, exog = np.asarray(data.endog), np.asarray(exog)
     res2 = sm.MNLogit(endog, exog).fit(disp=0)
-    t2 = res2.t_test(r)
+    t2 = res2.t_test(r, future_shape=True)
     f2 = res2.f_test(r)
 
     assert_allclose(t1.effect, t2.effect)
@@ -5595,7 +5596,7 @@ def test_mlogit_t_test():
     wt = res1.wald_test(np.eye(np.size(res2.params))[0], scalar=True)
     assert_allclose(wt.pvalue, res1.pvalues.to_numpy()[0, 0])
 
-    tt = res1.t_test("y1_logpopul")
+    tt = res1.t_test("y1_logpopul", future_shape=True)
     wt = res1.wald_test("y1_logpopul", scalar=True)
     assert_allclose(tt.pvalue, wt.pvalue)
 

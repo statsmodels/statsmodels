@@ -638,8 +638,13 @@ def test_internal_callers_do_not_warn():
     pairwise = _no_warning(res.t_test_pairwise, "C(g)")
     assert_allclose(pairwise.result_frame["pvalue-hs"], res.pvalues.iloc[1:])
 
-    # wald_test_terms keeps the shapes of 0.15 with scalar=False
-    table = _no_warning(res.wald_test_terms, scalar=False).table
+    # wald_test_terms keeps the shapes of 0.15 with scalar=False, with one
+    # warning of its own and none from its calls of wald_test
+    msg = "wald_test_terms with scalar=False are deprecated"
+    with pytest.warns(FutureWarning, match=msg) as record:
+        table = res.wald_test_terms(scalar=False).table
+    assert len(record) == 1
+    assert record[0].filename == __file__
     for statistic, pvalue in zip(table["statistic"], table["pvalue"], strict=True):
         assert statistic.shape == (1, 1)
         assert pvalue.shape == ()
@@ -674,8 +679,9 @@ def test_f_test_infinite_df(k_constraints, scalar):
     assert np.isinf(res.df_resid)
     r_matrix = np.eye(3)[:k_constraints]
 
-    ft = res.wald_test(r_matrix, use_f=True, scalar=scalar)
-    wt = res.wald_test(r_matrix, use_f=False, scalar=scalar)
+    kwds = {"scalar": scalar, "future_shape": True}
+    ft = res.wald_test(r_matrix, use_f=True, **kwds)
+    wt = res.wald_test(r_matrix, use_f=False, **kwds)
     assert ft.distribution == "F"
     assert np.shape(ft.pvalue) == np.shape(wt.pvalue)
     assert_allclose(ft.statistic * k_constraints, wt.statistic, rtol=1e-12)

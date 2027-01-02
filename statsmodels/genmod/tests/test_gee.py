@@ -30,6 +30,7 @@ from scipy import stats
 from scipy.stats.distributions import norm
 
 from statsmodels import tools
+from statsmodels._options import option_context
 import statsmodels.discrete.discrete_model as discrete
 from statsmodels.genmod import cov_struct, families
 import statsmodels.genmod.generalized_estimating_equations as gee
@@ -3012,6 +3013,7 @@ class TestGEE:
 
         assert_almost_equal(rslt1.params.values, rslt2.params.values, decimal=10)
 
+    @option_context("future.pandas_predict", True)
     def test_predict(self):
 
         n = 50
@@ -3109,6 +3111,7 @@ class TestGEE:
         )
         model.fit()
 
+    @option_context("future.pandas_predict", True)
     def test_predict_exposure(self):
 
         n = 50
@@ -6539,6 +6542,7 @@ def test_multicategory_predict_scalar_offset(make_model):
 
 
 @pytest.mark.parametrize("offset", [False, True])
+@option_context("future.pandas_predict", True)
 def test_ordinal_predict_independence(offset):
     # With OrdinalIndependence, OrdinalGEE is the cumulative logit model, so
     # that its fit and predictions are those of OrderedModel
@@ -8024,6 +8028,7 @@ def test_multicategory_predict_design_deprecated(make_model):
 @pytest.mark.parametrize(
     "make_model", [_ordinal_multgee_model, _nominal_multgee_model]
 )
+@option_context("future.pandas_predict", True)
 def test_multicategory_predict_stacked_args_deprecated(make_model):
     model = make_model()
     res = model.fit()

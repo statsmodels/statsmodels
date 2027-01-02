@@ -14,6 +14,7 @@ import pytest
 from scipy import stats
 from scipy.special import expit
 
+from statsmodels._options import option_context
 from statsmodels.base._prediction_inference import get_prediction_monotonic
 from statsmodels.base.model import GenericLikelihoodModel
 from statsmodels.discrete.discrete_model import MNLogit, NegativeBinomial, Poisson
@@ -404,6 +405,7 @@ def test_get_prediction_delta_method(cpunish_poisson, model):
 
 
 @pytest.mark.parametrize("which", [None, "mean", "linear"])
+@option_context("future.pandas_predict", True)
 def test_get_prediction_exog_forms(which):
     # predictions without exog use the exog of the model and its row labels;
     # lists, 1-dim arrays of a model with one column and pandas Series for
