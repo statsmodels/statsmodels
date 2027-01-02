@@ -1,0 +1,4 @@
+- Fitting ``UnobservedComponents`` with a cycle and without ``start_params``
+  uses a second start and returns the fit with the higher log-likelihood. The
+  default start often ended far from the maximum, so estimates and forecasts
+  can change, and these fits take about twice as long. :pr:`12876`

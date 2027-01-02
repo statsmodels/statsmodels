@@ -16,7 +16,11 @@ from scipy.stats import norm
 
 from statsmodels.datasets import elec_equip, macrodata, nile
 import statsmodels.iolib.summary
-from statsmodels.tools.sm_exceptions import OutputWarning, SpecificationWarning
+from statsmodels.tools.sm_exceptions import (
+    ConvergenceWarning,
+    OutputWarning,
+    SpecificationWarning,
+)
 from statsmodels.tsa.statespace import structural
 from statsmodels.tsa.statespace.sarimax import SARIMAX
 from statsmodels.tsa.statespace.structural import UnobservedComponents
@@ -1618,3 +1622,78 @@ def test_fit_kfas(spec):
     # irregular in strend is half a standard error from zero
     rtol = 2e-3 if spec == "strend" else 5e-4
     assert_allclose(res.params, params, rtol=rtol)
+
+
+_CYCLE = {
+    "cycle": True,
+    "stochastic_cycle": True,
+    "damped_cycle": True,
+    "cycle_period_bounds": (6, 48),
+}
+
+
+@pytest.mark.parametrize(
+    "name, llf, params",
+    [
+        (
+            "realdpi",
+            -257.8193196,
+            [0.0995633, 0.0039924, 0.4481564, 0.1839640, 0.8572236],
+        ),
+        (
+            "realcons",
+            -194.450795,
+            [0.0128711, 0.0068571, 0.2610863, 0.2263175, 0.9325547],
+        ),
+    ],
+)
+def test_fit_cycle_second_start(name, llf, params):
+    # The maximum in KFAS 1.6.0 (R 4.6.2), SSMtrend(2) + SSMcycle(damping=),
+    # which nlminb finds from 8 starts
+    endog = 100 * np.log(dta[name].to_numpy())
+    mod = UnobservedComponents(endog, "strend", use_exact_diffuse=True, **_CYCLE)
+    res = mod.fit(disp=False)
+    const = res.nobs_diffuse * 0.5 * np.log(2 * np.pi)
+    assert_allclose(res.llf + const, llf, rtol=1e-7)
+    assert_allclose(res.params, params, rtol=5e-3)
+    assert_allclose(mod.fit(disp=False, return_params=True), params, rtol=5e-3)
+
+    # A start that is given is the only one, and the default one ends lower
+    assert mod.fit(mod.start_params, disp=False).llf < res.llf - 10
+
+
+@pytest.mark.parametrize("fixed", ["frequency.cycle", "damping.cycle", "sigma2.level"])
+def test_fit_cycle_second_start_fixed_params(fixed):
+    endog = 100 * np.log(dta["realdpi"].to_numpy())
+    mod = UnobservedComponents(endog, "rwdrift", **_CYCLE)
+    value = {"frequency.cycle": 0.3, "damping.cycle": 0.8, "sigma2.level": 0.5}[fixed]
+    with mod.fix_params({fixed: value}):
+        second = mod._cycle_start_params()
+        res = mod.fit(disp=False)
+        llf = [
+            mod.fit(start, includes_fixed=True, disp=False).llf
+            for start in (mod.start_params, second)
+        ]
+    index = mod.param_names.index(fixed)
+    assert second[index] == value
+    assert res.params[index] == value
+    assert_allclose(res.llf, max(llf), rtol=1e-12)
+
+
+def test_fit_cycle_second_start_missing():
+    # Missing observations are dropped to compute the second start
+    endog = 100 * np.log(dta["realcons"].to_numpy())
+    endog[[0, 50, 51]] = np.nan
+    mod = UnobservedComponents(endog, "strend", **_CYCLE)
+    assert np.all(np.isfinite(mod._cycle_start_params()))
+    res = mod.fit(disp=False)
+    assert res.llf > mod.fit(mod.start_params, disp=False).llf + 1
+
+
+def test_fit_cycle_second_start_warnings():
+    # Only the warning of the fit that is returned is issued
+    endog = 100 * np.log(dta["realcons"].to_numpy())
+    mod = UnobservedComponents(endog, "strend", **_CYCLE)
+    with pytest.warns(ConvergenceWarning, match="failed to converge") as record:
+        mod.fit(disp=False, maxiter=1)
+    assert len(record) == 1
