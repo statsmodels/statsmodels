@@ -1,0 +1,2 @@
+- ``VarmaPoly.vstack`` returned a wrongly reshaped array if the lag polynomial
+  had more rows than variables. :pr:`13117`
