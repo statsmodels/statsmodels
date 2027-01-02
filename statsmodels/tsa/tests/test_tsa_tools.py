@@ -826,6 +826,16 @@ class TestDetrend:
             pd.testing.assert_index_equal(res.columns, value.columns)
         assert_allclose(np.asarray(res), expected, rtol=1e-12)
 
+    @pytest.mark.parametrize("nobs, order", [(500, 6), (5000, 4), (100_000, 3)])
+    def test_detrend_high_order(self, nobs, order):
+        # terms of the trend used to be lost to rounding
+        t = np.arange(nobs)
+        rng = np.random.default_rng(7026)
+        data = rng.standard_normal(nobs) + (3 * t / nobs) ** 2
+        expected = data - np.polynomial.Legendre.fit(t, data, order)(t)
+        res = tools.detrend(data, order=order)
+        assert_allclose(res, expected, rtol=0, atol=1e-8)
+
     def test_detrend_dim_too_large(self):
         with pytest.raises(NotImplementedError):
             tools.detrend(np.ones((3, 3, 3)))
