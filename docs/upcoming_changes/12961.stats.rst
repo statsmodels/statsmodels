@@ -1,0 +1,3 @@
+- ``NormalIndPower.solve_power`` with ``ddof`` > 0 finds ``nobs1`` and
+  ``ratio`` for samples of very different sizes. A wrong ``nobs1`` or ``nan``
+  was returned. :pr:`12961`
