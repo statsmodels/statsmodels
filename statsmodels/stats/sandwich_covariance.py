@@ -847,6 +847,14 @@ def weights_quadratic_spectral(nlags, bandwidth=None):
     ----------
     Andrews, Donald W. K. "Heteroskedasticity and autocorrelation consistent
     covariance matrix estimation." Econometrica 59, no. 3 (1991): 817-858.
+
+    Examples
+    --------
+    >>> from statsmodels.stats.sandwich_covariance import (
+    ...     weights_quadratic_spectral,
+    ... )
+    >>> weights_quadratic_spectral(3).round(4)
+    array([1.    , 0.9139, 0.6869, 0.3979])
     """
     nlags = int_like(nlags, "nlags")
     if nlags < 0:

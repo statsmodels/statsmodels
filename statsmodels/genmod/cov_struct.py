@@ -401,6 +401,30 @@ class Fixed(Unstructured):
     --------
     Unstructured
         Estimates the correlation matrix instead.
+
+    Examples
+    --------
+    Three observations per group, with correlation 0.5 between neighbors
+    and 0.25 between the first and the last
+
+    >>> import numpy as np
+    >>> import statsmodels.api as sm
+    >>> rng = np.random.default_rng(1234)
+    >>> groups = np.repeat(np.arange(100), 3)
+    >>> time = np.tile(np.arange(3), 100)
+    >>> exog = sm.add_constant(rng.standard_normal(300))
+    >>> endog = exog @ [1.0, 2.0] + rng.standard_normal(300)
+    >>> corr = [[1.0, 0.5, 0.25], [0.5, 1.0, 0.5], [0.25, 0.5, 1.0]]
+    >>> mod = sm.GEE(
+    ...     endog,
+    ...     exog,
+    ...     groups=groups,
+    ...     time=time,
+    ...     cov_struct=sm.cov_struct.Fixed(corr),
+    ... )
+    >>> res = mod.fit()
+    >>> res.params.round(2)
+    array([1.06, 1.98])
     """
 
     def __init__(self, corr):
