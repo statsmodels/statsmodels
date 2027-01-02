@@ -1252,6 +1252,21 @@ def test_smoothed_predict():
     )
 
 
+def test_smoothed_bootstrap_uses_q():
+    # The model of each replication was built without q, so that bootstrap
+    # estimated the median
+    endog, exog = _engel()
+    res = QuantRegSmoothed(endog, exog, q=0.9).fit()
+    _, _, params = res.bootstrap(
+        nrep=3, method="bfgs", rng=np.random.default_rng(55)
+    )
+    rng = np.random.default_rng(55)
+    for row in params:
+        idx = rng.integers(len(endog), size=len(endog))
+        mod = QuantRegSmoothed(endog[idx], exog[idx], q=0.9)
+        assert_allclose(row, mod.fit(method="bfgs").params, rtol=1e-8)
+
+
 def test_smoothed_no_likelihood():
     endog, exog = _engel()
     res = QuantRegSmoothed(endog, exog).fit()
