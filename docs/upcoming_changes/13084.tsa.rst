@@ -1,0 +1,2 @@
+- ``UECMResults.bounds_test`` uses the ``hold_back`` of the model. It was
+  ignored. :pr:`13084`
