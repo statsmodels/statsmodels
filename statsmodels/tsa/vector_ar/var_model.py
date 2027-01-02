@@ -2383,12 +2383,21 @@ class VARResults(VARProcess):
         Returns
         -------
         ErrorBand
-            A result object with fields ``lower`` and ``upper``, arrays of
-            ma_rep Monte Carlo standard errors.
+            A result object with fields ``lower`` and ``upper``, the
+            ``signif / 2`` and ``1 - signif / 2`` quantiles of the simulated
+            impulse responses, each of shape (steps + 1, neqs, neqs).
 
         Notes
         -----
         Lütkepohl (2005) Appendix D
+
+        The replications are those of `irf_resim`.
+
+        .. versionchanged:: 0.16.0
+
+           With exog, the simulated series contain the effect of the exog of
+           the sample. They did not, so the simulated coefficients varied too
+           much and the bands were too wide.
         """
         ma_coll = self.irf_resim(
             orth=orth, repl=repl, steps=steps, rng=rng, burn=burn, cum=cum
@@ -2440,6 +2449,17 @@ class VARResults(VARProcess):
 
         Notes
         -----
+        Each replication simulates a sample of the size of the data from the
+        estimated VAR with normal errors, after `burn` discarded values, and
+        fits the VAR to it. With exog, the exog of the sample enters the
+        simulated series and the burn periods repeat its first values.
+
+        .. versionchanged:: 0.16.0
+
+           With exog, the simulated series contain the effect of the exog of
+           the sample. They did not, so the simulated coefficients varied too
+           much and the bands were too wide.
+
         .. [SimsZha1999] Sims, Christoper A., and Tao Zha. 1999. "Error Bands
            for Impulse Responses". Econometrica 67: 1113-1155.
         """
@@ -2458,6 +2478,15 @@ class VARResults(VARProcess):
         # raw seed on every iteration, which would otherwise make every
         # replication identical.
         rng = check_random_state(rng, deprecated=True)
+
+        if self.exog is not None:
+            # the simulated series need the exog terms of the model
+            time = np.arange(1.0, nobs_original + 1)
+            det = np.column_stack(
+                (np.vander(time, self.k_trend, increasing=True), self.exog)
+            )
+            offset = det @ self.coefs_exog.T
+            intercept = np.concatenate((np.repeat(offset[:1], burn, 0), offset))
 
         def fill_coll(sim):
             ret = VAR(sim, exog=self.exog).fit(maxlags=k_ar, trend=self.trend)
