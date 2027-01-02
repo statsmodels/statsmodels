@@ -2046,12 +2046,14 @@ class MixedLM(base.LikelihoodModel):
             The log determinant of V if `logdet` is given, else None.
         """
         ex_r, ex2_r = self._aex_r[group_ix], self._aex_r2[group_ix]
-        vc_good = vc_var >= tol
-        if re_good is None and vc_good.all():
+        # this runs for every group: without variance components there is
+        # nothing to compare, and the log determinant is only computed if asked
+        if re_good is None and (not vc_var.size or (vc_var >= tol).all()):
             qi = cov_re_inv
             vc_vari = 1 / vc_var
-            ld_vc = np.sum(np.log(vc_var))
+            ld_vc = None if logdet is None else np.sum(np.log(vc_var))
         else:
+            vc_good = vc_var >= tol
             k_re = self.k_re
             if re_good is None:
                 re_cols = ex_r[:, :k_re]
