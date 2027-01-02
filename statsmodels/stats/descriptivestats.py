@@ -1,3 +1,13 @@
+"""
+Descriptive statistics of data in arrays and DataFrames
+
+.. deprecated:: 0.16.0
+
+   The module attributes ``MISSING`` and ``QUANTILES`` are deprecated and will
+   be removed in statsmodels 0.18.0. ``MISSING`` has no replacement. Use
+   ``np.array(PERCENTILES) / 100`` instead of ``QUANTILES``.
+"""
+
 from __future__ import annotations
 
 from statsmodels.compat.pandas import is_numeric_dtype
@@ -836,6 +846,10 @@ def describe(
 
 
 _DEPRECATED_CONSTANTS = {"MISSING": _MISSING, "QUANTILES": _QUANTILES}
+_CONSTANT_REPLACEMENTS = {
+    "MISSING": "It has no replacement.",
+    "QUANTILES": "Use np.array(PERCENTILES) / 100 instead.",
+}
 
 
 # Names that statsmodels 0.15 had, deprecated until 0.18
@@ -858,7 +872,8 @@ def __getattr__(name):
     # MISSING and QUANTILES are deprecated and warn when they are used
     if name in _DEPRECATED_CONSTANTS:
         warnings.warn(
-            f"{name} is deprecated and will be removed in statsmodels 0.18.0.",
+            f"{name} is deprecated and will be removed in statsmodels 0.18.0. "
+            f"{_CONSTANT_REPLACEMENTS[name]}",
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
         )

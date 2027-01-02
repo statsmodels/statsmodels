@@ -117,6 +117,12 @@ def ksstat(x, cdf, alternative="two-sided", args=()):
     alternative : {'two-sided', 'lower', 'upper'}, optional
         Defines the alternative hypothesis (see explanation). Default is
         'two-sided'.
+
+        .. deprecated:: 0.15.0
+
+           The aliases ``"two_sided"`` of ``"two-sided"``, ``"less"`` of
+           ``"lower"`` and ``"greater"`` of ``"upper"`` are deprecated and will
+           be removed after statsmodels 0.17 is released.
     args : tuple, optional
         Distribution parameters for call to cdf.
 

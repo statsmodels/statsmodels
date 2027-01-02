@@ -1486,6 +1486,11 @@ def binom_test_reject_interval(value, nobs, alpha=0.05, alternative="two-sided")
         alternative hypothesis, which can be two-sided or either one of the
         one-sided tests.
 
+        .. deprecated:: 0.15.0
+
+           The alias ``"2s"`` of ``"two-sided"`` is deprecated and will be
+           removed after statsmodels 0.17 is released.
+
     Returns
     -------
     x_low, x_upp : int or ndarray of int
@@ -1623,6 +1628,12 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
     alternative : {'two-sided', 'smaller', 'larger'}, optional
         alternative hypothesis, which can be two-sided or either one of the
         one-sided tests.
+
+        .. deprecated:: 0.15.0
+
+           The aliases ``"2s"`` of ``"two-sided"``, ``"l"`` of ``"larger"`` and
+           ``"s"`` of ``"smaller"`` are deprecated and will be removed after
+           statsmodels 0.17 is released.
 
     Returns
     -------
@@ -2176,6 +2187,12 @@ def proportions_ztest(count, nobs, value=None, alternative="two-sided", prop_var
         test, smaller means that the alternative hypothesis is ``p1 < p2`` and
         larger means ``p1 > p2`` where ``p1`` is the proportion of the first
         sample and ``p2`` of the second one.
+
+        .. deprecated:: 0.15.0
+
+           The aliases ``"2-sided"`` and ``"2s"`` of ``"two-sided"``, ``"l"``
+           of ``"larger"`` and ``"s"`` of ``"smaller"`` are deprecated and will
+           be removed after statsmodels 0.17 is released.
     prop_var : False or float in (0, 1), optional
         If prop_var is false, then the variance of the proportion estimate is
         calculated based on the sample proportion. In the two-sample test, this
@@ -2662,6 +2679,11 @@ def proportions_chisquare_pairscontrol(
     alternative : {'two-sided', 'smaller', 'larger'}, optional
         alternative hypothesis, which can be two-sided or either one of the
         one-sided tests.
+
+        .. deprecated:: 0.15.0
+
+           The alias ``"2s"`` of ``"two-sided"`` is deprecated and will be
+           removed after statsmodels 0.17 is released.
 
     Returns
     -------
@@ -3377,6 +3399,12 @@ def score_test_proportions_2indep(
     alternative : {'two-sided', 'smaller', 'larger'}, optional
         alternative hypothesis, which can be two-sided or either one of the
         one-sided tests.
+
+        .. deprecated:: 0.15.0
+
+           The aliases ``"2-sided"`` and ``"2s"`` of ``"two-sided"``, ``"l"``
+           of ``"larger"`` and ``"s"`` of ``"smaller"`` are deprecated and will
+           be removed after statsmodels 0.17 is released.
     correction : bool, optional
         If correction is True (default), then the Miettinen and Nurminen
         small sample correction to the variance nobs / (nobs - 1) is used.
@@ -3702,6 +3730,12 @@ def test_proportions_2indep(
     alternative : {'two-sided', 'smaller', 'larger'}, optional
         alternative hypothesis, which can be two-sided or either one of the
         one-sided tests.
+
+        .. deprecated:: 0.15.0
+
+           The aliases ``"2-sided"`` and ``"2s"`` of ``"two-sided"``, ``"l"``
+           of ``"larger"`` and ``"s"`` of ``"smaller"`` are deprecated and will
+           be removed after statsmodels 0.17 is released.
     correction : bool, optional
         If correction is True (default), then the Miettinen and Nurminen
         small sample correction to the variance nobs / (nobs - 1) is used.
@@ -4318,6 +4352,11 @@ def power_proportions_2indep(
         two-sided (default) or one sided test. The one-sided test can be
         either 'larger', 'smaller', that is the difference of the proportions
         is larger or smaller than ``value``.
+
+        .. deprecated:: 0.15.0
+
+           The alias ``"2s"`` of ``"two-sided"`` is deprecated and will be
+           removed after statsmodels 0.17 is released.
     return_results : bool, optional
         If true, then a results instance with extra information is returned,
         otherwise only the computed power is returned.
@@ -4483,6 +4522,11 @@ def samplesize_proportions_2indep_onetail(
         Alternative hypothesis whether the power is calculated for a
         two-sided (default) or one sided test. In the case of a one-sided
         alternative, it is assumed that the test is in the appropriate tail.
+
+        .. deprecated:: 0.15.0
+
+           The alias ``"2s"`` of ``"two-sided"`` is deprecated and will be
+           removed after statsmodels 0.17 is released.
 
     Returns
     -------
@@ -4920,7 +4964,8 @@ class PairedNamConfintResult(_PairedNamConfintResult):
     .. deprecated:: 0.16.0
 
        ``PairedNamConfintResult`` is deprecated and will be removed in
-       statsmodels 0.18.0. No public function returns it.
+       statsmodels 0.18.0. No public function returns it, and it has no
+       replacement.
 
     Parameters
     ----------
@@ -4938,7 +4983,8 @@ class PairedNamConfintResult(_PairedNamConfintResult):
     def __init__(self, *args, **kwargs):
         warnings.warn(
             "PairedNamConfintResult is deprecated and will be removed in "
-            "statsmodels 0.18.0. No public function returns it.",
+            "statsmodels 0.18.0. No public function returns it, and it has "
+            "no replacement.",
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
         )

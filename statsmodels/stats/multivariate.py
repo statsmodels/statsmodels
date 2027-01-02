@@ -362,7 +362,7 @@ def confint_mvmean_fromstats(
 
         .. versionadded:: 0.16.0
 
-        .. versionchanged:: 0.16.0
+        .. deprecated:: 0.16.0
 
             The default for the pointwise interval will change to 1 in
             statsmodels 0.18.0, the denominator ``nobs - 1`` that the

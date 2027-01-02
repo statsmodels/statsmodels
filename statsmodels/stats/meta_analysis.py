@@ -533,6 +533,13 @@ def effectsize_2proportions(
     statistic : {"diff", "odds-ratio", "risk-ratio", "arcsin"}, optional
         Statistic for the comparison of two proportions.
         Effect sizes for "odds-ratio" and "risk-ratio" are in logarithm.
+
+        .. deprecated:: 0.15.0
+
+           The aliases ``"rd"`` of ``"diff"``, ``"rr"`` of ``"risk-ratio"``,
+           ``"or"`` of ``"odds-ratio"``, and ``"arcsine"`` and ``"as"`` of
+           ``"arcsin"`` are deprecated and will be removed after statsmodels
+           0.17 is released.
     zero_correction : {None, float, "tac", "clip"}, optional
         Some statistics are not finite when zero counts are in the data.
         The options to remove zeros are:

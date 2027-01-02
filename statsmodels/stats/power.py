@@ -420,6 +420,11 @@ def ttest_power(effect_size, nobs, alpha, df=None, alternative="two-sided"):
         two-sided (default) or one sided test. The one-sided test can be
         either 'larger', 'smaller'.
 
+        .. deprecated:: 0.15.0
+
+           The alias ``"2s"`` of ``"two-sided"`` is deprecated and will be
+           removed after statsmodels 0.17 is released.
+
     Returns
     -------
     power : float or ndarray
@@ -526,6 +531,11 @@ def normal_power(effect_size, nobs, alpha, alternative="two-sided", sigma=1.0):
         extra argument to choose whether the power is calculated for a
         two-sided (default) or one sided test. The one-sided test can be
         either 'larger', 'smaller'.
+
+        .. deprecated:: 0.15.0
+
+           The alias ``"2s"`` of ``"two-sided"`` is deprecated and will be
+           removed after statsmodels 0.17 is released.
     sigma : float or array_like, optional
         The standard deviation used to standardize the effect size.
 
@@ -627,6 +637,11 @@ def normal_power_het(
         extra argument to choose whether the power is calculated for a
         two-sided (default) or one sided test. The one-sided test can be
         either 'larger', 'smaller'.
+
+        .. deprecated:: 0.15.0
+
+           The alias ``"2s"`` of ``"two-sided"`` is deprecated and will be
+           removed after statsmodels 0.17 is released.
 
     Returns
     -------
@@ -1918,6 +1933,11 @@ class TTestPower(Power):
             two-sided (default) or one sided test. The one-sided test can be
             either 'larger', 'smaller'.
 
+            .. deprecated:: 0.15.0
+
+               The alias ``"2s"`` of ``"two-sided"`` is deprecated and will be
+               removed after statsmodels 0.17 is released.
+
         Returns
         -------
         power : float or ndarray
@@ -1988,6 +2008,11 @@ class TTestPower(Power):
                An unknown string with ``effect_size=0`` and ``alpha=None``, where the
                argument is not used, is deprecated and will raise a ``ValueError`` in
                statsmodels 0.18.
+
+            .. deprecated:: 0.15.0
+
+               The alias ``"2s"`` of ``"two-sided"`` is deprecated and will be
+               removed after statsmodels 0.17 is released.
 
         Returns
         -------
@@ -2111,6 +2136,11 @@ class TTestIndPower(Power):
             extra argument to choose whether the power is calculated for a
             two-sided (default) or one sided test. The one-sided test can be
             either 'larger', 'smaller'.
+
+            .. deprecated:: 0.15.0
+
+               The alias ``"2s"`` of ``"two-sided"`` is deprecated and will be
+               removed after statsmodels 0.17 is released.
 
         Returns
         -------
@@ -2257,6 +2287,11 @@ class TTestIndPower(Power):
                argument is not used, is deprecated and will raise a ``ValueError`` in
                statsmodels 0.18.
 
+            .. deprecated:: 0.15.0
+
+               The alias ``"2s"`` of ``"two-sided"`` is deprecated and will be
+               removed after statsmodels 0.17 is released.
+
         Returns
         -------
         value : float
@@ -2381,6 +2416,11 @@ class NormalIndPower(Power):
             two-sided (default) or one sided test. The one-sided test can be
             either 'larger', 'smaller'.
 
+            .. deprecated:: 0.15.0
+
+               The alias ``"2s"`` of ``"two-sided"`` is deprecated and will be
+               removed after statsmodels 0.17 is released.
+
         Returns
         -------
         power : float or ndarray
@@ -2487,6 +2527,11 @@ class NormalIndPower(Power):
                An unknown string with ``effect_size=0`` and ``alpha=None``, where the
                argument is not used, is deprecated and will raise a ``ValueError`` in
                statsmodels 0.18.
+
+            .. deprecated:: 0.15.0
+
+               The alias ``"2s"`` of ``"two-sided"`` is deprecated and will be
+               removed after statsmodels 0.17 is released.
 
         Returns
         -------
