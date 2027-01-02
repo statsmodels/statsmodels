@@ -53,7 +53,7 @@ class StandardizeTransform:
     def __init__(self, data, ddof=1, const_idx=None, demean=True):
         warnings.warn(
             "StandardizeTransform is deprecated and will be removed after "
-            "statsmodels 0.18 is released.",
+            "statsmodels 0.18 is released. It has no replacement.",
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
         )

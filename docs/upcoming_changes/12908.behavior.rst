@@ -1,0 +1,2 @@
+- ``plot_pdf`` of a Clayton, Frank or Gumbel copula with ``k_dim > 2`` no
+  longer warns that ``u`` has a different dimension than ``k_dim``. :pr:`12908`

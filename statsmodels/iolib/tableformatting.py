@@ -3,6 +3,11 @@ Summary Table formatting
 
 This is here to help keep the formatting consistent across the different
 models.
+
+.. deprecated:: 0.16.0
+
+   ``fmt_1_right``, ``fmt2`` and ``fmt3`` are deprecated and will be removed
+   after statsmodels 0.18 is released. They have no replacement.
 """
 import copy
 import warnings
@@ -186,7 +191,7 @@ def __getattr__(name):
         warnings.warn(
             f"statsmodels.iolib.tableformatting.{name} is not used by "
             "statsmodels and is deprecated. It will be removed after "
-            "statsmodels 0.18 is released.",
+            "statsmodels 0.18 is released. It has no replacement.",
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
         )

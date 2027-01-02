@@ -82,7 +82,7 @@ elif DEFAULT_FORMULA_ENGINE == "formulaic" and not HAVE_FORMULAIC:
 
 
 EVAL_ENV_WARNING = """\
-EvalEnvironment is deprecated and support be removed in a future version. You can
+EvalEnvironment is deprecated and support will be removed in a future version. You can
 pass variables using a dict[str, value] where str is the variable name and the
 value is the array of values.
 """
@@ -806,13 +806,23 @@ class FormulaManager:
             ``ModelSpec`` or a patsy ``DesignInfo``), which is applied to data.
         data : DataFrame, dict or recarray
             The data to use when evaluating the formula. A Polars DataFrame is
-            converted to pandas. Data structures other than a DataFrame are
-            deprecated.
+            converted to pandas.
+
+            .. deprecated:: 0.15.0
+
+               Data structures other than a DataFrame are deprecated and will
+               be removed in a future version. Use a DataFrame.
+
         eval_env : int or dict, optional
             Additional context to use when evaluating the formula: the number
             of stack frames above the caller in which variables are looked
-            up, or a dict that maps names to values. A patsy
-            ``EvalEnvironment`` is accepted but deprecated.
+            up, or a dict that maps names to values.
+
+            .. deprecated:: 0.15.0
+
+               A patsy ``EvalEnvironment`` is deprecated and support will be
+               removed in a future version. Pass a dict that maps names to
+               values.
 
             .. deprecated:: 0.16.0
 

@@ -424,7 +424,7 @@ def d_gaussian(h, Xi, x):
     """
     warnings.warn(
         "d_gaussian is deprecated and will be removed after statsmodels 0.18 "
-        "is released.",
+        "is released. It has no replacement.",
         FutureWarning,
         stacklevel=_stacklevel_outside_statsmodels(),
     )

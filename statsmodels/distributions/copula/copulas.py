@@ -14,6 +14,7 @@ copulas. The Annals of Statistics, 37(5), pp.2990-3022.
 from statsmodels.compat.pandas import deprecate_kwarg
 
 from abc import ABC, abstractmethod
+import warnings
 
 import numpy as np
 from scipy import stats
@@ -486,8 +487,6 @@ class Copula(ABC):
         plt = _import_mpl()
 
         if self.k_dim != 2:
-            import warnings
-
             warnings.warn(
                 "Plotting 2-dimensional Copula.",
                 RuntimeWarning,
@@ -502,7 +501,12 @@ class Copula(ABC):
         )
         points = np.vstack([uu.ravel(), vv.ravel()]).T
 
-        data = self.pdf(points).T.reshape(uu.shape)
+        with warnings.catch_warnings():
+            # points has two columns, which pdf deprecates if k_dim > 2
+            warnings.filterwarnings(
+                "ignore", "u has different dimension than k_dim", FutureWarning
+            )
+            data = self.pdf(points).T.reshape(uu.shape)
         min_ = np.nanpercentile(data, 5)
         max_ = np.nanpercentile(data, 95)
 
