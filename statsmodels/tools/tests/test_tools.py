@@ -496,6 +496,11 @@ def test_matrix_rank_method_case(method, expected):
     assert tools.matrix_rank(m, tol=8e-4, method=method) == expected
 
 
+@pytest.mark.parametrize("method", ["ip", "qr", "svd"])
+def test_matrix_rank_no_columns(method):
+    assert tools.matrix_rank(np.empty((5, 0)), method=method) == 0
+
+
 def test_matrix_rank_method_invalid():
     with pytest.raises(ValueError, match="method must be one of"):
         tools.matrix_rank(np.eye(2), method="bogus")
