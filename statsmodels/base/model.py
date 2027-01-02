@@ -76,7 +76,11 @@ _missing_param_doc = """\
 missing : str, optional
         Available options are 'none', 'drop', and 'raise'. If 'none', no nan
         checking is done. If 'drop', any observations with nans are dropped.
-        If 'raise', an error is raised. Default is 'none'."""
+        If 'raise', an error is raised. Default is 'none'.
+
+        .. deprecated:: 0.16.0
+
+           None, which is read as 'none', is deprecated."""
 _extra_param_doc = """
     hasconst : None or bool, optional
         Indicates whether the RHS includes a user-supplied constant. If True,

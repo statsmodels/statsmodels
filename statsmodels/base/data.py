@@ -913,11 +913,29 @@ def _make_exog_names(exog):
     return exog_names
 
 
-def handle_missing(endog, exog=None, missing="none", **kwargs):
-    klass = handle_data_class_factory(endog, exog)
-    missing = string_like(
+def _missing_option(missing):
+    """
+    Check the value of the `missing` argument
+
+    None, which is read as "none", is deprecated.
+    """
+    if missing is None:
+        warnings.warn(
+            "Passing missing=None is deprecated and will raise a TypeError in "
+            "statsmodels 0.18. It is treated as missing='none'. Use "
+            "missing='none' or leave out the argument.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+        return "none"
+    return string_like(
         missing, "missing", options=("none", "drop", "raise"), lower=False
     )
+
+
+def handle_missing(endog, exog=None, missing="none", **kwargs):
+    klass = handle_data_class_factory(endog, exog)
+    missing = _missing_option(missing)
     if missing == "none":
         ret_dict = dict(endog=endog, exog=exog)
         ret_dict.update(kwargs)
@@ -979,8 +997,8 @@ def handle_data(endog, exog, missing="none", hasconst=None, **kwargs):
 
         .. deprecated:: 0.16.0
 
-           Another value, for arrays without missing values, is deprecated and
-           will raise in 0.18.
+           None, which is read as "none", and another value for arrays without
+           missing values are deprecated and will raise in 0.18.
     hasconst : bool, optional
         Whether exog includes a constant. It is checked if None.
     **kwargs
@@ -993,12 +1011,10 @@ def handle_data(endog, exog, missing="none", hasconst=None, **kwargs):
     """
     option_error = None
     try:
-        missing = string_like(
-            missing, "missing", options=("none", "drop", "raise"), lower=False
-        )
+        missing = _missing_option(missing)
     except (TypeError, ValueError) as exc:
         # from_formula has dropped the rows with missing values already
-        if missing is None or "formula" in kwargs:
+        if "formula" in kwargs:
             raise
         # Without missing values the option has no effect, which "raise" checks
         option_error, missing, invalid = exc, "raise", missing

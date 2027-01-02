@@ -102,7 +102,9 @@ class GenericZeroInflated(CountModel):
         nobs_all = len(endog if missing_idx is None else missing_idx)
         # An exog_infl without the dropped rows is used as it is
         handle_missing = (
-            missing != "none" and exog_infl is not None and len(exog_infl) == nobs_all
+            missing not in (None, "none")
+            and exog_infl is not None
+            and len(exog_infl) == nobs_all
         )
         if handle_missing:
             kwargs["exog_infl"] = np.asarray(exog_infl)
