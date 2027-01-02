@@ -245,6 +245,12 @@ def bds(x, max_dim=2, epsilon=None, distance=1.5):
     Implementation conditions on the first m-1 initial values, which are
     required to calculate the m-histories:
     x_t^m = (x_t, x_{t-1}, ... x_{t-(m-1)})
+
+    The correlation sum of dimension 1 that is compared with the one of
+    dimension m uses the last nobs - m + 1 observations, and the variance uses
+    all observations. ``bds.test`` in the R package tseries computes all terms
+    from the first nobs - max_dim + 1 observations, so its statistics differ,
+    clearly so in short series, and change with the largest dimension.
     """
     x = array_like(x, "x", ndim=1)
     nobs_full = len(x)
