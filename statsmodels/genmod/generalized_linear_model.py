@@ -1649,7 +1649,14 @@ class GLM(base.LikelihoodModel):
         params : array_like
             The model parameters.
         scale : float, optional
-            The scale parameter.
+            The scale parameter. If None, it is estimated from the data of the
+            model at `params`, see ``estimate_scale``. Not used by the Binomial,
+            NegativeBinomial and Poisson families, whose scale is 1.
+
+            .. versionchanged:: 0.16.0
+
+               None raised a ``TypeError`` for the Gamma, Gaussian and
+               InverseGaussian families.
         exog : array_like, optional
             The predictor variable matrix.
         offset : array_like, optional
@@ -1685,6 +1692,8 @@ class GLM(base.LikelihoodModel):
             (families.Binomial, families.Poisson, families.NegativeBinomial),
         ):
             scale = 1.0
+        elif scale is None:
+            scale = self.estimate_scale(self.predict(params))
 
         _check_distribution_exposure(exposure)
         mu = self.predict(params, exog, exposure, offset, which="mean")
