@@ -1658,6 +1658,12 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
        by position. A Series next to a DataFrame is paired with its columns, as NumPy
        pairs a 1-d array with the last axis. This used to raise for some of the
        arguments.
+
+    .. versionchanged:: 0.16.0
+
+       With a one-sided alternative, a ``count`` that differs from an integer
+       only by rounding error, such as ``0.29 * 100``, is used as that integer.
+       Below the integer, the p-value was that of the next smaller count.
     """
     match = _match_elementwise(
         count,
@@ -1702,6 +1708,13 @@ def binom_test(count, nobs, prop=0.5, alternative="two-sided"):
             FutureWarning,
             stacklevel=_stacklevel_outside_statsmodels(),
         )
+
+    if alternative != "two-sided":
+        # A count with rounding error, such as 0.29 * 100, is that integer.
+        # The binomial distribution floors, which is off by one just below it.
+        nearest = np.round(_to_float(count))
+        close = np.abs(count - nearest) <= _ROUNDING_TOL * np.maximum(nearest, 1)
+        count = np.where(close, nearest, count)[()]
 
     if alternative == "two-sided":
         if np.any(prop_nan):

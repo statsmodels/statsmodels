@@ -781,6 +781,22 @@ def test_binom_test_one_sided_array_like(convert):
     assert_allclose(pval, np.maximum(pval_low, pval_upp), rtol=1e-15)
 
 
+@pytest.mark.parametrize(
+    "alternative, expected",
+    [("larger", 0.0200202067322), ("smaller", 0.988751021279)],
+)
+def test_binom_test_one_sided_count_rounding_error(alternative, expected):
+    # 0.29 * 100 is 28.999999999999996
+    # R 4.6.2
+    # > binom.test(29, 100, 0.2, alternative = "greater")$p.value
+    # > binom.test(29, 100, 0.2, alternative = "less")$p.value
+    count = np.array([0.29 * 100, 29])
+    res = smprop.binom_test(count, 100, 0.2, alternative=alternative)
+    assert_allclose(res, [expected, expected], rtol=1e-10)
+    res = smprop.binom_test(0.29 * 100, 100, 0.2, alternative=alternative)
+    assert_allclose(res, expected, rtol=1e-10)
+
+
 def test_binom_rejection_interval():
     # consistency check with binom_test
     # some code duplication but limit checks are different
