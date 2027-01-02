@@ -749,6 +749,29 @@ def test_ttest_ind_zero_variance(usevar):
     assert t == -np.inf
 
 
+def test_single_observation_gives_nan():
+    # std_mean is std / sqrt(0), which raised ZeroDivisionError for the Python
+    # float results. statsmodels 0.15.0 returned nan, as checked here
+    d = DescrStatsW(np.array([3.0]))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        assert np.isnan(d.std_mean)
+        for tstat, pvalue in [d.ttest_mean(1)[:2], d.ztest_mean(1)]:
+            assert np.isnan([tstat, pvalue]).all()
+        assert d.ttest_mean(1)[2] == 0
+        assert np.isnan(d.tconfint_mean()).all()
+        assert np.isnan(d.zconfint_mean()).all()
+        assert np.isnan(d.ttost_mean(-1, 1)[0])
+        assert np.isnan(d.ztost_mean(-1, 1)[0])
+        assert np.isnan(ttost_paired([3.0], [2.5], -1, 1)[0])
+
+
+def test_weights_summing_to_one_std_mean():
+    # std_mean divides by sqrt(sum_weights - 1), inf in statsmodels 0.15.0
+    d = DescrStatsW(np.array([1.0, 2.0, 4.0]), weights=[0.25, 0.25, 0.5])
+    with np.errstate(divide="ignore"):
+        assert d.std_mean == np.inf
+
+
 def test_var_extreme_scale_2d():
     # Columns at different scales need to be rescaled independently.
     x = np.column_stack(

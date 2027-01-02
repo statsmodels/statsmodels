@@ -348,7 +348,9 @@ class DescrStatsW:
                 np.divide(self.sum_weights - self.ddof, self.sum_weights)
             )
 
-        return std / np.sqrt(self.sum_weights - 1)
+        # nan or inf for one observation; std is a float subclass, which raises
+        # ZeroDivisionError in std / 0
+        return np.divide(std, np.sqrt(self.sum_weights - 1))
 
     def quantile(self, probs, return_pandas=True):
         """
