@@ -712,6 +712,53 @@ def test_aggregate_raters_n_cat():
     assert_equal(categories, [0, 1, 2])
 
 
+_RATINGS_NAN = [[1, 2, np.nan], [1, np.nan, np.nan]]
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        _RATINGS_NAN,
+        np.array(_RATINGS_NAN, dtype=np.float32),
+        pd.DataFrame(_RATINGS_NAN),
+    ],
+    ids=["list", "float32", "dataframe"],
+)
+def test_aggregate_raters_nan_deprecated(data):
+    # the table is unchanged, nan is one more category
+    with pytest.warns(FutureWarning, match="nan in data is deprecated") as record:
+        counts, categories = aggregate_raters(data)
+    assert record[0].filename == __file__
+    assert_equal(counts, [[1, 1, 1], [1, 0, 2]])
+    assert_equal(categories, [1, 2, np.nan])
+
+
+def test_aggregate_raters_nan_object():
+    # np.unique does not merge the nan of an object array and, depending on the
+    # NumPy version, splits the rating 1 that a nan separates
+    data = np.array(_RATINGS_NAN, dtype=object)
+    if np.sum(np.unique(data.ravel()) == 1) > 1:
+        with pytest.raises(ValueError, match="split into several categories"):
+            aggregate_raters(data)
+        return
+    with pytest.warns(FutureWarning, match="nan in data is deprecated"):
+        counts, categories = aggregate_raters(data)
+    assert_equal(counts.sum(1), [3, 3])
+    assert_equal(counts[:, categories == 1], [[1], [1]])
+    assert_equal(counts[:, categories == 2], [[1], [0]])
+
+
+@pytest.mark.parametrize(
+    "data",
+    [[["a", "nan"], ["b", "b"]], [[1.0, 2.0], [2.0, -1.0]]],
+    ids=["str", "float"],
+)
+def test_aggregate_raters_no_warning_without_nan(data):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        aggregate_raters(data)
+
+
 @pytest.mark.parametrize(
     "data",
     [
