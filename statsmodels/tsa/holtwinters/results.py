@@ -63,6 +63,10 @@ class HoltWintersResults(Results):
         Optimization results if the parameters were optimized to fit the data.
     """
 
+    # the correction of remove_bias. A class attribute for results pickled by
+    # an earlier version
+    _bias = 0.0
+
     def __init__(
         self,
         model,
@@ -735,6 +739,8 @@ class HoltWintersResults(Results):
 
         if lamda is not None:
             y = inv_boxcox(y, lamda)
+        # remove_bias shifts the forecasts on the scale of the data
+        y = y + self._bias
 
         sim = np.atleast_1d(np.squeeze(y))
         if y.shape[0] == 1 and y.size > 1:

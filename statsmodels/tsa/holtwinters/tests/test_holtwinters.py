@@ -949,6 +949,49 @@ def test_debiased():
     assert isinstance(res2.summary().as_text(), str)
 
 
+@pytest.mark.parametrize("use_boxcox", [False, "log"])
+def test_remove_bias_residuals_criteria_and_simulation(use_boxcox):
+    # The correction was added to the fitted values and forecasts, while the
+    # residuals, sse, the information criteria and simulate ignored it
+    mod = ExponentialSmoothing(
+        housing_data,
+        trend="add",
+        seasonal="add",
+        initialization_method="estimated",
+        use_boxcox=use_boxcox,
+    )
+    kwargs = {
+        "smoothing_level": 0.3,
+        "smoothing_trend": 0.1,
+        "smoothing_seasonal": 0.2,
+        "optimized": False,
+    }
+    raw = mod.fit(**kwargs)
+    res = mod.fit(remove_bias=True, **kwargs)
+    y = housing_data.iloc[:, 0].to_numpy()
+    fitted = np.asarray(res.fittedvalues)
+    bias = np.mean(y - raw.fittedvalues)
+    assert_allclose(fitted, raw.fittedvalues + bias, rtol=1e-12)
+
+    # The residuals are differences of values near 100, so rounding is 1e-14
+    assert_allclose(res.resid, y - fitted, atol=1e-10)
+    nobs = y.shape[0]
+    sse = np.sum((y - fitted) ** 2)
+    assert_allclose(res.sse, sse, rtol=1e-12)
+    aic = nobs * np.log(sse / nobs) + 2 * res.k
+    assert_allclose(res.aic, aic, rtol=1e-12)
+    assert_allclose(res.bic, aic + (np.log(nobs) - 2) * res.k, rtol=1e-12)
+    aicc = aic + 2 * (res.k + 1) * (res.k + 2) / (nobs - res.k - 2)
+    assert_allclose(res.aicc, aicc, rtol=1e-12)
+
+    # Without errors the simulated paths are the forecasts, and from within
+    # the sample they start at the fitted value
+    sim = res.simulate(6, random_errors=np.zeros((6, 1)))
+    assert_allclose(sim, res.forecast(6), rtol=1e-12)
+    sim = res.simulate(1, anchor=10, random_errors=np.zeros((1, 1)))
+    assert_allclose(sim, fitted[10], rtol=1e-12)
+
+
 @pytest.mark.smoke
 @pytest.mark.parametrize("trend", TRENDS)
 @pytest.mark.parametrize("seasonal", SEASONALS)

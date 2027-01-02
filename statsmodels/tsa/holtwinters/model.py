@@ -1210,6 +1210,11 @@ class ExponentialSmoothing(TimeSeriesModel):
         remove_bias : bool, optional
             Remove bias from forecast values and fitted values by enforcing
             that the average residual is equal to zero.
+
+            .. versionchanged:: 0.16.0
+
+               The residuals, ``sse``, the information criteria and
+               simulated paths include the correction. They ignored it.
         start_params : array_like, optional
             Starting values to used when optimizing the fit.  If not provided,
             starting values are determined using a combination of grid search
@@ -1672,6 +1677,10 @@ class ExponentialSmoothing(TimeSeriesModel):
         level = lvls[1 : nobs + 1].copy()
         if use_boxcox or use_boxcox == "log" or isinstance(use_boxcox, float):
             fitted = inv_boxcox(fitted, lamda)
+        # The correction is a part of the fitted values and the forecasts, and
+        # so of the residuals, the sse and the information criteria
+        bias = (data - fitted[: -h - 1]).mean() if remove_bias else 0.0
+        fitted += bias
         err = fitted[: -h - 1] - data
         sse = err.T @ err
         # (s0 + gamma) + (b0 + beta) + (l0 + alpha) + phi
@@ -1686,8 +1695,6 @@ class ExponentialSmoothing(TimeSeriesModel):
         aicc = aic + aicc_penalty
         bic = self.nobs * np.log(sse / self.nobs) + k * np.log(self.nobs)
         resid = data - fitted[: -h - 1]
-        if remove_bias:
-            fitted += resid.mean()
         params = {
             "smoothing_level": alpha,
             "smoothing_trend": beta,
@@ -1753,6 +1760,8 @@ class ExponentialSmoothing(TimeSeriesModel):
             params_formatted=formatted,
             optimized=optimized,
         )
+        # used by simulate
+        hwfit._bias = float(bias)
         return HoltWintersResultsWrapper(hwfit)
 
 
