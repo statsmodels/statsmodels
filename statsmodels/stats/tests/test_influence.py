@@ -1098,7 +1098,51 @@ def test_olsinfluence_looo_closed_form(leverage_one):
             resid_ext[5] = infl.resid_studentized_external[5]
         assert_allclose(infl.resid_studentized_external, resid_ext, rtol=1e-10)
     cov_ratio = det_cov_params / np.linalg.det(res.cov_params())
+    if leverage_one:
+        # not defined for the observation that has its own parameter
+        cov_ratio[5] = np.nan
     assert_allclose(infl.cov_ratio, cov_ratio, rtol=1e-10)
+
+
+@pytest.mark.parametrize("case", ["robust cov", "rank deficient", "many columns"])
+def test_olsinfluence_cov_ratio(case):
+    # (s2_without_i / s2) ** rank / (1 - h_i) of Belsley, Kuh and Welsch, as
+    # covratio in R
+    rng = np.random.default_rng(20270102)
+    nobs = 80
+    k_vars = 40 if case == "many columns" else 3
+    exog = add_constant(rng.standard_normal((nobs, k_vars - 1)))
+    endog = exog[:, :3].sum(1) + rng.standard_normal(nobs)
+    fit_kwds = {}
+    if case == "robust cov":
+        fit_kwds = {"cov_type": "HC1"}
+    elif case == "many columns":
+        # the determinant of the covariance of the estimates underflows
+        exog = exog * 1e4
+
+    rank = k_vars
+    if case == "rank deficient":
+        exog = np.column_stack([exog, exog[:, 1]])
+    with warnings.catch_warnings():
+        # the regression and the leave-one-out regressions warn
+        warnings.simplefilter("ignore", SingularMatrixWarning)
+        res = OLS(endog, exog).fit(**fit_kwds)
+        cov_ratio = OLSInfluence(res).cov_ratio
+
+    def ssr_hat(y, x):
+        q = np.linalg.svd(x / np.linalg.norm(x, axis=0), full_matrices=False)[0]
+        q = q[:, :rank]
+        resid = y - q @ (q.T @ y)
+        return resid @ resid, (q**2).sum(1)
+
+    ssr, hat = ssr_hat(endog, exog)
+    expected = []
+    for i in range(nobs):
+        keep = np.arange(nobs) != i
+        ssr_i = ssr_hat(endog[keep], exog[keep])[0]
+        ratio = (ssr_i / (nobs - 1 - rank)) / (ssr / (nobs - rank))
+        expected.append(ratio**rank / (1 - hat[i]))
+    assert_allclose(cov_ratio, expected, rtol=1e-8)
 
 
 def test_olsinfluence_looo_loop_matches_closed_form():
@@ -1787,7 +1831,7 @@ def test_olsinfluence_wls_looo_rank_deficient(case):
     assert_allclose(infl.resid_press[keep], resid_press[keep], rtol=1e-8)
 
     if case == "leverage_one":
-        # full rank exog, the covariance ratio and Cook's distance are defined
+        # full rank exog, the determinants and Cook's distance are defined
         assert res.model.rank == k_vars
         assert_allclose(
             infl.det_cov_params_not_obsi,
@@ -1796,8 +1840,13 @@ def test_olsinfluence_wls_looo_rank_deficient(case):
             atol=1e-12 * np.abs(det_cov_params).max(),
         )
         cov_ratio = det_cov_params / np.linalg.det(res.cov_params())
+        # not defined for the observation that has its own parameter
+        cov_ratio[5] = np.nan
         assert_allclose(
-            infl.cov_ratio, cov_ratio, rtol=1e-10, atol=1e-12 * cov_ratio.max()
+            infl.cov_ratio,
+            cov_ratio,
+            rtol=1e-10,
+            atol=1e-12 * np.nanmax(cov_ratio),
         )
         xtwx = wexog.T @ wexog
         dfbeta = res.params - params
