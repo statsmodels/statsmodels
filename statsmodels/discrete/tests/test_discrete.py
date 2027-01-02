@@ -28,6 +28,7 @@ from numpy.testing import (
 import pandas as pd
 import pytest
 from scipy import stats
+from scipy.special import log_expit, log_ndtr
 from scipy.stats import nbinom
 
 from statsmodels import option_context
@@ -7110,6 +7111,60 @@ def test_logit_loglikeobs_extreme_linpred():
     assert np.all(np.isfinite(loglike))
     assert_allclose(loglikeobs, log_expit(z), rtol=1e-14)
     assert_allclose(loglike, loglikeobs.sum(), rtol=1e-14)
+
+
+@pytest.mark.parametrize("method", ["newton", "bfgs", "nm", "powell"])
+def test_logit_proportions(method):
+    # The log-likelihood of proportions is the quasi-log-likelihood of the
+    # fractional logit model. Only the signs of 2y - 1 were used, which is
+    # correct for 0 and 1 only: llf was wrong and "nm" and "powell" converged
+    # to other parameters.
+    rng = np.random.default_rng(3)
+    nobs = 200
+    exog = np.column_stack([np.ones(nobs), rng.standard_normal(nobs)])
+    endog = rng.binomial(20, 1 / (1 + np.exp(-exog @ [0.3, 1.0]))) / 20
+    assert ((endog > 0) & (endog < 1)).any()
+
+    res_glm = sm.GLM(endog, exog, family=sm.families.Binomial()).fit(tol=1e-12)
+    kwds = {"newton": {}, "bfgs": {"gtol": 1e-10}}
+    kwds = kwds.get(method, {"xtol": 1e-10, "ftol": 1e-10})
+    model = Logit(endog, exog)
+    res = model.fit(method=method, maxiter=2000, disp=0, **kwds)
+    # rtol: the precision of the optimizers that only use the log-likelihood
+    assert_allclose(res.params, res_glm.params, rtol=1e-5)
+
+    linpred = exog @ res.params
+    llobs = endog * log_expit(linpred) + (1 - endog) * log_expit(-linpred)
+    assert_allclose(model.loglikeobs(res.params), llobs, rtol=1e-12)
+    assert_allclose(res.llf, llobs.sum(), rtol=1e-12)
+    mean = endog.mean()
+    llnull = nobs * (mean * np.log(mean) + (1 - mean) * np.log1p(-mean))
+    assert_allclose(res.llnull, llnull, rtol=1e-8)
+    assert_allclose(res.prsquared, 1 - llobs.sum() / llnull, rtol=1e-7)
+    assert_allclose(res.aic, -2 * llobs.sum() + 4, rtol=1e-12)
+    # the GLM computes the deviance residuals with other code
+    resid_dev = res_glm.family.resid_dev(endog, res.predict())
+    # atol: a residual near zero is the root of a difference of nearly equal
+    # log-likelihoods
+    assert_allclose(res.resid_dev, resid_dev, rtol=1e-8, atol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "model_class, logcdf",
+    [(Logit, log_expit), (Probit, log_ndtr)],
+)
+def test_binary_resid_dev_probability_near_0_or_1(model_class, logcdf):
+    # the probabilities round to 0 or 1, log(1 - p) and log(p) were inf or 0
+    x = np.array([-30.0, -10.0, -1.0, 0.0, 1.0, 10.0, 30.0] * 2)
+    endog = np.repeat([0.0, 1.0], 7)
+    exog = np.column_stack([np.ones_like(x), x])
+    res = model_class(endog, exog).fit(
+        start_params=[0.0, 1.0], maxiter=0, disp=0, warn_convergence=False
+    )
+    assert_allclose(res.params, [0, 1], rtol=1e-12)
+    sign = 2 * endog - 1
+    expected = sign * np.sqrt(-2 * logcdf(sign * x))
+    assert_allclose(res.resid_dev, expected, rtol=1e-12)
 
 
 def test_probit_loglikeobs_extreme_linpred():
