@@ -512,6 +512,37 @@ def test_runstest_2samp_with_ties_integer_input():
     assert_allclose(res, res_float, rtol=1e-12)
 
 
+@pytest.mark.parametrize(
+    "x, y, expected",
+    [
+        # 0.1 + 0.2 is the next float after 0.3, so it is not tied with it
+        (
+            [0.1 + 0.2, 0.3, 0.5, 0.7, 0.9, 1.1, 1.3],
+            [0.3, 0.5, 0.9, 1.3, 1.5, 1.7],
+            (0.022428065200812749, 0.982106493186492013),
+        ),
+        # infinite values are tied with each other
+        (
+            [1.0, 2.0, np.inf, 5.0],
+            [np.inf, 4.0, 6.0],
+            (0.060633906259083027, 0.951650769902001814),
+        ),
+    ],
+    ids=["rounding", "inf"],
+)
+def test_runstest_2samp_ties_are_equal_values(x, y, expected):
+    # expected: the larger p-value of the two orderings of the tied values,
+    # each with DescTools::RunsTest(labels, exact=FALSE) in R 4.6.2
+    with pytest.warns(HypothesisTestWarning, match="ties detected"):
+        res = runstest_2samp(x, y)
+    assert_allclose(res, expected, rtol=1e-12)
+
+
+def test_runstest_2samp_all_tied():
+    with pytest.raises(ValueError, match="all observations are equal"):
+        runstest_2samp([1.0, 1.0, 1.0], [1.0, 1.0])
+
+
 def _runs_2samp_args(**kwargs):
     rng = np.random.default_rng(11301)
     args = {"x": rng.standard_normal(20), "groups": np.repeat([0, 1], 10)}
