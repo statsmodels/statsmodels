@@ -1,0 +1,3 @@
+- ``samplesize_rank_compare_onetail`` computes the relative effect of samples
+  of different sizes correctly. It gave wrong sample sizes and relative effects
+  below 0. :pr:`13045`
