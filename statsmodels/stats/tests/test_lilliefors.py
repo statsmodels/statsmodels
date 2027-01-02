@@ -195,6 +195,16 @@ def test_kstest_exponential_r_reference(nobs, power, statistic, pvalue, atol):
     assert_allclose(res[1], pvalue, rtol=0, atol=atol)
 
 
+def test_kstest_exponential_negative_mean():
+    # -x gave the same statistic and p-value as x
+    rng = np.random.default_rng(20270102)
+    x = rng.exponential(size=50)
+    with pytest.raises(ValueError, match="mean of x must be positive"):
+        kstest_exponential(-x)
+    with pytest.raises(ValueError, match="mean of x must be positive"):
+        lilliefors(-x, dist="exp", pvalmethod="approx")
+
+
 def test_get_lilliefors_errors():
     with pytest.raises(ValueError):
         get_lilliefors_table(dist="unknown")

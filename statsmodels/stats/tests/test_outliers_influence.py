@@ -63,6 +63,20 @@ def test_reset_ramsey_lmtest(degree, fvalue, df_num, df_denom, pvalue):
     assert_equal((res.df_num, res.df_denom), (df_num, df_denom))
 
 
+@pytest.mark.parametrize("weights", [None, np.arange(1.0, 31.0)])
+def test_reset_ramsey_constant_only(weights):
+    # there are no fitted values to take powers of, but a p-value was returned
+    rng = np.random.default_rng(20270102)
+    endog = rng.standard_normal(30)
+    exog = np.ones((30, 1))
+    if weights is None:
+        res = OLS(endog, exog).fit()
+    else:
+        res = WLS(endog, exog, weights=weights).fit()
+    with pytest.raises(ValueError, match="only a constant column"):
+        reset_ramsey(res)
+
+
 def test_reset_ramsey_degree_validation():
     # degrees below 2 have no powers to test and used to leak a bare numpy
     # error from the empty vander matrix

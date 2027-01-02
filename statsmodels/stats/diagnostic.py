@@ -1989,6 +1989,10 @@ def het_goldfeldquandt(
         split+drop, where split and drop are the indices (given by rounding
         if specified as fraction). The first sample is [0:split], the
         second sample is [split+drop:]
+
+        .. versionchanged:: 0.16.0
+
+           A negative value raises a ValueError. The two samples overlapped.
     alternative : {"increasing", "decreasing", "two-sided"}, default "increasing"
         This specifies the alternative for the p-value calculation.
     store : bool, default False
@@ -2105,6 +2109,9 @@ def het_goldfeldquandt(
 
     if drop is None:
         start2 = split
+    elif drop < 0:
+        # the F test requires subsamples that do not overlap
+        raise ValueError(f"drop must be non-negative, got {drop}")
     elif 0 < drop < 1:
         start2 = split + int(nobs * drop)
     else:
@@ -2562,6 +2569,10 @@ def linear_rainbow(
         A results instance from a linear regression.
     frac : float, default 0.5
         The fraction of the data to include in the center model.
+
+        .. versionchanged:: 0.16.0
+
+           A value larger than 1 raises a ValueError.
     order_by : ndarray, Series, list of int, str or list of str, optional
         If an ndarray, or a Series or a list of integers with one element per
         observation, it holds the position of each observation in the order
@@ -2669,6 +2680,9 @@ def linear_rainbow(
     if not isinstance(res, RegressionResultsWrapper):
         raise TypeError("res must be a results instance from a linear model.")
     frac = float_like(frac, "frac")
+    if frac > 1:
+        # slicing gave a subset that is not the requested fraction
+        raise ValueError(f"frac must not be larger than 1, got {frac}")
 
     use_distance = bool_like(use_distance, "use_distance")
     nobs = res.nobs
@@ -2956,7 +2970,13 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
         Results from estimation of a regression model.
     skip : int, default None
         The number of observations to use for initial OLS, if None then skip is
-        set equal to the number of regressors (columns in exog).
+        set equal to the number of regressors (columns in exog). It cannot be
+        less than the rank of exog, unless lamda is positive.
+
+        .. versionchanged:: 0.16.0
+
+           A smaller value raises a ValueError. The first regressions did not
+           identify the parameters.
     lamda : float, default 0.0
         The weight for Ridge correction to initial (X'X)^{-1}.
     alpha : {0.90, 0.95, 0.99}, default 0.95
@@ -3064,6 +3084,12 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
     nobs, nvars = x.shape
     if skip is None:
         skip = nvars
+    elif not lamda > 0 and skip < np.linalg.matrix_rank(x):
+        # the parameters of the first windows are not identified
+        raise ValueError(
+            f"skip must be at least the rank of exog, got {skip}, and the "
+            f"rank is {np.linalg.matrix_rank(x)}"
+        )
     rparams = np.nan * np.zeros((nobs, nvars))
     rresid = np.nan * np.zeros(nobs)
     rypred = np.nan * np.zeros(nobs)
@@ -3251,6 +3277,9 @@ def breaks_cusumolsresid(resid, ddof=0):
        Integer and boolean ``resid`` are converted to double. The sum of
        squares of small integer data overflowed and gave a wrong statistic.
 
+       An array with more than one column raises a ValueError. The columns were
+       joined into one series.
+
        Complex ``resid`` with a nonzero imaginary part is deprecated and gives a
        ``FutureWarning``. It will raise a ``TypeError`` after statsmodels 0.18 is
        released.
@@ -3260,7 +3289,9 @@ def breaks_cusumolsresid(resid, ddof=0):
     Ploberger, Werner, and Walter Kramer. “The Cusum Test with OLS Residuals.”
     Econometrica 60, no. 2 (March 1992): 271-285.
     """
-    resid = array_like(resid, "resid", dtype=np.floating, allow_complex=False).ravel()
+    resid = array_like(
+        np.squeeze(resid), "resid", ndim=1, dtype=np.floating, allow_complex=False
+    )
     nobs = len(resid)
     nobssigma2 = (resid**2).sum()
     if ddof > 0:
