@@ -962,6 +962,31 @@ class Test_Factor:
         sr2 = np.linalg.solve(mat, rhs)
         assert_almost_equal(sr1, sr2)
 
+    @pytest.mark.parametrize("kind", ["array", "list", "series"])
+    @pytest.mark.parametrize("method", ["solve", "decorrelate"])
+    def test_rhs_vector(self, method, kind):
+        # A 1-d rhs was broadcast against diag to a square matrix
+        rng = np.random.default_rng(5681945)
+        fac = FactoredPSDMatrix(np.linspace(1, 2, 6), rng.standard_normal((6, 2)))
+        rhs = rng.standard_normal(6)
+        vector = {"array": rhs, "list": rhs.tolist(), "series": pd.Series(rhs)}
+        res = getattr(fac, method)(vector[kind])
+        assert res.shape == (6,)
+        assert_allclose(res, getattr(fac, method)(rhs[:, None])[:, 0], rtol=1e-13)
+
+    @pytest.mark.parametrize("diag", [2.5, 2, [2.5], np.linspace(1, 2, 6)[:, None]])
+    def test_diag_shapes(self, diag):
+        # A single value was only used once in logdet and added to every
+        # element in to_matrix. A column raised.
+        rng = np.random.default_rng(5681946)
+        root = rng.standard_normal((6, 2))
+        fac = FactoredPSDMatrix(diag, root)
+        mat = np.diag(np.ravel(diag) * np.ones(6)) + root @ root.T
+        assert_allclose(fac.to_matrix(), mat, rtol=1e-13)
+        assert_allclose(fac.logdet(), np.linalg.slogdet(mat)[1], rtol=1e-12)
+        rhs = rng.standard_normal((6, 2))
+        assert_allclose(fac.solve(rhs), np.linalg.solve(mat, rhs), rtol=1e-10)
+
     @pytest.mark.parametrize("method", ["solve", "decorrelate"])
     def test_rhs_dataframe(self, method):
         # A DataFrame rhs gives a DataFrame with the same values
