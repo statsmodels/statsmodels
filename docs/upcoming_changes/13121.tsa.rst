@@ -1,0 +1,2 @@
+- ``x13_arima_analysis`` raised an ``X13Error`` for a ``rawspec`` with more
+  than one blank between ``x11`` and its brace. :pr:`13121`

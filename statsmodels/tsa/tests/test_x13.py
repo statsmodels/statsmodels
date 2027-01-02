@@ -351,6 +351,15 @@ x11 {
             x13_arima_analysis(dataset, rawspec=ft.name)
 
 
+@pytest.mark.parametrize("x11", ["x11  {}", "x11\n\n{}", "X11 \t {save=(d10)}"])
+def test_rawspec_x11_followed_by_blanks(x11):
+    # the x11 spec was not found and a second one was appended
+    spec = x13_arima_analysis(gdp, rawspec="series{}\n" + x11, speconly=True)
+
+    assert len(re.findall(r"(?i)x11\s*\{", spec)) == 1
+    assert "d11 d12 d13" in spec
+
+
 def test_exog_column_called_name():
     gdp = quarterly_data.realgdp
     # pulses of known size; the regressors cover the year that X-13 forecasts
