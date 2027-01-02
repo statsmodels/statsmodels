@@ -539,6 +539,26 @@ def test_gradient_momcond(centered):
     assert_allclose(grad, expected, rtol=1e-6, atol=1e-10)
 
 
+@pytest.mark.parametrize("centered", [True, False])
+def test_jac_error_step(centered):
+    # centered and epsilon were ignored
+    def func(params, exog):
+        return np.exp(exog @ params)
+
+    rng = np.random.default_rng(20270102)
+    x = rng.standard_normal((20, 2))
+    y = func(np.array([0.1, 0.2]), x) + rng.standard_normal(20)
+    mod = NonlinearIVGMM(y, x, x, func)
+    params, step = np.array([0.1, 0.2]), 0.1
+    expected = []
+    for e in step * np.eye(2):
+        low, size = (params - e / 2, step) if centered else (params, step)
+        high = params + e / 2 if centered else params + e
+        expected.append(-(func(high, x) - func(low, x)) / size)
+    res = mod.jac_error(params, None, centered=centered, epsilon=step)
+    assert_allclose(res, np.column_stack(expected), rtol=1e-10)
+
+
 class GMMLogit(gmm.GMM):
     # score of the logit model
     def momcond(self, params):
