@@ -23,7 +23,11 @@ from scipy.stats import t
 from statsmodels.datasets import grunfeld, macrodata
 from statsmodels.regression.linear_model import GLS, GLSAR, OLS, WLS
 import statsmodels.stats.sandwich_covariance as sw
-from statsmodels.tools.sm_exceptions import InvalidTestWarning, ValueWarning
+from statsmodels.tools.sm_exceptions import (
+    InvalidTestWarning,
+    SingularMatrixWarning,
+    ValueWarning,
+)
 from statsmodels.tools.tools import add_constant
 from statsmodels.tsa.tsatools import lagmat
 
@@ -1908,3 +1912,64 @@ def test_compare_lm_test_nonrobust_matches_r_bgtest(grunfeld_models):
     assert_allclose(lm, 133.880819119556, rtol=1e-10)
     assert_allclose(pvalue, 8.47519134034253e-30, rtol=1e-8)
     assert df_diff == 2
+
+
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC1", "HAC", "cluster"])
+def test_compare_lm_test_ill_conditioned(cov_type):
+    # A quadratic trend in the weeks of 2020 to 2022, in decimal years. The
+    # statistic was wrong by 1% to 10%
+    nobs = 156
+    time = 2020 + np.arange(nobs) / 52
+    centered = time - time.mean()
+    rng = np.random.default_rng(54321)
+    endog = 0.5 * centered + 0.4 * centered**2 + rng.standard_normal(nobs)
+    exog = np.column_stack([np.ones(nobs), time, time**2])
+    groups = np.arange(nobs) // 4
+    cov_kwds = {"HAC": {"maxlags": 2}, "cluster": {"groups": groups}}
+    kwds = {}
+    if cov_type in cov_kwds:
+        kwds["cov_kwds"] = cov_kwds[cov_type]
+    res = OLS(endog, exog).fit(cov_type=cov_type, **kwds)
+    restricted = OLS(endog, exog[:, :2]).fit()
+    lm, _, df_diff = res.compare_lm_test(restricted)
+
+    # n s' S^-1 s with the centered time, which spans the same spaces and is
+    # well conditioned
+    exog_c = np.column_stack([np.ones(nobs), centered, centered**2])
+    params = np.linalg.lstsq(exog_c[:, :2], endog, rcond=None)[0]
+    resid = endog - exog_c[:, :2] @ params
+    scores = exog_c * resid[:, None]
+    score = scores.mean(0)
+    dev = scores - score
+    if cov_type == "nonrobust":
+        cov = np.mean(resid**2) * exog_c.T @ exog_c / nobs
+    elif cov_type == "HC1":
+        cov = dev.T @ dev / nobs
+    elif cov_type == "HAC":
+        cov = dev.T @ dev
+        for lag, weight in ((1, 2 / 3), (2, 1 / 3)):
+            cross = dev[lag:].T @ dev[:-lag]
+            cov += weight * (cross + cross.T)
+        cov /= nobs
+    else:
+        sums = np.array([dev[groups == g].sum(0) for g in np.unique(groups)])
+        cov = sums.T @ sums / nobs
+    expected = nobs * score @ np.linalg.solve(cov, score)
+    assert df_diff == 1
+    assert_allclose(lm, expected, rtol=1e-7)
+
+
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC1"])
+def test_compare_lm_test_rank_deficient(cov_type):
+    # A redundant column in the full model does not change the test
+    rng = np.random.default_rng(54322)
+    exog = add_constant(rng.standard_normal((50, 2)))
+    endog = 0.3 * exog[:, 2] + rng.standard_normal(50)
+    redundant = np.column_stack([exog, exog[:, 1] + exog[:, 2]])
+    with pytest.warns(SingularMatrixWarning):
+        res = OLS(endog, redundant).fit(cov_type=cov_type)
+    restricted = OLS(endog, exog[:, :2]).fit()
+    lm, _, df_diff = res.compare_lm_test(restricted)
+    expected = OLS(endog, exog).fit(cov_type=cov_type)
+    assert df_diff == 1
+    assert_allclose(lm, expected.compare_lm_test(restricted)[0], rtol=1e-10)
