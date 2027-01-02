@@ -4592,7 +4592,10 @@ def range_unit_root_test(x, store=False, *, result_object: bool | None = None):
     Notes
     -----
     The critical values are interpolated in the number of observations from
-    Table 1 of Aparicio et al. (2006). The p-value is the smallest tabulated
+    Table 1 of Aparicio et al. (2006). Those for 5000 observations, the last
+    row of the table, are used as the asymptotic critical values of longer
+    series. A ValueError is raised for fewer than 25 observations, the first
+    row. The p-value is the smallest tabulated
     probability level whose critical value is larger than the statistic. If
     the computed statistic is below the 1% critical value or at or above the
     95% critical value, then an ``InterpolationWarning`` is issued. In the
@@ -4600,6 +4603,8 @@ def range_unit_root_test(x, store=False, *, result_object: bool | None = None):
     the second it is larger than the reported 0.95.
 
     .. versionchanged:: 0.16.0
+
+       Series with more than 5000 observations raised a ``ValueError``.
 
        The null hypothesis is documented correctly: the null is that `x` has
        a unit root, and it is rejected for small values of the statistic. The
@@ -4645,11 +4650,11 @@ def range_unit_root_test(x, store=False, *, result_object: bool | None = None):
         ]
     )
 
-    # Interpolation for nobs
+    # Interpolation for nobs, the last row is used as the asymptotic values
     inter_crit = np.zeros((1, crit.shape[1]))
     for i in range(crit.shape[1]):
         f = interp1d(n, crit[:, i])
-        inter_crit[0, i] = f(nobs)
+        inter_crit[0, i] = f(min(nobs, n[-1]))
 
     # Calculate RUR stat
     xs = pd.Series(x)

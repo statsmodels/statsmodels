@@ -2070,6 +2070,22 @@ class TestRUR:
 
         return rur_stat, p_value, crit_dict
 
+    @pytest.mark.parametrize("nobs", [5001, 20000])
+    def test_longer_than_table(self, nobs):
+        # the critical values for 5000 observations are the asymptotic ones
+        x = np.random.default_rng(0).standard_normal(nobs).cumsum()
+        res = range_unit_root_test(x, result_object=True)
+        new_max = np.sum(x[1:] > np.maximum.accumulate(x)[:-1])
+        new_min = np.sum(x[1:] < np.minimum.accumulate(x)[:-1])
+        assert_allclose(res.statistic, (new_max + new_min) / np.sqrt(nobs))
+        assert res.critical_values == {
+            "10%": 1.4729,
+            "5%": 1.3408,
+            "2.5%": 1.2402,
+            "1%": 1.1377,
+        }
+        assert res.pvalue == 0.9
+
     def test_fail_nonvector_input(self):
         with pytest.warns(InterpolationWarning):
             range_unit_root_test(self.x, result_object=False)

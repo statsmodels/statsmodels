@@ -1,0 +1,3 @@
+- ``range_unit_root_test`` accepts series with more than 5000 observations, for
+  which it raised a ``ValueError``. The critical values for 5000 observations
+  are used as the asymptotic ones. :pr:`12974`
