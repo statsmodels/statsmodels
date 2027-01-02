@@ -8,7 +8,7 @@ import statsmodels.api as sm
 
 data = sm.datasets.elnino.load()
 
-# Create a HDR functional boxplot. We see that the years 1982-83 and 1997-98 are
+# Create a HDR functional boxplot. We see that the years 1983 and 1997-98 are
 # outliers; these are the years where El Nino (a climate pattern
 # characterized by warming up of the sea surface and higher air pressures)
 # occurred with unusual intensity.

@@ -88,20 +88,6 @@ def test_hdr_basic(close_figures):
     quant_t = np.vstack(
         [
             [
-                24.36,
-                25.42,
-                25.40,
-                24.96,
-                24.21,
-                23.35,
-                22.50,
-                21.89,
-                22.04,
-                22.88,
-                24.57,
-                25.89,
-            ],
-            [
                 27.25,
                 28.23,
                 28.85,
@@ -206,7 +192,8 @@ def test_hdr_basic(close_figures):
 
     labels_pos = np.all(np.isin(data, hdr.outliers).reshape(data.shape), axis=1)
     outliers = labels[labels_pos]
-    assert_equal([1982, 1983, 1997, 1998], outliers)
+    # 1982, whose density is the level of the threshold, is not an outlier
+    assert_equal([1983, 1997, 1998], outliers)
     assert_equal(labels[hdr.outliers_idx], outliers)
 
 
@@ -439,10 +426,10 @@ def test_hdr_threshold(close_figures):
 @pytest.mark.parametrize(
     "make_data, expected_labels",
     [
-        (list, ["4", "33", "47", "48"]),
-        (lambda x: [list(row) for row in x], ["4", "33", "47", "48"]),
+        (list, ["33", "47", "48"]),
+        (lambda x: [list(row) for row in x], ["33", "47", "48"]),
         # a DataFrame labels the curves with its index
-        (lambda x: pd.DataFrame(x, index=labels), ["1954", "1983", "1997", "1998"]),
+        (lambda x: pd.DataFrame(x, index=labels), ["1983", "1997", "1998"]),
     ],
     ids=["list-of-arrays", "list-of-lists", "DataFrame"],
 )
@@ -450,13 +437,13 @@ def test_hdr_data_sequence(close_figures, make_data, expected_labels):
     # The documented data are a sequence of curves. A list has an ``index``
     # method, which was taken for the labels of a DataFrame.
     # One component and the brute force optimizer in this process: fast, and
-    # the outliers are the same four curves as for the array.
+    # the outliers are the same three curves as for the array.
     kwargs = {"ncomp": 1, "use_brute": True, "n_jobs": 1, "kernel_rng": 1234567}
     fig, ax = plt.subplots()
     _, hdr = hdrboxplot(make_data(data), ax=ax, **kwargs)
     _, expected = hdrboxplot(data, **kwargs)
-    assert_equal(hdr.outliers_idx, [4, 33, 47, 48])
-    assert_equal(hdr.outliers, data[[4, 33, 47, 48]])
+    assert_equal(hdr.outliers_idx, [33, 47, 48])
+    assert_equal(hdr.outliers, data[[33, 47, 48]])
     assert_allclose(hdr.median, expected.median, rtol=1e-12)
     legend = [t.get_text() for t in ax.get_legend().get_texts()]
     assert legend == expected_labels
@@ -566,7 +553,8 @@ def _hdr_one_component_by_grid(curves, kernel_rng):
     pdf = kde.pdf(factors)
 
     def level(coverage):
-        return np.percentile(pdf, (1 - coverage) * 100, method="midpoint")
+        # (n - 1) * (1 - coverage) is an integer here, an order statistic
+        return np.sort(pdf)[round((len(pdf) - 1) * (1 - coverage))]
 
     grid = np.linspace(factors.min(), factors.max(), 20001)
     grid_pdf = kde.pdf(grid[:, None])
@@ -599,7 +587,7 @@ def test_hdr_brute_one_process(close_figures):
     expected = _hdr_one_component_by_grid(data, kernel_rng=1234567)
     assert_equal(hdr.outliers_idx, expected["outliers_idx"])
     assert_equal(hdr.outliers, data[expected["outliers_idx"]])
-    assert len(expected["outliers_idx"]) == 4
+    assert len(expected["outliers_idx"]) == 3
 
     # The density at the median is the largest, so does not change to first
     # order with the factor: the optimizer stops within the grid step
@@ -654,7 +642,7 @@ def test_hdr_plot_data(close_figures, as_frame, given_xdata):
         ax=ax,
     )
     out_idx = hdr.outliers_idx
-    assert_equal(out_idx, [4, 33, 47, 48])
+    assert_equal(out_idx, [33, 47, 48])
     out_labels = [str(expected_labels[i]) for i in out_idx]
 
     nobs, npts = data.shape
@@ -1325,6 +1313,32 @@ def test_hdr_physical_cpu_count_unknown(monkeypatch, tmp_path):
     monkeypatch.setitem(sys.modules, "psutil", None)
     monkeypatch.setattr(functional, "_CPUINFO", tmp_path / "missing")
     assert functional._physical_cpu_count() is None
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "threshold, outliers",
+    [
+        (0.95, [1983, 1997, 1998]),
+        (0.9, [1968, 1972, 1982, 1983, 1997, 1998]),
+    ],
+)
+def test_hdrboxplot_outliers_integer_position(close_figures, threshold, outliers):
+    # 60 * (1 - threshold) is an integer for the 61 curves, so that the level is
+    # an order statistic and exactly as many densities are below it
+    _, hdr = hdrboxplot(
+        data,
+        threshold=threshold,
+        bw=[0.05, 0.06],
+        use_brute=True,
+        ncomp=2,
+        rng=12345,
+        kernel_rng=12345,
+        n_jobs=1,
+    )
+    assert len(outliers) == round(60 * (1 - threshold))
+    assert_equal(labels[hdr.outliers_idx], outliers)
 
 
 def _cpuinfo(cores):
