@@ -5,6 +5,7 @@ from statsmodels.compat.python import PYTHON_IMPL_WASM
 
 import collections
 import inspect
+from pathlib import Path
 import warnings
 
 import numpy as np
@@ -1221,3 +1222,54 @@ def test_missing_not_a_string_raises(missing):
     arrays = _missing_arrays(1, False)
     with pytest.raises(TypeError, match="missing must be a string"):
         ProcessMLE(**arrays, missing=missing)
+
+
+# Reference values from R (mvtnorm and nlme::gls), see
+# results/generate_results_processreg.R
+RESULTS_DIR = Path(__file__).parent / "results"
+
+
+def _r_case(case):
+    # the model of a case of the R script, with its params and llf from R
+    data = pd.read_csv(RESULTS_DIR / "processreg_data.csv")
+    const = np.ones((len(data), 1))
+    x = np.column_stack((const, data["x"]))
+    z = np.column_stack((const, data["z"]))
+    endog, scale, smooth, noise = {
+        "varying_noise": ("y", z, z, z),
+        "varying": ("y0", z, z, None),
+        "gls": ("y0", z, const, None),
+        "gls_nugget": ("y1", const, const, const),
+        "gls_no_nugget": ("y1", const, const, None),
+    }[case]
+    mod = ProcessMLE(
+        data[endog].to_numpy(),
+        x,
+        scale,
+        smooth,
+        noise,
+        data["t"].to_numpy(),
+        data["g"].to_numpy(),
+    )
+    res = pd.read_csv(RESULTS_DIR / "results_processreg.csv")
+    res = res[res["case"] == case]
+    return mod, res["params"].to_numpy(), res["llf"].iloc[0]
+
+
+@pytest.mark.parametrize(
+    "case", ["varying_noise", "varying", "gls", "gls_nugget", "gls_no_nugget"]
+)
+def test_loglike_r(case):
+    mod, params, llf = _r_case(case)
+    assert_allclose(mod.loglike(params), llf, rtol=1e-10)
+
+
+def test_fit_llf_aic_bic_r():
+    mod, params, llf = _r_case("gls")
+    start = np.r_[1, 0.5, np.zeros(len(params) - 2)]
+    res = mod.fit(start, method="bfgs", minim_opts={"gtol": 1e-5})
+    # rtol: precision of the optimizer of gls
+    rtol = 1e-6
+    assert_allclose(res.llf, llf, rtol=rtol)
+    assert_allclose(res.aic, -2 * llf + 2 * len(params), rtol=rtol)
+    assert_allclose(res.bic, -2 * llf + np.log(360) * len(params), rtol=rtol)

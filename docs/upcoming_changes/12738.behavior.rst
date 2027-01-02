@@ -1,0 +1,4 @@
+- The log-likelihood of ``ProcessMLE`` includes the constant ``-nobs / 2 *
+  log(2 * pi)`` of the normal density, so ``llf``, ``aic`` and ``bic`` change.
+  Before, ``aic`` and ``bic`` could not be compared with those of other
+  models. :pr:`12738`
