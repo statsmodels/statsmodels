@@ -922,8 +922,8 @@ def test_chisquare_f_exp_adds_samples(f_obs, f_exp):
 
 @pytest.mark.parametrize(
     "f_exp",
-    [PROBS, 1.001 * 3000 * PROBS, np.full(5, 599.0)],
-    ids=["probabilities", "total-0.1-percent-larger", "total-5-smaller"],
+    [PROBS, 1.01 * 3000 * PROBS, np.full(5, 590.0)],
+    ids=["probabilities", "total-1-percent-larger", "total-50-smaller"],
 )
 @pytest.mark.parametrize("ddof", [0, 1])
 def test_chisquare_totals_differ_raises(f_exp, ddof):
@@ -942,6 +942,16 @@ def test_chisquare_totals_differ_negative_ddof():
     assert res.df == 5
     assert_allclose(res.chisq, statistic, rtol=1e-13)
     assert_allclose(res.pvalue, stats.chi2.sf(statistic, 5), rtol=1e-12)
+
+
+def test_chisquare_totals_rounded_expected():
+    # rounded expected frequencies do not have exactly the same total
+    f_obs = np.array([16, 18, 16, 14, 12, 12])
+    f_exp = np.full(6, 88 / 6)
+    expected = stats.chisquare(f_obs, f_exp)
+    for decimals, atol in ((2, 1e-3), (0, 0.06)):
+        res = chisquare(f_obs, np.round(f_exp, decimals))
+        assert_allclose(res, expected, atol=atol)
 
 
 def test_chisquare_totals_with_rounding_error():

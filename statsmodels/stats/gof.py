@@ -694,8 +694,9 @@ def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
 
         .. versionchanged:: 0.16.0
 
-           ``f_exp`` must have the same total as ``f_obs`` in each column
-           unless ``ddof`` is negative, otherwise a ValueError is raised.
+           ``f_exp`` must have the same total as ``f_obs`` in each column,
+           except for rounding, unless ``ddof`` is negative. Otherwise a
+           ValueError is raised.
            For example, probabilities in place of expected frequencies used to
            give a large statistic and a p-value of 0.
     value : float, optional
@@ -759,10 +760,11 @@ def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
     df = n_bins - 1 - ddof
     dev = f_obs - f_exp
     if np.any(np.asarray(ddof) >= 0):
-        # n_bins - 1 degrees of freedom are for bins that share a total
-        # rounding of the less precise of the two inputs is not a difference
-        rtol = max(np.finfo(f_obs.dtype).eps, np.finfo(f_exp.dtype).eps) ** 0.5
-        if np.any(np.abs(dev.sum(0)) > rtol * np.abs(nobs)):
+        # n_bins - 1 degrees of freedom are for bins that share a total. The
+        # statistic is at least dev.sum()**2 / f_exp.sum(), which is negligible
+        # if f_exp was only rounded
+        total = np.broadcast_to(f_exp, dev.shape).sum(0)
+        if np.any(dev.sum(0) ** 2 > 0.1 * total):
             raise ValueError(
                 "f_exp must have the same total as f_obs. f_exp are expected "
                 "frequencies, multiply probabilities by the total of f_obs."
