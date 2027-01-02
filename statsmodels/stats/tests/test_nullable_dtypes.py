@@ -155,8 +155,9 @@ def test_distance_dependence(nullable_dtype, func):
 
 GOF = {
     "chisquare": lambda c: gof.chisquare(c(_frame(5, 2, 7, [(0, 1)])) + 1),
+    # the totals differ, which needs a negative ddof
     "chisquare-f_exp": lambda c: gof.chisquare(
-        _frame(5, 2, 7) + 1, c(_frame(5, 2, 8, [(1, 0)]) + 1)
+        _frame(5, 2, 7) + 1, c(_frame(5, 2, 8, [(1, 0)]) + 1), ddof=-1
     ),
     "chisquare_effectsize": lambda c: gof.chisquare_effectsize(
         c(_frame(5, 2, 7, [(0, 1)]) + 1), c(_frame(5, 2, 8) + 1)

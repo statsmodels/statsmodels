@@ -691,10 +691,20 @@ def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
            column compares each of them with ``f_obs``, with a
            ``FutureWarning``. It will raise a ``ValueError`` in statsmodels
            0.18.
+
+        .. versionchanged:: 0.16.0
+
+           ``f_exp`` must have the same total as ``f_obs`` in each column
+           unless ``ddof`` is negative, otherwise a ValueError is raised.
+           For example, probabilities in place of expected frequencies used to
+           give a large statistic and a p-value of 0.
     value : float, optional
         Value of the effect size under the null hypothesis.
     ddof : int, optional
-        Degrees of freedom correction.
+        Degrees of freedom correction. The degrees of freedom are the number
+        of bins minus 1 minus ``ddof``. With ``ddof=-1`` the totals of
+        ``f_obs`` and ``f_exp`` can differ, as for independent Poisson counts
+        with known means.
     return_basic : bool, optional
         If True, return only the chisquare statistic and the p-value as a
         plain tuple. If False, return a :class:`ChisquareResult` NamedTuple
@@ -747,7 +757,17 @@ def chisquare(f_obs, f_exp=None, value=0, ddof=0, return_basic=True):
     _check_expected_shape(f_obs, f_exp, ["f_obs", "f_exp"], 0)
 
     df = n_bins - 1 - ddof
-    chisq = ((f_obs - f_exp)**2 / f_exp).sum(0)
+    dev = f_obs - f_exp
+    if np.any(np.asarray(ddof) >= 0):
+        # n_bins - 1 degrees of freedom are for bins that share a total
+        # rounding of the less precise of the two inputs is not a difference
+        rtol = max(np.finfo(f_obs.dtype).eps, np.finfo(f_exp.dtype).eps) ** 0.5
+        if np.any(np.abs(dev.sum(0)) > rtol * np.abs(nobs)):
+            raise ValueError(
+                "f_exp must have the same total as f_obs. f_exp are expected "
+                "frequencies, multiply probabilities by the total of f_obs."
+            )
+    chisq = (dev**2 / f_exp).sum(0)
     if value == 0:
         pvalue = stats.chi2.sf(chisq, df)
         distribution = "chi2"
