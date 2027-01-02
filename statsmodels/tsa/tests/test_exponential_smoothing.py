@@ -793,6 +793,69 @@ def test_initialization_simple_seasonal_with_trend(trend):
     assert_allclose(initial_trend, 1.0)
 
 
+@pytest.mark.parametrize("m", [4, 7, 12])
+def test_initialization_heuristic_seasonal_level(m):
+    # On a noise-free series the level before the first observation is 100. It
+    # was m // 2 periods of the trend too high
+    season = np.arange(m) - (m - 1) / 2
+    endog = 100 + 2.0 * np.arange(1, 10 * m + 1) + np.tile(season, 10)
+    kwargs = dict(seasonal_periods=m, initialization_method="heuristic")
+    model = ETSModel(endog, trend="add", seasonal="add", **kwargs)
+    assert_allclose(model.initial_level, 100, rtol=1e-10)
+    assert_allclose(model.initial_trend, 2, rtol=1e-10)
+    assert_allclose(model.initial_seasonal, season, rtol=1e-10)
+    res = model.smooth([0.3, 0.1, 0.1])
+    assert_allclose(res.fittedvalues, endog, rtol=1e-10)
+
+    model = holtwinters.ExponentialSmoothing(
+        endog, trend="add", seasonal="add", **kwargs
+    )
+    res = model.fit()
+    assert_allclose(res.params["initial_level"], 100, rtol=1e-10)
+
+
+@pytest.mark.parametrize(
+    "endog, expected",
+    [
+        # forecast 9.1.0 (R 4.6.2): forecast:::initstate(y, "M", "N")
+        # uspop: the fallback on the first two observations
+        (
+            [3.93, 5.31, 7.24, 9.64, 12.9, 17.1, 23.2, 31.4, 39.8, 50.2, 62.9,
+             76, 92, 105.7, 122.8, 131.7, 151.3, 179.3, 203.2],
+            [3.93, 1.35114503816794],
+        ),
+        (10 * 1.2 ** np.arange(1, 41), [3.89063794476921, 1.77829821138438]),
+        (100 * 1.02 ** np.arange(1, 41), [99.57782623803048, 1.02172417140832]),
+    ],
+    ids=["uspop", "fast_growth", "slow_growth"],
+)
+def test_initialization_heuristic_mul_trend_r(endog, expected):
+    model = ETSModel(
+        np.asarray(endog), trend="mul", initialization_method="heuristic"
+    )
+    actual = [model.initial_level, model.initial_trend]
+    assert_allclose(actual, expected, rtol=1e-10)
+
+
+def test_initialization_heuristic_mul_trend_seasonal_fallback():
+    # The line through the moving average of fast growing data is negative
+    # near the start. The moving average of 10 * 1.2**t is a multiple of it
+    endog = 10 * 1.2 ** np.arange(1, 49)
+    model = ETSModel(
+        endog,
+        trend="mul",
+        seasonal="mul",
+        seasonal_periods=4,
+        initialization_method="heuristic",
+    )
+    weights = [0.125, 0.25, 0.25, 0.25, 0.125]
+    factor = np.dot(weights, 1.2 ** np.arange(-2, 3))
+    assert_allclose(model.initial_trend, 1.2, rtol=1e-10)
+    # the level and trend of the first two values of the moving average, which
+    # starts in the third period
+    assert_allclose(model.initial_level, 10 * 1.2 * factor, rtol=1e-10)
+
+
 def test_initialization_heuristic(oildata):
     model_estimated = ETSModel(
         oildata,

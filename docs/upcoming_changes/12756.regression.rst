@@ -1,0 +1,3 @@
+- ``SlicedInverseReg.fit_regularized`` with a penalty and ``ndim`` of 2 or
+  more returned directions that were not orthonormal, often almost collinear,
+  and did not minimize the objective function. :pr:`12756`

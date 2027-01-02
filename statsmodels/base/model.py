@@ -97,6 +97,108 @@ def _constraint_names(results):
     return results.model.data.cov_names
 
 
+def _max_rank_cluster(results):
+    """
+    Largest rank of a one-way cluster robust covariance
+
+    Parameters
+    ----------
+    results : LikelihoodModelResults
+        The results instance.
+
+    Returns
+    -------
+    int or None
+        None if the covariance of `results` is not one-way cluster robust.
+
+    Notes
+    -----
+    The covariance has one outer product for each cluster. The terms add to
+    zero, so that one of them is redundant, except with "cluster-crv3".
+    """
+    cov_type = getattr(results, "cov_type", "nonrobust").lower()
+    # "robust" of GEE is clustered by its groups
+    if cov_type == "robust" and hasattr(results.model, "num_group"):
+        return results.model.num_group - 1
+    if not cov_type.startswith("cluster"):
+        return None
+    groups = getattr(results, "cov_kwds", {}).get("groups")
+    if np.ndim(groups) != 1:
+        return None
+    return len(np.unique(groups)) - int(cov_type != "cluster-crv3")
+
+
+def _pinv_truncated(a, rank):
+    """
+    Pseudo-inverse of `a` that uses its `rank` largest singular values
+    """
+    u, s, vt = np.linalg.svd(a)
+    return (vt[:rank].T / s[:rank]) @ u[:, :rank].T
+
+
+def _pinv_rank_restrictions(cov, scale, exog, max_rank):
+    """
+    Pseudo-inverse and rank of the covariance of linear restrictions
+
+    Parameters
+    ----------
+    cov : ndarray
+        The covariance matrix of the restrictions.
+    scale : ndarray
+        The units of the restrictions, such as their standard deviations. A
+        restriction with a unit of zero is not scaled.
+    exog : ndarray or None
+        The exog of the model.
+    max_rank : int or None
+        A known upper bound of the rank of `cov`, or None.
+
+    Returns
+    -------
+    ndarray
+        The pseudo-inverse of `cov`.
+    int
+        The rank of `cov`.
+
+    Notes
+    -----
+    A restriction is not dropped because its variance is in much smaller units
+    than another: rank and pseudo-inverse are those of `cov` divided by the
+    outer product of `scale` if that matrix clearly has full rank, or clearly
+    a larger rank than `cov`. They are those of `cov` itself otherwise, and if
+    the rank is larger but the columns of `exog` are collinear, since rounding
+    error in the covariance of the parameters can then look like a restriction.
+
+    If `max_rank` is smaller than the number of restrictions, `cov` is
+    singular, and rounding error can exceed the cutoffs of ``matrix_rank`` and
+    ``pinv``. Neither rank is then larger than `max_rank`, and the
+    pseudo-inverse uses that many of the largest singular values.
+    """
+    # Smaller singular values can be rounding error, which reaches 1e-12 of
+    # the largest one in a cluster covariance with few clusters
+    rtol = 1e-11
+    scale = np.where(scale > 0, scale, 1.0)
+    scale = np.outer(scale, scale)
+    singular_values = np.linalg.svd(cov / scale, compute_uv=False)
+    rank = np.sum(singular_values > rtol * singular_values.max(initial=0))
+    rank_unscaled = np.linalg.matrix_rank(cov)
+    bounded = max_rank is not None and max_rank < len(cov)
+    if bounded:
+        rank = min(rank, max_rank)
+        rank_unscaled = min(rank_unscaled, max_rank)
+    use_scaled = rank == len(cov) or rank > rank_unscaled
+    if rank > rank_unscaled and exog is not None:
+        norm = np.linalg.norm(exog, axis=0)
+        norm = np.where(norm > 0, norm, 1.0)
+        use_scaled = np_matrix_rank(exog / norm) == exog.shape[1]
+    if bounded:
+        if use_scaled:
+            return _pinv_truncated(cov / scale, rank) / scale, rank
+        return _pinv_truncated(cov, rank_unscaled), rank_unscaled
+    if use_scaled:
+        return np.linalg.pinv(cov / scale, rcond=rtol) / scale, rank
+    return np.linalg.pinv(cov), rank_unscaled
+
+
 def _conf_int_alpha(alpha, se):
     """
     Validate the significance level of a confidence interval
@@ -2681,6 +2783,21 @@ class LikelihoodModelResults(Results):
            With ``scalar=True``, the p-value is a Python float instead of a
            NumPy scalar.
 
+        .. versionchanged:: 0.16.0
+
+           The rank of the covariance of the restrictions does not depend on
+           the units of the variables where it can be decided reliably.
+           Before, restrictions of variables in very different units could be
+           dropped, which changed the statistic and its degrees of freedom.
+
+        .. versionchanged:: 0.16.0
+
+           With one-way clustering, and with the robust covariance of GEE,
+           the rank is at most the number of clusters minus one (the number of
+           clusters with "cluster-crv3"). Before, rounding error could be
+           counted as rank if there were more restrictions than that, and the
+           statistic was arbitrary.
+
         .. deprecated:: 0.16.0
 
            With ``scalar=False``, the shape (1, 1) of the statistic and the
@@ -2728,6 +2845,18 @@ class LikelihoodModelResults(Results):
                 )
         Rbq = cparams - q_matrix
         if invcov is None:
+            # The standard deviations without a robust covariance. They give
+            # the units of the restrictions, and unlike the diagonal of the
+            # covariance of the restrictions they are not rounding noise for
+            # a restriction that has no variance.
+            unscaled = self.normalized_cov_params
+            # None, or a number in some results, for example those of UECM
+            if np.shape(unscaled) != (r_matrix.shape[1],) * 2:
+                unscaled = self.cov_params(cov_p=cov_p)
+            sd = np.sqrt(np.nan_to_num(np.abs(np.diag(unscaled))))
+            scale = np.abs(r_matrix) @ sd
+            # not for a covariance that the caller provides
+            max_rank = _max_rank_cluster(self) if cov_p is None else None
             cov_p = self.cov_params(r_matrix=r_matrix, cov_p=cov_p)
             if np.isnan(cov_p).max():
                 raise ValueError(
@@ -2735,8 +2864,8 @@ class LikelihoodModelResults(Results):
                     "dimensions that are asymptotically "
                     "non-normal or have nan covariance"
                 )
-            invcov = np.linalg.pinv(cov_p)
-            J_ = np.linalg.matrix_rank(cov_p)
+            exog = getattr(self.model, "exog", None)
+            invcov, J_ = _pinv_rank_restrictions(cov_p, scale, exog, max_rank)
             if J_ < J:
                 warnings.warn(
                     "covariance of constraints does not have full "

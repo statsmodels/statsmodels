@@ -391,6 +391,14 @@ class ETSModel(base.StateSpaceMLEModel):
         Versions before 0.16.0 fixed ``initial_seasonal.<m-1>`` to 0 or 1
         instead, so a model with a fixed initial level is a different
         restriction there and gives a different fit.
+
+        .. versionchanged:: 0.16.0
+
+           The heuristic initial states changed. With a seasonal component the
+           level is no longer ``seasonal_periods // 2`` periods of the trend
+           off, and a multiplicative trend no longer gives a negative level for
+           positive data. This changes "heuristic" fits and the start values of
+           "estimated" ones.
     initial_level : float, optional
         The initial level component. Only used if initialization is 'known'.
     initial_trend : float, optional

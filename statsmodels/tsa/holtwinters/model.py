@@ -177,6 +177,14 @@ class ExponentialSmoothing(TimeSeriesModel):
           then be given.
 
         Default is "estimated".
+
+        .. versionchanged:: 0.16.0
+
+           The "heuristic" values changed. With a seasonal component the level
+           is no longer ``seasonal_periods // 2`` periods of the trend off, and
+           a multiplicative trend no longer gives a negative level for positive
+           data. This changes "heuristic" fits and the start values of
+           "estimated" ones.
     initial_level : float, optional
         The initial level component. Required if the initialization method
         is "known"; setting it with any other method raises a ValueError.
@@ -1876,6 +1884,12 @@ class Holt(ExponentialSmoothing):
           be given.
 
         Default is "estimated".
+
+        .. versionchanged:: 0.16.0
+
+           The "heuristic" values of an exponential trend changed, which no
+           longer gives a negative level for positive data. This changes
+           "heuristic" fits and the start values of "estimated" ones.
     initial_level : float, optional
         The initial level component. Required if the initialization method
         is "known"; setting it with any other method raises a ValueError.
