@@ -2517,6 +2517,10 @@ class NormalIndPower(Power):
            return nan with a ``ConvergenceWarning``, or the power of the one
            sample test was used for a negative ``ratio``.
 
+           With ``ddof > 0``, ``nobs1`` and ``ratio`` are also found for
+           samples of very different sizes. A wrong ``nobs1``, at which the
+           power is close to ``alpha``, used to be returned there.
+
            Complex ``effect_size``, ``nobs1``, ``alpha``, ``power`` and ``ratio`` with a
            nonzero imaginary part are deprecated and give a ``FutureWarning``. They will
            raise a ``TypeError`` after statsmodels 0.18 is released.
@@ -2527,6 +2531,21 @@ class NormalIndPower(Power):
             # returns nan with a ConvergenceWarning instead
             _validate_ratio(ratio)
         alternative = _solve_alternative(alternative, effect_size, alpha)
+
+        # The power is nan unless both samples have more than ddof
+        # observations, and the root finder does not find the solution if the
+        # search for the bracket starts below that.
+        ddof = self.ddof
+        if ddof > 0:
+            if nobs1 is None and ratio is not None:
+                # ratio=0 is the one sample test, which has no second sample
+                smallest = ddof / min(ratio, 1) if ratio > 0 else ddof
+                low = max(2.0, smallest * (1 + 1e-8))
+                self.start_bqexp["nobs1"] = {"low": low, "start_upp": 50.0}
+            elif ratio is None and nobs1 is not None and nobs1 > ddof:
+                low = ddof / nobs1 * (1 + 1e-8)
+                self.start_bqexp["ratio"] = {"low": low, "start_upp": 2.0}
+
         return super().solve_power(
             effect_size=effect_size,
             nobs1=nobs1,

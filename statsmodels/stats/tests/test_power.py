@@ -2122,6 +2122,45 @@ def test_normal_ind_power_ratio_array():
             nip.power(0.3, 50, 0.05, ratio=bad)
 
 
+# R 4.6.2, uniroot(tol=1e-12) of the power of the two-sided z-test with the
+# effective sample size 1 / (1 / (n1 - ddof) + 1 / (n1 * ratio - ddof)), and
+# n1 - ddof for the one sample test, ratio=0
+@pytest.mark.parametrize(
+    "ddof, ratio, nobs1",
+    [
+        (3, 0.25, 446.277162066),
+        (3, 0.1, 986.912014097),
+        (1, 0.01, 8907.19627372),
+        (3, 0, 90.209561215),
+    ],
+)
+def test_normal_ind_solve_power_nobs1_ddof(ddof, ratio, nobs1):
+    # the second sample has no more than ddof observations at the start of the
+    # search, and nan was returned
+    nip = smp.NormalIndPower(ddof=ddof)
+    res = nip.solve_power(
+        effect_size=0.3, nobs1=None, alpha=0.05, power=0.8, ratio=ratio
+    )
+    assert_allclose(res, nobs1, rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "ddof, nobs1, power, ratio",
+    [
+        (3, 200, 0.6, 0.391037339788),
+        (1, 200, 0.6, 0.379600065984),
+        (3, 400, 0.8, 0.286900132054),
+    ],
+)
+def test_normal_ind_solve_power_ratio_ddof(ddof, nobs1, power, ratio):
+    nip = smp.NormalIndPower(ddof=ddof)
+    res = nip.solve_power(
+        effect_size=0.3, nobs1=nobs1, alpha=0.05, power=power, ratio=None
+    )
+    # the search stops at the default xtol of 1e-5 of brentq_expanding
+    assert_allclose(res, ratio, rtol=1e-4)
+
+
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
 def test_plot_power_effect_size_aliases(close_figures):
