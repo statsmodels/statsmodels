@@ -1,0 +1,2 @@
+- ``AutoReg`` and ``ARDL`` ``predict`` return NaN if ``end`` is before
+  ``hold_back``. They returned predictions of later observations. :pr:`13082`
