@@ -415,6 +415,13 @@ class _BaseInfluenceMixin:
             In dfbetas this refers to the column index.
         **kwds
             Keywords will be used in the call to matplotlib scatter function.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           ``"resid_studentized_external"`` plotted the internally studentized
+           residuals.
         """
         criterion = y_var  # alias
         if threshold is None:
@@ -430,7 +437,7 @@ class _BaseInfluenceMixin:
         elif criterion.startswith(("hat", "lever")):
             y = self.hat_matrix_diag
             ylabel = "Leverage (diagonal of hat matrix)"
-        elif criterion.startswith("resid_stu"):
+        elif criterion.startswith("resid_stu") and not criterion.endswith("external"):
             y = self.resid_studentized
             ylabel = "Internally Studentized Residuals"
         else:

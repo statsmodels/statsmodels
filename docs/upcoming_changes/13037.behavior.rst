@@ -1,0 +1,3 @@
+- ``plot_index`` of an influence object draws the externally studentized
+  residuals for ``y_var="resid_studentized_external"``. It drew the internal
+  ones. :pr:`13037`
