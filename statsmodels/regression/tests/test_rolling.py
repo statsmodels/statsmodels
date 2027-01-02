@@ -146,6 +146,34 @@ def test_rsquared_no_constant():
 
 
 @pytest.mark.parametrize("cov_type", ["nonrobust", "HC0"])
+@pytest.mark.parametrize("stretch", [slice(20, 40), slice(None)])
+def test_constant_endog_windows(cov_type, stretch):
+    # A window in which endog does not vary, for example a policy rate at its
+    # lower bound, has no variation to explain. rsquared and fvalue were
+    # computed from rounding noise, for example -inf, -212 and -8, HC0 raised
+    # LinAlgError, and a constant endog gave a scalar rsquared
+    rng = np.random.default_rng(5)
+    n, window = 60, 12
+    x = np.column_stack([np.ones(n), rng.standard_normal(n)])
+    y = rng.standard_normal(n)
+    y[stretch] = 0.1
+    res = RollingOLS(y, x, window=window).fit(cov_type=cov_type)
+    first, last, _ = stretch.indices(n)
+    constant = np.zeros(n, dtype=bool)
+    constant[first + window - 1 : last] = True
+    for name in ("rsquared", "rsquared_adj", "fvalue", "f_pvalue"):
+        value = getattr(res, name)
+        assert value.shape == (n,)
+        assert np.all(np.isnan(value[constant]))
+        # the other windows have the values of OLS
+        for i in (window - 1, 25, n - 1):
+            if not constant[i]:
+                sub = slice(i - window + 1, i + 1)
+                ols = WLS(y[sub], x[sub]).fit(cov_type=cov_type)
+                assert_allclose(value[i], getattr(ols, name), rtol=1e-8)
+
+
+@pytest.mark.parametrize("cov_type", ["nonrobust", "HC0"])
 @pytest.mark.parametrize("use_t", [None, True, False])
 def test_against_wls_inference(data, use_t, cov_type):
     y, x, w = data

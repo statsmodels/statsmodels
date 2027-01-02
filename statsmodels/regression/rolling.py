@@ -899,6 +899,12 @@ class RollingRegressionResults:
         self._uncentered_tss = store.uncentered_tss
         self._k_constant = k_constant
         self._nvar = self._xpxi.shape[-1]
+        # windows with a constant endog, whose centered sums of squares are
+        # only rounding noise, as in linear_model._constant_endog
+        used = ~model._is_nan & (model._weights != 0)
+        y = Series(np.where(used, model._y, np.nan))
+        windows = y.rolling(model._window, min_periods=1)
+        self._constant_endog = np.asarray(windows.max() == windows.min())
         if use_t is None:
             use_t = cov_type == "nonrobust"
         self._use_t = use_t
@@ -1034,7 +1040,14 @@ class RollingRegressionResults:
     @cache_readonly
     @Appender(get_cached_doc(RegressionResults.rsquared))
     def rsquared(self):
-        return self._wrap(call_cached_func(RegressionResults.rsquared, self))
+        if not self._k_constant:
+            return self._wrap(
+                call_cached_func(RegressionResults.rsquared, self)
+            )
+        with np.errstate(divide="ignore", invalid="ignore"):
+            rsquared = 1 - self._ssr / self._centered_tss
+        rsquared[self._constant_endog] = np.nan
+        return self._wrap(rsquared)
 
     @cache_readonly
     @Appender(get_cached_doc(RegressionResults.rsquared_adj))
@@ -1168,11 +1181,17 @@ class RollingRegressionResults:
 
            A Series for pandas inputs with every ``cov_type``. It was an
            ndarray for "HC0" and "HCCM".
+
+        .. versionchanged:: 0.16.0
+
+           ``fvalue``, ``f_pvalue``, ``rsquared`` and ``rsquared_adj`` are
+           nan in the windows in which the model has a constant and endog is
+           constant, as in ``OLS``. They were computed from rounding noise.
         """
+        constant = self._constant_endog & bool(self._k_constant)
         if self._cov_type == "nonrobust":
-            return self._wrap(
-                np.asarray(self.mse_model) / np.asarray(self.mse_resid)
-            )
+            stat = np.asarray(self.mse_model) / np.asarray(self.mse_resid)
+            return self._wrap(np.where(constant, np.nan, stat))
         else:
             nobs = self._params.shape[0]
             stat = np.full(nobs, np.nan)
@@ -1188,6 +1207,9 @@ class RollingRegressionResults:
             rvcvr = r @ vcv @ r.T
             p = self._params
             for i in range(nobs):
+                if constant[i]:
+                    # the robust covariance of the exact fit is singular
+                    continue
                 rp = p[i : i + 1] @ r.T
                 denom = rp.shape[1]
                 inv_cov = np.linalg.inv(rvcvr[i])
