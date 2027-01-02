@@ -1063,6 +1063,18 @@ def test_lagmat2ds_input_forms(form):
     assert_allclose(res, np.column_stack([x[2:], x[1:-1], x[:-2]]), rtol=1e-15)
 
 
+@pytest.mark.parametrize("original", ["ex", "sep"])
+def test_lagmat_column_named_like_a_lag(original):
+    # the lag of y was dropped since x has a column with its name
+    x = pd.DataFrame({"y": [1.0, 2.0, 3.0], "y.L.1": [4.0, 5.0, 6.0]})
+    res = tools.lagmat(x, 1, original=original, use_pandas=True)
+    lags = res.lags if original == "sep" else res
+    assert list(lags.columns) == ["y.L.1", "y.L.1.L.1"]
+    assert_allclose(lags, [[0.0, 0.0], [1.0, 4.0], [2.0, 5.0]])
+    if original == "sep":
+        pd.testing.assert_frame_equal(res.leads, x)
+
+
 @pytest.mark.parametrize("use_pandas", [False, True])
 @pytest.mark.parametrize("maxlagex, dropex", [(1, 0), (3, 1), (2, 2)])
 def test_lagmat2ds_maxlagex(maxlagex, dropex, use_pandas):
