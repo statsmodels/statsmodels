@@ -1197,6 +1197,18 @@ def test_whiteness_nlag():
         res.test_whiteness(1)
 
 
+@pytest.mark.parametrize("adjusted", [False, True])
+def test_whiteness_nlags_beyond_sample(adjusted):
+    # There are no autocovariances at lags of nobs and more
+    y = np.random.default_rng(3321).standard_normal((30, 2))
+    res = VAR(y).fit(maxlags=1)
+    assert res.nobs == 29
+    result = res.test_whiteness(28, adjusted=adjusted)
+    assert 0 <= result.pvalue <= 1
+    with pytest.raises(ValueError, match="smaller than the number of observations"):
+        res.test_whiteness(29, adjusted=adjusted)
+
+
 def test_var_maxlag():
     rs = np.random.RandomState(2382378)
     y = rs.standard_normal((22, 10))

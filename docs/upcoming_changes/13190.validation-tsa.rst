@@ -1,0 +1,2 @@
+- ``test_whiteness`` of a VAR raises a ``ValueError`` if ``nlags`` is not
+  smaller than the number of observations. :pr:`13190`
