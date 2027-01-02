@@ -129,7 +129,9 @@ def test_equi_repeated_eigenvalues(corr, seed):
     p = 6
     sigma = (1 - corr) * np.eye(p) + corr
     rs = np.random.default_rng(seed)
-    q, _ = np.linalg.qr(rs.normal(size=(30, p)))
+    a = rs.normal(size=(30, p))
+    # centered columns, so that centering in RegressionFDR keeps x'x
+    q, _ = np.linalg.qr(a - a.mean(0))
     x = q @ np.linalg.cholesky(sigma).T
     y = x[:, 0] + rs.normal(size=30)
     kn = RegressionFDR(y, x, kr.OLSEffects(), rng=rs)
@@ -227,7 +229,8 @@ def test_exog_one_dimensional():
     y = 2 * x + rs.normal(size=30)
     kn = RegressionFDR(y, x, kr.CorrelationEffects(), rng=6)
     assert kn.exog.shape == (30, 2)
-    assert_allclose(kn.exog[:, 0], x / np.linalg.norm(x), rtol=1e-12)
+    xc = x - x.mean()
+    assert_allclose(kn.exog[:, 0], xc / np.linalg.norm(xc), rtol=1e-12)
     gram = kn.exog.T @ kn.exog
     # atol: the off-diagonal element is zero up to rounding
     assert_allclose(gram, np.eye(2), rtol=1e-12, atol=1e-12)
@@ -235,6 +238,41 @@ def test_exog_one_dimensional():
     expected = abs(kn.exog[:, 0] @ yc) - abs(kn.exog[:, 1] @ yc)
     assert_allclose(kn.stats, [expected], rtol=1e-12)
     assert list(kn.fdr_df.index) == ["x0"]
+
+
+@pytest.mark.parametrize("method", design_methods)
+def test_columns_with_nonzero_mean(method):
+    # endog is centered, and the knockoffs are only exchangeable with the
+    # columns if those are centered too. Means of the columns must not matter.
+    rng = np.random.default_rng(2817)
+    x = rng.standard_normal((60, 5))
+    x -= x.mean(0)
+    y = x[:, 0] - x[:, 1] + rng.standard_normal(60)
+    shift = np.array([5.0, -2.0, 0.5, 10.0, 1.0])
+    effects = kr.ForwardEffects(pursuit=False)
+    expected = RegressionFDR(y, x, effects, rng=3, design_method=method)
+    res = RegressionFDR(y, x + shift, effects, rng=3, design_method=method)
+    assert_allclose(res.exog1, expected.exog1, rtol=0, atol=1e-12)
+    assert_allclose(res.exog1.mean(0), 0, rtol=0, atol=1e-14)
+    assert_array_equal(res.stats, expected.stats)
+    assert_allclose(res.fdr, expected.fdr, rtol=1e-12)
+
+
+@pytest.mark.parametrize("design", ["constant", "dummies"])
+def test_design_with_constant_in_span(design):
+    # a constant column and a full set of dummies cannot be centered without
+    # losing rank
+    rng = np.random.default_rng(2818)
+    x = rng.standard_normal((60, 2))
+    if design == "constant":
+        x = np.column_stack([np.ones(60), x - x.mean(0)])
+    else:
+        dummies = np.eye(3)[np.arange(60) % 3]
+        x = np.column_stack([dummies, x])
+    y = rng.standard_normal(60)
+    res = RegressionFDR(y, x, kr.OLSEffects(), rng=3)
+    assert_allclose(res.exog1, x / np.linalg.norm(x, axis=0), rtol=1e-12)
+    assert np.all(np.isfinite(res.stats))
 
 
 @pytest.mark.parametrize(
