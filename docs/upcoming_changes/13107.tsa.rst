@@ -1,0 +1,2 @@
+- ``MSTL`` raised a ``ValueError`` if ``windows`` was a NumPy array or a
+  ``Series`` with more than one element. :pr:`13107`
