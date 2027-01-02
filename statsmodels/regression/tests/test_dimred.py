@@ -576,6 +576,24 @@ def test_save_bc_bool_like(bc):
     assert_allclose(res.params, expected.params, rtol=1e-12)
 
 
+def test_save_eigs_scale():
+    # R: eigenvalues of sum_h n_h / n (I - V_h)^2, V_h the covariance, with
+    # the divisor n_h - 1, of the whitened exog in slice h
+    data = load_star98().data
+    exog = data[["LOWINC", "PERASIAN", "PERBLACK", "PERHISP"]].to_numpy()
+    endog = (data["NABOVE"] / (data["NABOVE"] + data["NBELOW"])).to_numpy()
+    # the slices are not defined with ties, keep the first of tied values
+    keep = np.sort(np.unique(endog, return_index=True)[1])
+    res = SAVE(endog[keep], exog[keep]).fit(slice_n=45)
+    expected = [
+        0.952334408787999,
+        0.741237524556421,
+        0.512811410333991,
+        0.215620764568163,
+    ]
+    assert_allclose(res.eigs, expected, rtol=1e-9)
+
+
 def test_covreduce():
 
     rs = np.random.RandomState(34324)

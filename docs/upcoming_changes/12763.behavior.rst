@@ -1,0 +1,5 @@
+- ``ETSModel`` with multiplicative seasonality updates the seasonal with the
+  predicted level, as in its docstring and ``ETSResults.simulate``, and no
+  longer with the new level. States, fitted values, the log-likelihood,
+  estimates and forecasts of these models change, usually by little.
+  :pr:`12763`

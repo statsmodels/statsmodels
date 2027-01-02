@@ -482,6 +482,16 @@ class SlicedAverageVarianceEstimation(_DimReductionRegression):
         DimReductionResultsWrapper
             Results instance that can be used to access the estimated
             EDR space and corresponding eigenvalues.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           With ``bc=False``, `eigs` are the eigenvalues of the mean of
+           ``(I - V_h)**2`` over the slices, weighted by the share of the
+           observations in the slice. They were larger by the factor of the
+           number of observations divided by the number of slices. `params`
+           do not change.
         """
         # A NumPy integer such as int8 keeps its dtype in the division and
         # overflows there
@@ -503,7 +513,7 @@ class SlicedAverageVarianceEstimation(_DimReductionRegression):
             for w, cvx in zip(ns, cv, strict=True):
                 icv = np.eye(p) - cvx
                 vm += w * np.dot(icv, icv)
-            vm /= len(cv)
+            vm /= sum(ns)
         else:
             # The bias-corrected approach of Li and Zhu
 
