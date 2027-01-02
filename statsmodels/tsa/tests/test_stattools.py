@@ -16,7 +16,7 @@ from numpy.testing import (
 import pandas as pd
 from pandas import DataFrame, Series, date_range
 import pytest
-from scipy import stats
+from scipy import linalg, stats
 from scipy.interpolate import interp1d
 
 from statsmodels import option_context
@@ -3716,6 +3716,28 @@ def test_innovations_algo_rtol():
     theta_2, sigma2_2 = innovations_algo(acovf, nobs=500, rtol=1e-8)
     assert_allclose(theta, theta_2)
     assert_allclose(sigma2, sigma2_2)
+
+
+@pytest.mark.parametrize("rtol", [None, 0.0])
+@pytest.mark.parametrize(
+    "ar,ma",
+    [([1, -0.8], [1]), ([1, -1.2, 0.5], [1, 0.3]), ([1, -0.5], [1, 0.4])],
+)
+def test_innovations_algo_no_early_stop(ar, ma, rtol):
+    # sigma2 converges long before theta does, and a rounding error in sigma2
+    # must not end the algorithm when rtol is zero
+    nobs = 40
+    acov = arma_acovf(ar, ma, nobs=nobs)
+    theta, sigma2 = innovations_algo(acov, rtol=rtol)
+    # The same quantities from the Cholesky factor of the covariance matrix
+    chol = np.linalg.cholesky(linalg.toeplitz(acov))
+    unit = chol / np.diag(chol)
+    expected = np.zeros((nobs, nobs - 1))
+    for i in range(1, nobs):
+        expected[i, :i] = unit[i, :i][::-1]
+    # atol for the coefficients that are zero in theory
+    assert_allclose(theta, expected, rtol=1e-8, atol=1e-10)
+    assert_allclose(sigma2, np.diag(chol) ** 2, rtol=1e-8)
 
 
 def test_innovations_errors():
