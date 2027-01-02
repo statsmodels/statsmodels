@@ -1896,7 +1896,21 @@ class TruncatedNegativeBinomialResults(TruncatedLFGenericResults):
 
 
 class L1TruncatedLFGenericResults(L1CountResults, TruncatedLFGenericResults):
-    pass
+    __doc__ = _discrete_results_docs % {
+        "one_line_description": """A results class for Generic Truncated fit by l1 regularization
+
+    .. versionchanged:: 0.16.0
+
+       ``df_resid`` counts the dispersion parameter, as in ``fit``. It was one
+       larger for the negative binomial and generalized Poisson models.""",
+        "extra_attr": _l1_results_attr,
+    }
+
+    def __init__(self, model, cntfit):
+        super().__init__(model, cntfit)
+        # L1CountResults does not count the dispersion parameter, fit of the
+        # truncated models does
+        self.df_resid = float(self.model.endog.shape[0] - self.nnz_params)
 
 
 class TruncatedLFGenericResultsWrapper(_DiscreteResultsWrapper):

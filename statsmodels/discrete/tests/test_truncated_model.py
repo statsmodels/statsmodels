@@ -1228,6 +1228,27 @@ def test_truncation_minus_one_is_untruncated(model_class, p):
         model.predict(params, which="mean")
 
 
+@pytest.mark.parametrize(
+    "model_class",
+    [
+        TruncatedLFPoisson,
+        TruncatedLFNegativeBinomialP,
+        TruncatedLFGeneralizedPoisson,
+    ],
+)
+def test_truncated_fit_regularized_df_resid(model_class):
+    # the dispersion parameter was not counted after fit_regularized
+    rng = np.random.default_rng(3329)
+    exog = add_constant(rng.standard_normal((300, 2)))
+    mean = np.exp(exog @ [1.0, 0.4, -0.3])
+    endog = rng.poisson(mean * rng.gamma(2.0, 0.5, size=300))
+    model = model_class(endog[endog > 0], exog[endog > 0])
+    res = model.fit(method="bfgs", maxiter=2000, disp=False)
+    res_reg = model.fit_regularized(alpha=0, maxiter=2000, disp=False)
+    assert res_reg.df_resid == res.df_resid
+    assert res_reg.df_resid == model.endog.shape[0] - len(res_reg.params)
+
+
 def test_truncated_poisson_fit_regularized_alpha():
     # a scalar alpha is the same weight on every parameter
     endog, exog = _simulate_negbin_counts()
