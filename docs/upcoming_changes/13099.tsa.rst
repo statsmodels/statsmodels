@@ -1,0 +1,3 @@
+- ``ArmaProcess.invertroots`` returns a real polynomial. It was complex if the
+  moving average polynomial had complex roots, and ``retnew=True`` could warn
+  that the imaginary part is discarded. :pr:`13099`

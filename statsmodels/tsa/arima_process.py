@@ -1500,6 +1500,14 @@ class ArmaProcess:
         armaprocess : ArmaProcess
             If retnew is true, then return a new instance with invertible
             MA-polynomial.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           ``manew`` is real. It was complex if ``ma`` had complex roots, and
+           creating the new instance warned that the imaginary part is
+           discarded.
         """
         # TODO: variable returns like this?
         pr = self.maroots
@@ -1508,7 +1516,9 @@ class ArmaProcess:
         if not invertible:
             pr[np.abs(pr) < 1] = 1.0 / pr[np.abs(pr) < 1]
             pnew = np.polynomial.Polynomial.fromroots(pr)
-            mainv = pnew.coef / pnew.coef[0]
+            # The roots of a real polynomial come in conjugate pairs, so
+            # that the imaginary parts are only rounding errors
+            mainv = (pnew.coef / pnew.coef[0]).real
 
         if retnew:
             return self.__class__(self.ar, mainv, nobs=self.nobs)
