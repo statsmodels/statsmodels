@@ -238,6 +238,15 @@ def test_pandas_return_types(cov_type, use_t):
     assert_allclose(res.f_pvalue.iloc[i], wls.f_pvalue, rtol=1e-8)
 
 
+@pytest.mark.parametrize("alpha", [5, -0.5, np.nan])
+def test_conf_int_alpha_outside_unit_interval(alpha):
+    # These gave limits that are nan
+    y, x, _ = gen_data(50, 2, True)
+    res = RollingOLS(y, x, window=20).fit()
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        res.conf_int(alpha=alpha)
+
+
 @pytest.mark.parametrize("cov_type", ["nonrobust", "HC0"])
 def test_pandas_fvalue_constant_only(cov_type):
     # A model with only a constant has no slope to test: fvalue is nan in

@@ -12,6 +12,7 @@ import datetime as dt
 import numpy as np
 import pandas as pd
 
+from statsmodels.base.model import _conf_int_alpha
 import statsmodels.base.wrapper as wrap
 from statsmodels.formula.formulatools import advance_eval_env
 from statsmodels.tools._decorators import cache_readonly
@@ -1001,6 +1002,11 @@ class RecursiveLSResults(MLEResults):
 
         alpha : None or float, optional
             The confidence intervals for the coefficient are (1 - alpha) %
+
+            .. versionchanged:: 0.16.0
+
+               A value outside [0, 1] raises a ValueError, and 0 and 1 are
+               deprecated. Such values gave NaN or swapped limits.
         legend_loc : str, optional
             The location of the legend in the plot. Default is upper left.
         fig : Figure, optional
@@ -1016,6 +1022,9 @@ class RecursiveLSResults(MLEResults):
         All plots contain (1 - `alpha`) %  confidence intervals.
 
         """
+        if alpha is not None:
+            alpha = _conf_int_alpha(alpha, 1.0)
+
         # Get variables
         if isinstance(variables, str):
             variables = [variables]
