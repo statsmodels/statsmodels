@@ -754,6 +754,101 @@ def test_calc_cov_params_exactly_identified_ols(has_optimal_weights):
     assert_allclose(cov, res_ols.cov_params(), rtol=1e-10)
 
 
+def _mixed_units_data(scale):
+    # instruments of very different magnitude, an income and its square, so
+    # that the condition number of z'z is 2e21 with scale=1
+    rng = np.random.default_rng(20270102)
+    z1, z2, v, e = rng.standard_normal((4, 200))
+    income = 50000 + 10000 * rng.standard_normal(200)
+    educ = 12 + z1 + 0.5 * z2 + v
+    const = np.ones(200)
+    y = 2 + 0.1 * educ + 3e-5 * income - 1e-10 * income**2 + 0.5 * v + e
+    income = income / scale
+    x = np.column_stack([const, educ, income, income**2])
+    z = np.column_stack([const, income, income**2, z1, z2])
+    return y, x, z
+
+
+# R 4.6.2 on _mixed_units_data(1): AER::ivreg(y ~ x - 1 | z - 1) and
+# sandwich::vcovHC(type="HC0")
+IVREG_PARAMS = np.array(
+    [3.62804930168015, 0.0321184189854401, -9.33996015757317e-06, 2.9815901981904e-10]
+)
+IVREG_BSE = np.array(
+    [1.33905333964631, 0.0614650347938657, 4.29644690023698e-05, 4.1402843247632e-10]
+)
+
+
+@pytest.mark.parametrize("redundant", [False, True])
+def test_ivgmm_mixed_units_2sls(redundant):
+    y, x, z = _mixed_units_data(1)
+    if redundant:
+        # ivreg drops a redundant instrument and gives the same values
+        z = np.column_stack([z, z[:, 3] + z[:, 4]])
+    res = IVGMM(y, x, z).fit(
+        maxiter=1,
+        has_optimal_weights=False,
+        wargs={"centered": False},
+        optim_args={"disp": 0},
+    )
+    # atol in standard errors, where the optimizer stops
+    assert_allclose((res.params - IVREG_PARAMS) / IVREG_BSE, 0, atol=1e-4)
+    assert_allclose(res.bse, IVREG_BSE, rtol=1e-4)
+
+
+@pytest.mark.parametrize(
+    "kwds", [{"maxiter": 2}, {"maxiter": 0, "inv_weights": True}]
+)
+def test_ivgmm_mixed_units_rescaled(kwds):
+    # the estimator does not depend on the units of the regressors and the
+    # instruments
+    results = []
+    for scale in [1, 10000]:
+        y, x, z = _mixed_units_data(scale)
+        options = dict(kwds)
+        if options.pop("inv_weights", False):
+            options["inv_weights"] = z.T @ z / len(y)
+        mod = IVGMM(y, x, z)
+        results.append(mod.fit(optim_args={"disp": 0, "gtol": 1e-8}, **options))
+    res, res_scaled = results
+    factor = np.array([1, 1, 1e-4, 1e-8])
+    assert_allclose(res.jval, res_scaled.jval, rtol=1e-4)
+    assert_allclose(res.params, res_scaled.params * factor, rtol=1e-2)
+    assert_allclose(res.bse, res_scaled.bse * factor, rtol=1e-3)
+    assert_allclose(
+        res.get_bse(use_weights=True),
+        res_scaled.get_bse(use_weights=True) * factor,
+        rtol=1e-3,
+    )
+
+
+def test_ivgmm_mixed_units_cue():
+    # at fixed parameters, as the optimizer need not converge with these units
+    params_scaled = IVREG_PARAMS * np.array([1, 1, 1e4, 1e8])
+    values = []
+    for scale, params in [(1, IVREG_PARAMS), (10000, params_scaled)]:
+        mod = IVGMM(*_mixed_units_data(scale))
+        values.append(mod.gmmobjective_cu(params))
+    assert_allclose(values[0], values[1], rtol=1e-8)
+    res = IVGMM(*_mixed_units_data(1)).fit(maxiter="cue", optim_args={"disp": 0})
+    # the weights are the inverse of the covariance of the moment conditions at
+    # the estimate, so both options give the same standard errors
+    assert_allclose(res.get_bse(use_weights=True), res.bse, rtol=1e-6)
+
+
+@pytest.mark.parametrize("extra", ["sum", "zero"])
+def test_ivgmm_redundant_instrument_bse(extra):
+    # the standard errors were wrong, or np.linalg.inv raised, when an
+    # instrument is redundant
+    y, x, z = _mixed_units_data(10000)
+    column = z[:, 3] + z[:, 4] if extra == "sum" else np.zeros(len(y))
+    kwds = {"maxiter": 2, "optim_args": {"disp": 0, "gtol": 1e-8}}
+    expected = IVGMM(y, x, z).fit(**kwds)
+    res = IVGMM(y, x, np.column_stack([z, column])).fit(**kwds)
+    assert_allclose(res.params, expected.params, rtol=1e-6)
+    assert_allclose(res.bse, expected.bse, rtol=1e-6)
+
+
 class GMMMeanExp(gmm.GMM):
     # the mean and its exponential, a parameter that is a function of
     # another one: the second moment condition is constant, so the

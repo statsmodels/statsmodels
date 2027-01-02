@@ -11,7 +11,12 @@ License: BSD (3-clause)
 
 import numpy as np
 
-from statsmodels.base.gmm import GMM, GMMResults, _results_class_dict
+from statsmodels.base.gmm import (
+    GMM,
+    GMMResults,
+    _pinv_scaled,
+    _results_class_dict,
+)
 from statsmodels.tools._decorators import cache_readonly
 from statsmodels.tools._validation.validation import _to_float
 from statsmodels.tools.numdiff import approx_fprime
@@ -70,7 +75,7 @@ class IVGMM(GMM):
         if inv:
             return zz / nobs
         else:
-            return np.linalg.pinv(zz / nobs)
+            return _pinv_scaled(zz / nobs)
 
     def get_error(self, params):
         """Get error at params"""

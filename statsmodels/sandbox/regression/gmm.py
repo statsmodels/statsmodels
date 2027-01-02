@@ -468,7 +468,7 @@ class LinearIVGMM(_regression_gmm.IVGMM):
         part0 = zTx.T.dot(weights)
         part1 = part0.dot(zTx)
         part2 = part0.dot(zTy)
-        params = np.linalg.pinv(part1).dot(part2)
+        params = _base_gmm._pinv_scaled(part1).dot(part2)
 
         return params
 

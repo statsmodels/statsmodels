@@ -12,6 +12,11 @@ import pandas as pd
 import pytest
 from scipy import stats
 
+from statsmodels.base.tests.test_gmm import (
+    IVREG_BSE,
+    IVREG_PARAMS,
+    _mixed_units_data,
+)
 from statsmodels.iolib.summary import Summary
 from statsmodels.regression.gmm import IVGMM
 from statsmodels.regression.linear_model import OLS
@@ -60,6 +65,20 @@ def test_iv2sls_summary_after_remove_data():
     assert isinstance(res.summary(), Summary)
     res.remove_data()
     assert isinstance(res.summary(), Summary)
+
+
+def test_linear_ivgmm_mixed_units():
+    # the pseudo-inverses of the normal equations and of the weights dropped
+    # directions for instruments of different magnitude
+    y, x, z = _mixed_units_data(1)
+    res = gmm.LinearIVGMM(y, x, z).fit(
+        maxiter=1,
+        has_optimal_weights=False,
+        wargs={"centered": False},
+        optim_args={"disp": 0},
+    )
+    assert_allclose(res.params, IVREG_PARAMS, rtol=1e-8)
+    assert_allclose(res.bse, IVREG_BSE, rtol=1e-6)
 
 
 class TestGMMStOneiterNO_Linear(CheckGMMOnestep):
