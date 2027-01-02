@@ -355,6 +355,13 @@ cdef class STL(object):
         -------
         DecomposeResult
             Estimation results.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           The results are not changed by later calls to ``fit``. The
+           components of an earlier result were overwritten.
         """
         cdef Py_ssize_t i
 
@@ -379,9 +386,10 @@ cdef class STL(object):
             self._use_rw = True
 
         # Return pandas if pandas
-        season = np.asarray(self._season)
-        trend = np.asarray(self._trend)
-        rw = np.asarray(self._rw)
+        # copies, since the next call to fit overwrites the buffers
+        season = np.array(self._season)
+        trend = np.array(self._trend)
+        rw = np.array(self._rw)
         resid = self._ya - season - trend
         if isinstance(self.endog, (pd.Series, pd.DataFrame)):
             index = self.endog.index

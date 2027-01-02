@@ -1,0 +1,2 @@
+- The ``seasonal``, ``trend`` and ``weights`` of a result of ``STL.fit`` were
+  overwritten by a later call to ``fit`` on the same instance. :pr:`13105`

@@ -263,6 +263,21 @@ def test_pandas(default_kwargs, robust):
     assert isinstance(res.weights, pd.Series)
 
 
+@pytest.mark.parametrize("pandas", [False, True])
+def test_results_unchanged_by_refit(pandas):
+    # a spike, so that the robust and the non-robust fit differ
+    y = np.tile([1.0, 3.0, 2.0, 0.0], 12) + np.linspace(0, 1, 48)
+    y[17] += 10.0
+    mod = STL(pd.Series(y) if pandas else y, period=4, robust=True)
+    res = mod.fit()
+    names = ["seasonal", "trend", "resid", "weights"]
+    expected = {name: np.array(getattr(res, name)) for name in names}
+    other = mod.fit(outer_iter=0)
+    assert not np.allclose(other.seasonal, expected["seasonal"])
+    for name in names:
+        assert_allclose(getattr(res, name), expected[name], rtol=0, atol=0)
+
+
 def test_period_detection(default_kwargs):
     class_kwargs, _, _ = _to_class_kwargs(default_kwargs)
     mod = STL(**class_kwargs)
