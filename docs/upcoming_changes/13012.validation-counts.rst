@@ -1,0 +1,3 @@
+- ``test_chisquare_prob`` of the count diagnostics raises a ``ValueError``
+  without ``bin_edges``. The default, one bin for each count up to the largest
+  one, rejected also correct models. :pr:`13012`
