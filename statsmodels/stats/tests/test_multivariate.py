@@ -806,6 +806,29 @@ def test_confint_mvmean_simult_from_data(lin_transf):
     assert_allclose(upp, center + half_t, rtol=1e-12)
 
 
+@pytest.mark.parametrize("simult", [False, True])
+@pytest.mark.parametrize("lin_transf", [[[2.0], [-1.0]], [[1.0], [1.0], [3.0]]])
+def test_confint_mvmean_one_variable_contrasts(lin_transf, simult):
+    # With one variable the simultaneous and the pointwise interval of a * mu
+    # are both a * xbar +- t(n - 1) |a| s / sqrt(n). Two or more contrasts
+    # gave other limits.
+    rng = np.random.default_rng(4473)
+    x = rng.normal(5, 2, size=(25, 1))
+    a = np.asarray(lin_transf)[:, 0]
+    center = a * x.mean()
+    half = stats.t.isf(0.05, 24) * np.abs(a) * x.std(ddof=1) / np.sqrt(25)
+
+    kwds = {"lin_transf": lin_transf, "alpha": 0.1, "simult": simult}
+    from_data = smmv.confint_mvmean(x, **kwds)
+    from_stats = confint_mvmean_fromstats(
+        [x.mean()], x.var(ddof=1), 25, ddof=1, **kwds
+    )
+    for low, upp, values in (from_data, from_stats):
+        assert_allclose(values, center, rtol=1e-13)
+        assert_allclose(low, center - half, rtol=1e-12)
+        assert_allclose(upp, center + half, rtol=1e-12)
+
+
 @pytest.mark.parametrize("simult", [0, np.False_])
 def test_confint_mvmean_simult_false_values(simult):
     # Only simult=False gave the pointwise interval, 0 or numpy.False_ gave

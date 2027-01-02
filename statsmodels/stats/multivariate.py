@@ -441,6 +441,9 @@ def confint_mvmean_fromstats(
     mean, cov, lin_transf = m.arrays
     mean = np.asarray(mean)
     cov = array_like(cov, "cov", dtype=np.floating)
+    if cov.size == 1:
+        # the variance of one variable, a scalar or the 0-d result of np.cov
+        cov = cov.reshape(1, 1)
     k_vars = len(mean)
     if lin_transf is None:
         lin_transf = np.eye(k_vars)
