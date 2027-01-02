@@ -1068,6 +1068,8 @@ class QuantRegSmoothed(GenericLikelihoodModel):
         super().__init__(endog, exog, **kwargs)
         self.q = q
         self.gamma = 1.0
+        # the model of a bootstrap replication is built from these
+        self._init_keys.append("q")
 
     def initialize(self):
         super().initialize()
