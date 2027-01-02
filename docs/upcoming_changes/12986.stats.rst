@@ -1,0 +1,2 @@
+- The oneway anova with ``use_var="equal"`` no longer returns nan if a group
+  has a single observation. :pr:`12986`
