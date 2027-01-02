@@ -377,8 +377,6 @@ def test_float_scalar_is_a_float():
     ):
         assert type(result) is float
     assert pickle.loads(pickle.dumps(value)) == 0.12345
-    with pytest.raises(ZeroDivisionError):
-        value / 0
     with pytest.raises(AttributeError, match="'float' object has no attribute"):
         value.not_an_attribute  # noqa: B018
 
@@ -421,6 +419,49 @@ def test_float_scalar_numpy_attributes_are_deprecated(use, expected):
         result = use(value)
     assert result == expected
     assert type(result) is type(expected)
+
+
+@pytest.mark.parametrize(
+    "divide, expected",
+    [
+        (lambda one, zero: one / 0, np.inf),
+        (lambda one, zero: one / np.float64(0), np.inf),
+        (lambda one, zero: -one / zero, -np.inf),
+        (lambda one, zero: one / zero, np.inf),
+        (lambda one, zero: 1 / zero, np.inf),
+        (lambda one, zero: -2.5 / zero, -np.inf),
+        (lambda one, zero: zero / zero, np.nan),
+    ],
+    ids=["int", "numpy", "negative", "result", "by result", "-2.5", "nan"],
+)
+def test_float_scalar_division_by_zero_is_deprecated(divide, expected):
+    # Results were NumPy scalars before 0.16, which give inf or nan
+    one, zero = (_decorators._python_scalar(np.float64(x)) for x in (1, 0))
+    with pytest.warns(FutureWarning, match="raise a ZeroDivisionError") as record:
+        with np.errstate(divide="ignore", invalid="ignore"):
+            result = divide(one, zero)
+    assert_equal(result, expected)
+    assert type(result) is float
+    assert record[0].filename == __file__
+
+
+def test_python_scalars_option_division_by_zero():
+    with option_context("future.python_scalars", True):
+        zero = _decorators._python_scalar(np.float64(0))
+        for divide in (lambda: 1 / zero, lambda: zero / 0):
+            with pytest.raises(ZeroDivisionError):
+                divide()
+
+
+def test_float_scalar_division():
+    value = _decorators._python_scalar(np.float64(0.5))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        for result, expected in ((value / 4, 0.125), (4 / value, 8.0), (0 / value, 0.0)):
+            assert type(result) is float
+            assert result == expected
+        assert_equal(value / np.array([1.0, 2.0]), [0.5, 0.25])
+        assert_equal(np.array([1.0, 2.0]) / value, [2.0, 4.0])
 
 
 @pytest.mark.parametrize("decorator", [cache_readonly, cache_writable()])

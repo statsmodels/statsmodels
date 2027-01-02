@@ -37,6 +37,9 @@ class _FloatScalar(float):
     including its repr, the value is a float, and arithmetic with it returns a
     float. It is pickled and copied as a float.
 
+    Division by zero gives inf or nan as in NumPy, with a ``FutureWarning``,
+    because a float raises a ``ZeroDivisionError``.
+
     With the option ``future.python_scalars`` the results are plain floats.
 
     NumPy, pandas and SciPy look for these attributes in their arguments, for
@@ -49,10 +52,7 @@ class _FloatScalar(float):
     def __getattr__(self, name):
         if name.startswith("__") or not hasattr(np.float64, name):
             raise AttributeError(f"'float' object has no attribute '{name}'")
-        caller = sys._getframe(1).f_globals.get("__name__", "")
-        package = caller.partition(".")[0]
-        internal = package == "statsmodels" and ".tests." not in caller
-        if not internal and package not in ("numpy", "pandas", "scipy"):
+        if _called_by_user(sys._getframe(1)):
             warnings.warn(
                 "Scalar results are Python floats since statsmodels 0.16. "
                 f"Using the NumPy attribute {name!r} of a result is deprecated "
@@ -65,8 +65,59 @@ class _FloatScalar(float):
             )
         return getattr(np.float64(self), name)
 
+    def __truediv__(self, other):
+        try:
+            return super().__truediv__(other)
+        except ZeroDivisionError:
+            return _divide_by_zero(self, other, sys._getframe(1))
+
+    def __rtruediv__(self, other):
+        try:
+            return super().__rtruediv__(other)
+        except ZeroDivisionError:
+            return _divide_by_zero(other, self, sys._getframe(1))
+
     def __reduce__(self):
         return float, (float(self),)
+
+
+def _called_by_user(frame):
+    """
+    Whether a frame is outside statsmodels and the packages that it uses
+    """
+    caller = frame.f_globals.get("__name__", "")
+    package = caller.partition(".")[0]
+    internal = package == "statsmodels" and ".tests." not in caller
+    return not internal and package not in ("numpy", "pandas", "scipy")
+
+
+def _divide_by_zero(numerator, denominator, frame):
+    """
+    Divide scalar results by zero as NumPy does, with a FutureWarning
+
+    Parameters
+    ----------
+    numerator, denominator : float
+        The operands, at least one of them a `_FloatScalar`.
+    frame : frame
+        The frame that divides them.
+
+    Returns
+    -------
+    float
+        inf, -inf or nan.
+    """
+    if _called_by_user(frame):
+        warnings.warn(
+            "Scalar results are Python floats since statsmodels 0.16. Division "
+            "by zero of a result still gives inf or nan, which is deprecated, "
+            "and will raise a ZeroDivisionError in statsmodels 0.18. Use "
+            "np.divide to keep inf and nan. Set the option "
+            "future.python_scalars to True to get plain floats now.",
+            FutureWarning,
+            stacklevel=_stacklevel_outside_statsmodels(),
+        )
+    return float(np.float64(numerator) / np.float64(denominator))
 
 
 def _python_scalar(value):

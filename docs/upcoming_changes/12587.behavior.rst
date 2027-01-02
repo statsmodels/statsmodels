@@ -2,5 +2,5 @@
   ``rsquared`` and ``fvalue``, are Python floats, ints or bools instead of
   NumPy scalars or 0-d arrays. NumPy methods are not available, use
   ``round(res.aic, 2)`` instead of ``res.aic.round(2)``. Dividing by a
-  statistic that is 0 raises ``ZeroDivisionError``, use ``np.divide`` to get
-  inf or nan. :pr:`12587`
+  statistic that is 0 gives inf or nan with a ``FutureWarning``, use
+  ``np.divide`` to keep them. :pr:`12587`
