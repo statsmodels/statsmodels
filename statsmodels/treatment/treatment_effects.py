@@ -793,6 +793,11 @@ class TreatmentEffect:
             order, with one row per observation. The default is the selection
             model's design matrix. DataFrame column names are retained.
             Categorical covariates must first be encoded numerically.
+            A DataFrame is paired with the rows of the outcome model by
+            position, with a ``LabelMatchingWarning`` where matching its index
+            to the row labels of the model would change the result. With the
+            option ``future.match_labels``, and after statsmodels 0.18 is
+            released, it is matched by label, see :ref:`labelled_inputs`.
         effect_group : {"all", 0, 1, "treated", "untreated", "control"}, optional
             Weighting target: ``"all"`` (default) for ATE, 1 or ``"treated"``
             for ATET, and 0, ``"untreated"`` or ``"control"`` for ATC.
@@ -846,6 +851,13 @@ class TreatmentEffect:
             exog = self.results_select.model.exog
             names = self.results_select.model.exog_names
         else:
+            from statsmodels.base.covtype import _match_model_rows
+
+            exog = _match_model_rows(
+                self.model_pool,
+                {"exog": exog},
+                f"{type(self).__name__}.balance_table",
+            )["exog"]
             names = getattr(exog, "columns", None)
         exog = array_like(exog, "exog", shape=(None, None))
         if (exog.shape[0] != self.nobs
