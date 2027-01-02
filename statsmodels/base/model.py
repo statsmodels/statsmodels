@@ -882,6 +882,12 @@ class LikelihoodModel(Model):
         The 'basinhopping' solver ignores `maxiter`, `retall`, `full_output`
         explicit arguments.
 
+        .. versionchanged:: 0.16.0
+
+           With `retall`, the list of 'newton' starts at `start_params`. It
+           started with inf. The list of 'ncg' holds the parameters of each
+           iteration. All its entries were the solution.
+
         Optional arguments for solvers (see returned Results.mle_settings)::
 
             'newton'

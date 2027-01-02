@@ -293,6 +293,45 @@ def test_minimize_retall(min_method):
         assert_allclose(np.array(calls), np.array(allvecs[1:]), rtol=1e-15)
 
 
+@pytest.mark.parametrize("step_halving", [True, False])
+@pytest.mark.parametrize("method", ["newton", "ncg"])
+def test_retall_iterations(method, step_halving):
+    # newton returned inf as the first entry, and ncg the solution for every
+    # entry
+    if method == "ncg" and not step_halving:
+        pytest.skip("ncg has no step_halving")
+    rng = np.random.default_rng(12345)
+    exog = np.column_stack((np.ones(50), rng.standard_normal(50)))
+    endog = exog @ [1.0, 0.5] + rng.standard_normal(50)
+    shift = 3.0
+    desired = np.linalg.lstsq(exog, endog - shift, rcond=None)[0]
+    calls = []
+
+    def callback(xk):
+        calls.append(np.copy(xk))
+
+    model = _ShiftedLeastSquares(endog, exog)
+    kwargs = {"step_halving": step_halving} if method == "newton" else {}
+    res = model.fit(
+        start_params=[3.0, -2.0],
+        method=method,
+        fargs=(shift,),
+        disp=0,
+        retall=True,
+        skip_hessian=True,
+        callback=callback,
+        **kwargs,
+    )
+    allvecs = res.mle_retvals["allvecs"]
+    assert_allclose(allvecs[0], [3.0, -2.0], rtol=1e-15)
+    assert_allclose(allvecs[-1], res.params, rtol=1e-15)
+    assert_allclose(res.params, desired, rtol=1e-4)
+    # the callback is called with the parameters of each iteration
+    assert len(allvecs) == len(calls) + 1
+    assert_allclose(np.array(allvecs[1:]), np.array(calls), rtol=1e-15)
+    assert not np.allclose(allvecs[1], allvecs[0])
+
+
 def test_fit_invalid_method_raises():
     from statsmodels.discrete.discrete_model import Poisson
 

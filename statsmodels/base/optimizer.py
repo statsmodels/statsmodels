@@ -690,7 +690,7 @@ def _fit_newton(
         with np.errstate(all="ignore"):
             fcur = f(newparams, *fargs)
     if retall:
-        history = [oldparams, newparams]
+        history = [newparams]
     change = np.abs(newparams - oldparams)
     while iterations < maxiter and np.any(change > tol):
         # The score and the Hessian at a start for which f is not finite are
@@ -1326,6 +1326,18 @@ def _fit_ncg(
     fhess_p = kwargs.setdefault("fhess_p", None)
     avextol = kwargs.setdefault("avextol", 1.0000000000000001e-05)
     epsilon = kwargs.setdefault("epsilon", 1.4901161193847656e-08)
+    if retall:
+        # fmin_ncg changes the parameters in place, so that all entries of its
+        # allvecs are the same array. Collect copies with the callback.
+        allvecs = [np.array(start_params, dtype=float)]
+        user_callback = callback
+
+        def callback(xk):
+            allvecs.append(np.array(xk, dtype=float))
+            if user_callback is not None:
+                return user_callback(xk)
+            return None
+
     retvals = optimize.fmin_ncg(
         f,
         start_params,
@@ -1338,14 +1350,10 @@ def _fit_ncg(
         maxiter=maxiter,
         full_output=full_output,
         disp=disp,
-        retall=retall,
         callback=callback,
     )
     if full_output:
-        if not retall:
-            xopt, fopt, fcalls, gcalls, hcalls, warnflag = retvals
-        else:
-            xopt, fopt, fcalls, gcalls, hcalls, warnflag, allvecs = retvals
+        xopt, fopt, fcalls, gcalls, hcalls, warnflag = retvals
         converged = not warnflag
         retvals = {
             "fopt": fopt,
