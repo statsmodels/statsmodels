@@ -1863,6 +1863,107 @@ def test_ttost_paired_labels_columns(columns, expected, match_labels):
     assert_allclose(_flat(result), _flat(desired), rtol=1e-13)
 
 
+# Hypothesized values next to the columns of a DataFrame: the calls take two
+# samples and the values under the null hypothesis
+COLUMN_SITES = {
+    "ttest_mean": lambda x1, x2, v: DescrStatsW(x1).ttest_mean(v),
+    "ztest_mean": lambda x1, x2, v: DescrStatsW(x1).ztest_mean(v, "larger"),
+    "ttost_mean": lambda x1, x2, v: DescrStatsW(x1).ttost_mean(v, v + 1),
+    "ztost_mean": lambda x1, x2, v: DescrStatsW(x1).ztost_mean(v, v + 1),
+    "CompareMeans.ttest_ind": lambda x1, x2, v: CompareMeans.from_data(
+        x1, x2, weights2=LW
+    ).ttest_ind(usevar="unequal", value=v),
+    "CompareMeans.ztest_ind": lambda x1, x2, v: CompareMeans.from_data(
+        x1, x2
+    ).ztest_ind(value=v),
+    "CompareMeans.ttost_ind": lambda x1, x2, v: CompareMeans.from_data(
+        x1, x2, ddof2=1
+    ).ttost_ind(v, v + 1),
+    "CompareMeans.ztost_ind": lambda x1, x2, v: CompareMeans.from_data(
+        x1, x2
+    ).ztost_ind(v, v + 1),
+    "CompareMeans.summary": lambda x1, x2, v: [
+        [float(cell) for cell in row[1:]]
+        for row in CompareMeans.from_data(x1, x2).summary(value=v).data[1:]
+    ],
+    "ttest_ind": lambda x1, x2, v: ttest_ind(x1, x2, value=v),
+    "ttost_ind": lambda x1, x2, v: ttost_ind(x1, x2, v, v + 1),
+    "ttost_ind transform": lambda x1, x2, v: ttost_ind(
+        x1, x2, v, v + 1, transform=np.exp
+    ),
+    "ttost_paired": lambda x1, x2, v: ttost_paired(x1, x2, v, v + 1),
+    "ztest": lambda x1, x2, v: ztest(x1, x2, value=v),
+    "ztost": lambda x1, x2, v: ztost(x1, v, v + 1, x2=x2),
+    "zconfint": lambda x1, x2, v: zconfint(x1, x2, value=v),
+}
+
+
+COLUMN_DATA = np.column_stack([LX1, 2 * LX2, LX1 * LX2 + LW / 5])
+COLUMN_DATA2 = np.column_stack([LX2, LX1, LW / 4 + LX1])
+COLUMN_VALUES = np.array([0.1, 0.5, -0.3])
+
+
+@pytest.mark.parametrize("match_labels", [False, True])
+@pytest.mark.parametrize("site", list(COLUMN_SITES))
+def test_columns_labels_reordered(site, match_labels):
+    func = COLUMN_SITES[site]
+    x1 = pd.DataFrame(COLUMN_DATA, columns=["p", "q", "r"])
+    order = [2, 0, 1]
+    x2 = pd.DataFrame(COLUMN_DATA2, columns=["p", "q", "r"])
+    value = pd.Series(COLUMN_VALUES, index=["p", "q", "r"]).iloc[order]
+    if match_labels:
+        expected = func(COLUMN_DATA, COLUMN_DATA2, COLUMN_VALUES)
+        with option_context("future.match_labels", True):
+            result = func(x1, x2, value)
+        assert_allclose(_flat(result), _flat(expected), rtol=1e-13)
+        return
+    with pytest.warns(LabelMatchingWarning, match="will be reordered") as record:
+        result = func(x1, x2, value)
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    expected = func(COLUMN_DATA, COLUMN_DATA2, COLUMN_VALUES[order])
+    assert_allclose(_flat(result), _flat(expected), rtol=1e-13)
+
+
+@pytest.mark.parametrize("site", list(COLUMN_SITES))
+def test_columns_labels_different(site):
+    func = COLUMN_SITES[site]
+    x1 = pd.DataFrame(COLUMN_DATA, columns=["p", "q", "r"])
+    x2 = pd.DataFrame(COLUMN_DATA2, columns=["p", "q", "r"])
+    value = pd.Series(COLUMN_VALUES, index=["p", "q", "z"])
+    with option_context("future.match_labels", True):
+        with pytest.raises(ValueError, match="different labels"):
+            func(x1, x2, value)
+    with pytest.warns(LabelMatchingWarning, match="which will raise a ValueError"):
+        result = func(x1, x2, value)
+    expected = func(COLUMN_DATA, COLUMN_DATA2, COLUMN_VALUES)
+    assert_allclose(_flat(result), _flat(expected), rtol=1e-13)
+
+
+@pytest.mark.parametrize("match_labels", [False, True])
+@pytest.mark.parametrize("site", list(COLUMN_SITES))
+def test_columns_labels_by_position(site, match_labels):
+    # a default index, arrays and a single column are not matched
+    func = COLUMN_SITES[site]
+    x1 = pd.DataFrame(COLUMN_DATA, columns=["p", "q", "r"])
+    x2 = pd.DataFrame(COLUMN_DATA2, columns=["p", "q", "r"])
+    one = slice(0, 1)
+    calls = [
+        ((x1, x2, pd.Series(COLUMN_VALUES)), COLUMN_VALUES, slice(None)),
+        ((x1, COLUMN_DATA2, COLUMN_VALUES), COLUMN_VALUES, slice(None)),
+    ]
+    if site != "ttost_paired":
+        other = x2[["p"]].rename(columns={"p": "z"})
+        calls.append(((x1[["p"]], other, 0.1), 0.1, one))
+        calls.append(((x1[["p"]], other, pd.Series([0.1], index=["y"])), 0.1, one))
+    with option_context("future.match_labels", match_labels):
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", LabelMatchingWarning)
+            for args, value, cols in calls:
+                expected = func(COLUMN_DATA[:, cols], COLUMN_DATA2[:, cols], value)
+                assert_allclose(_flat(func(*args)), _flat(expected), rtol=1e-13)
+
+
 def test_ttest_ztest_mean_zero_variance():
     d = DescrStatsW(np.ones(5))
     for func in (d.ttest_mean, d.ztest_mean):
