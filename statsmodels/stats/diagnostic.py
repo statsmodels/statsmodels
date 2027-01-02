@@ -2994,7 +2994,16 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
         The recursive residuals scaled so that N(0,sigma2) distributed,
         where sigma2 is the error variance.
     rcusum : ndarray
-        The cumulative residuals for cusum test.
+        The cumulative residuals for cusum test. It starts at 0 and then adds
+        the standardized recursive residuals of the observations after the
+        first ``skip``.
+
+        .. versionchanged:: 0.16.0
+
+           It started at the residual of the last of the first ``skip``
+           observations in the regression on those, which is not a recursive
+           residual and is not zero if ``skip`` is larger than the number of
+           regressors.
     rcusumci : ndarray
         The confidence interval for cusum test using a size of alpha.
 
@@ -3135,7 +3144,8 @@ def recursive_olsresiduals(res, skip=None, lamda=0.0, alpha=0.95, order_by=None)
     # Gretl uses: by reverse engineering matching their numbers
     sigma2 = rresid_scaled[skip:].var(ddof=1)
     rresid_standardized = rresid_scaled / np.sqrt(sigma2)  # N(0,1) distributed
-    rcusum = rresid_standardized[skip - 1 :].cumsum()
+    # the first skip observations do not have recursive residuals
+    rcusum = np.concatenate(([0.0], rresid_standardized[skip:])).cumsum()
     # confidence interval points in Greene p136 looks strange. Cleared up
     # this assumes sum of independent standard normal, which does not take into
     # account that we make many tests at the same time

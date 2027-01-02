@@ -3322,6 +3322,29 @@ def test_recursive_olsresiduals_cusum_bounds(alpha):
     assert_allclose(lower, -upper, rtol=1e-15)
 
 
+@pytest.mark.parametrize("skip", [None, 5, 12])
+def test_recursive_cusum_start(skip):
+    # the sum of the recursive residuals of the observations after the first
+    # skip, as in Brown, Durbin and Evans
+    rng = np.random.default_rng(20270102)
+    nobs, k_vars = 40, 3
+    exog = add_constant(rng.standard_normal((nobs, k_vars - 1)))
+    endog = exog.sum(1) + rng.standard_normal(nobs)
+    rcusum = smsdia.recursive_olsresiduals(OLS(endog, exog).fit(), skip=skip)[5]
+
+    start = k_vars if skip is None else skip
+    resid = []
+    for t in range(start, nobs):
+        x = exog[:t]
+        params = np.linalg.lstsq(x, endog[:t], rcond=None)[0]
+        var = 1 + exog[t] @ np.linalg.solve(x.T @ x, exog[t])
+        resid.append((endog[t] - exog[t] @ params) / np.sqrt(var))
+    expected = np.r_[0, np.cumsum(resid) / np.std(resid, ddof=1)]
+    # atol: the residual of a regression with as many observations as
+    # parameters is zero up to rounding
+    assert_allclose(rcusum, expected, rtol=1e-8, atol=1e-12)
+
+
 def test_recursive_olsresiduals_errors():
     rs = np.random.default_rng(20261127)
     x = add_constant(rs.standard_normal((30, 2)))
