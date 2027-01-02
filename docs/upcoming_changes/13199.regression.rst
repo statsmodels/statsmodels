@@ -1,0 +1,5 @@
+- ``IVGMM`` and ``GMM`` no longer drop moment conditions from the weight matrix
+  because of their units. With instruments of very different magnitude, for
+  example an income and its square, the estimates, standard errors and J test
+  were wrong. Redundant instruments no longer give wrong standard errors or a
+  ``LinAlgError``. :pr:`13199`
