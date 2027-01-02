@@ -53,7 +53,7 @@ from scipy import stats
 
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools._decorators import _returns_python_scalars
-from statsmodels.tools._validation import array_like, float_like
+from statsmodels.tools._validation import array_like, float_like, match_by_labels
 from statsmodels.tools.rng_qrng import check_random_state
 from statsmodels.tools.sm_exceptions import _stacklevel_outside_statsmodels
 from statsmodels.tools.tools import add_constant
@@ -71,6 +71,11 @@ class OaxacaBlinder:
     exog : array_like
         The exogenous variable(s) or the independent variable(s) that you are
         using to explain the endogenous variable.
+
+        .. versionchanged:: 0.16.0
+
+            A pandas `endog` and `exog` are matched by their index, see
+            :ref:`labelled_inputs`. The rows were paired by position.
     bifurcate : int or str
         The column of the exogenous variable(s) on which to split. This would
         generally be the group that you wish to explain the two means for.
@@ -159,6 +164,9 @@ class OaxacaBlinder:
         cov_kwds=None,
         rng=None,
     ):
+        endog, exog = match_by_labels(
+            endog, exog, names=["endog", "exog"], func="OaxacaBlinder"
+        ).arrays
         if str(type(exog)).find("pandas") != -1:
             bifurcate = exog.columns.get_loc(bifurcate)
             endog, exog = np.array(endog), array_like(exog, "exog")

@@ -1,0 +1,3 @@
+- ``cancorr``, ``cc_ranktest``, ``cc_stats``, ``OaxacaBlinder`` and
+  ``corr2cov`` follow ``future.match_labels`` for pandas inputs whose labels
+  differ in order, and warn if the option would change the result. :pr:`13076`
