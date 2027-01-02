@@ -452,6 +452,18 @@ def test_split_param_names_partitions_xnames(k_noise):
     assert len(noise_names) == mod.k_noise
 
 
+@pytest.mark.parametrize("noise", [False, True])
+def test_fit_start_params_wrong_length(noise):
+    # Without noise, extra values were optimized as further parameters
+    rng = np.random.default_rng(20231)
+    y, x_mean, x_sc, x_sm, x_no, time, groups = setup1(50, model1, noise, rng)
+    mod = ProcessMLE(y, x_mean, x_sc, x_sm, x_no, time, groups)
+    k_params = len(mod.data.param_names)
+    for size in (k_params - 1, k_params + 1):
+        with pytest.raises(ValueError, match="start_params"):
+            mod.fit(start_params=np.zeros(size))
+
+
 def test_covariance_group_matches_direct_call():
     rs = np.random.RandomState(8234)
     res = run_arrays(50, model1, False, rng=rs)
