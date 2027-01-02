@@ -53,8 +53,10 @@ The state space time series models, such as
 :class:`~statsmodels.tsa.statespace.sarimax.SARIMAX`,
 :class:`~statsmodels.tsa.statespace.structural.UnobservedComponents` and
 :class:`~statsmodels.tsa.arima.model.ARIMA`, are different. Dropping rows
-would change the spacing of the series, and ``missing="drop"`` is not supported
-by these models. Missing values (NaN) in ``endog`` are handled by
+would change the spacing of the series, so ``missing="drop"`` has no effect on
+these models: it gives a ``FutureWarning`` and will raise an error after
+statsmodels 0.18. Leave ``missing`` out. Missing values (NaN) in ``endog`` are
+handled by
 the Kalman filter, so you can leave them in the series. (The other estimation
 methods of ARIMA, such as ``"innovations_mle"`` or ``"yule_walker"``, raise an
 error instead.) Missing values in ``exog`` raise an error: fill or interpolate
@@ -123,7 +125,9 @@ still work.
 
 Call ``summary()`` *before* ``remove_data()`` if you want to use the summary
 later (also for :func:`~statsmodels.iolib.summary2.summary_col`): it computes
-and stores the statistics that need the data. Other statistics that were not
+and stores the statistics that need the data. Otherwise ``summary()`` raises a
+``ValueError`` that says that the data were removed. Other statistics that were
+not
 computed before, and ``fittedvalues`` and ``resid``, are not available
 afterwards. The model instance loses its data too, so it cannot be fit again.
 
@@ -394,12 +398,13 @@ Very large standard errors also occur when the optimizer did not converge (see
 Why did ``add_constant`` not add a column?
 ------------------------------------------
 
-By default :func:`~statsmodels.tools.tools.add_constant` does nothing if the data
-already contain a column with a constant, non-zero value, and it then returns
-one column less than you may expect. This happens for example in a rolling
-loop where one regressor does not change within a window. Use
-``has_constant="add"`` to always add the column, or ``has_constant="raise"`` to
-get an error. Note that a model with two constant columns is not identified
+By default :func:`~statsmodels.tools.tools.add_constant` adds nothing if the data
+already contain a column with a constant, non-zero value. It then returns
+one column less than you may expect, and warns. This happens for example in a
+rolling loop where one regressor does not change within a window. Use
+``has_constant="add"`` to always add the column, ``has_constant="raise"`` to
+get an error, or ``has_constant="skip"`` to add nothing without the warning.
+Note that a model with two constant columns is not identified
 (see :ref:`collinear-faq`).
 
 .. code-block:: python
@@ -408,7 +413,7 @@ get an error. Note that a model with two constant columns is not identified
     import statsmodels.api as sm
 
     window = pd.DataFrame({"x": [2.0, 2.0, 2.0]})
-    print(sm.add_constant(window))  # only x
+    print(sm.add_constant(window))  # only x, with a warning
     print(sm.add_constant(window, has_constant="add"))  # const and x
 
 .. _threads-faq:
