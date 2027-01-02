@@ -1441,6 +1441,10 @@ class GenericLikelihoodModel(LikelihoodModel):
     True
     """
 
+    # keywords of __init__ that the class uses, other than those of Model. With
+    # None, the keywords are not checked
+    _extra_init_kwargs = None
+
     def __init__(
         self,
         endog,
@@ -1452,6 +1456,10 @@ class GenericLikelihoodModel(LikelihoodModel):
         extra_params_names=None,
         **kwds,
     ):
+        # kwds set attributes, so that only classes that list the ones they
+        # use can tell that one is unknown
+        if self._extra_init_kwargs is not None:
+            self._check_kwargs(kwds, self._extra_init_kwargs)
         # let them be none in case user wants to use inheritance
         if loglike is not None:
             self.loglike = loglike

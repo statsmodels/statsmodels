@@ -172,6 +172,7 @@ class PoissonGMLE(GenericLikelihoodModel):
     """
 
     results_class = PoissonGMLEResults
+    _extra_init_kwargs = ()
 
     # copied from discretemod.Poisson
     def nloglikeobs(self, params):
@@ -304,6 +305,8 @@ class PoissonOffsetGMLE(GenericLikelihoodModel):
         Extra keyword arguments passed to the model.
     """
 
+    _extra_init_kwargs = ("offset",)
+
     def __init__(self, endog, exog=None, offset=None, missing="none", **kwds):
         # let them be none in case user wants to use inheritance
         offset = array_like(offset, "offset", optional=True)
@@ -386,6 +389,8 @@ class PoissonZiGMLE(GenericLikelihoodModel):
     probability :math:`1 / (1 + \\exp(zi))`, and otherwise Poisson
     distributed with mean :math:`\\exp(offset + x^{\\prime}\\beta)`.
     """
+
+    _extra_init_kwargs = ("offset",)
 
     def __init__(self, endog, exog=None, offset=None, missing="none", **kwds):
         offset = array_like(offset, "offset", optional=True, ndim=1)

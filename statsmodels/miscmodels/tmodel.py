@@ -83,6 +83,8 @@ class TLinearModel(GenericLikelihoodModel):
        that did not depend on the units of exog.
     """
 
+    _extra_init_kwargs = ("fix_df",)
+
     def initialize(self):
         """Initialize the model, setting up parameter names and start values"""
         # TODO: here or in __init__

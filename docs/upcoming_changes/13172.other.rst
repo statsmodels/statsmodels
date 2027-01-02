@@ -1,0 +1,2 @@
+- The conditional models, ``OrderedModel``, ``TLinearModel`` and the count GMLE
+  models warn about unknown keywords, which had no effect. :pr:`13172`

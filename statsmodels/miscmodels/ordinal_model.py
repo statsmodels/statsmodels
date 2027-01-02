@@ -171,6 +171,7 @@ class OrderedModel(GenericLikelihoodModel):
     _formula_max_endog = np.inf
     # inputs with one row for each observation, see Model._row_inputs
     _row_inputs = ("offset",)
+    _extra_init_kwargs = ("offset",)
 
     def __init__(self, endog, exog, offset=None, distr="probit", **kwds):
         from statsmodels.base.data import _match_extra_rows
