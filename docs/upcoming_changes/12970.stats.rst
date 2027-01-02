@@ -1,0 +1,4 @@
+- ``power_negbin_ratio_2indep`` and ``power_equivalence_neginb_2indep`` with
+  ``method_var="score"`` were inaccurate for a very small ``dispersion``, the
+  power of an example with ``dispersion=1e-16`` was 0.80 instead of 0.89.
+  :pr:`12970`
