@@ -1,0 +1,3 @@
+- ``FactoredPSDMatrix.solve`` and ``decorrelate`` return a vector for a vector
+  instead of a square matrix, and a single ``diag`` value is used on the whole
+  diagonal instead of raising. :pr:`13072`
