@@ -475,21 +475,23 @@ def _get_irf_plot_config(names, impcol, rescol):
         to plot it at.
     """
     nrows = ncols = k = len(names)
+    # range turns a negative position into the one counted from the start,
+    # which the positions in the covariance of the asymptotic errors need
     if impcol is not None and rescol is not None:
         # plot one impulse-response pair
         nrows = ncols = 1
-        j = util.get_index(names, impcol)
-        i = util.get_index(names, rescol)
+        j = range(k)[util.get_index(names, impcol)]
+        i = range(k)[util.get_index(names, rescol)]
         to_plot = [(j, i, 0, 0)]
     elif impcol is not None:
         # plot impacts of impulse in one variable
         ncols = 1
-        j = util.get_index(names, impcol)
+        j = range(k)[util.get_index(names, impcol)]
         to_plot = [(j, i, i, 0) for i in range(k)]
     elif rescol is not None:
         # plot only things having impact on particular variable
         ncols = 1
-        i = util.get_index(names, rescol)
+        i = range(k)[util.get_index(names, rescol)]
         to_plot = [(j, i, j, 0) for j in range(k)]
     else:
         # plot everything
