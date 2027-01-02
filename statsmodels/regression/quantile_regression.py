@@ -29,6 +29,7 @@ from statsmodels.base.model import (
     LikelihoodModelResults,
 )
 import statsmodels.base.wrapper as wrap
+from statsmodels.genmod.families import links
 from statsmodels.regression.linear_model import (
     RegressionModel,
     RegressionResults,
@@ -1068,6 +1069,9 @@ class QuantRegSmoothed(GenericLikelihoodModel):
         super().__init__(endog, exog, **kwargs)
         self.q = q
         self.gamma = 1.0
+        # get_prediction of the results uses the link of the model, and a log
+        # link for a model without one
+        self.link = links.Identity()
 
     def initialize(self):
         super().initialize()

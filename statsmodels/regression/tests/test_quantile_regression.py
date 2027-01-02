@@ -1252,6 +1252,38 @@ def test_smoothed_predict():
     )
 
 
+@pytest.mark.parametrize("which", ["mean", "linear"])
+def test_smoothed_get_prediction(which):
+    rng = np.random.default_rng(1)
+    exog = sm.add_constant(rng.normal(size=200))
+    endog = exog @ [50, 10] + 10 * rng.normal(size=200)
+    res = QuantRegSmoothed(endog, exog).fit()
+    new = exog[:5]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        frame = res.get_prediction(new, which=which).summary_frame()
+    mean = new @ res.params
+    se = np.sqrt(np.sum(new @ res.cov_params() * new, axis=1))
+    half_width = scipy.stats.norm.ppf(0.975) * se
+    assert_allclose(frame["predicted"], mean, rtol=1e-12)
+    assert_allclose(frame["se"], se, rtol=1e-12)
+    assert_allclose(frame["ci_lower"], mean - half_width, rtol=1e-12)
+    assert_allclose(frame["ci_upper"], mean + half_width, rtol=1e-12)
+
+
+def test_smoothed_get_prediction_formula():
+    endog, exog = _engel()
+    data = pd.DataFrame({"food": endog, "income": exog[:, 1]})
+    res = QuantRegSmoothed.from_formula("food ~ income", data, q=0.25).fit()
+    new = pd.DataFrame({"income": [500.0, 1000.0]}, index=["a", "b"])
+    frame = res.get_prediction(new).summary_frame()
+    x = np.column_stack([np.ones(2), new["income"]])
+    assert list(frame.index) == ["a", "b"]
+    assert_allclose(frame["predicted"], x @ np.asarray(res.params), rtol=1e-12)
+    cov = np.asarray(res.cov_params())
+    assert_allclose(frame["se"], np.sqrt(np.sum(x @ cov * x, axis=1)), rtol=1e-12)
+
+
 def test_smoothed_no_likelihood():
     endog, exog = _engel()
     res = QuantRegSmoothed(endog, exog).fit()
