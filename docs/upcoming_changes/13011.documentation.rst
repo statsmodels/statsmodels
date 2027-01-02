@@ -1,0 +1,3 @@
+- The docstrings of ``get_margeff``, ``summary``, ``score_test``, the count
+  diagnostics and of ``fit`` of ``GeneralizedPoisson`` and ``NegativeBinomial``
+  are corrected. :pr:`13011`
