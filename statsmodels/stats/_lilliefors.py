@@ -325,6 +325,11 @@ def kstest_fit(x, dist="norm", pvalmethod="table"):
        in the table. They were interpolated linearly in the sample size, which
        gave pvalues that were too large, for example about 0.07 instead of
        0.05 for 150 observations.
+
+    .. versionchanged:: 0.16.0
+
+       ``dist="exp"`` raises a ``ValueError`` if the mean of ``x`` is negative.
+       ``-x`` gave the same result as ``x``.
     """
     dist = string_like(dist, "dist", options=("norm", "exp"))
     pvalmethod = string_like(pvalmethod, "pvalmethod", options=("approx", "table"))
@@ -344,6 +349,12 @@ def kstest_fit(x, dist="norm", pvalmethod="table"):
         z = (x - x.mean()) / x.std(ddof=1)
         test_d = stats.norm.cdf
     else:  # dist == "exp"
+        if x.mean() < 0:
+            # x and -x would give the same statistic
+            raise ValueError(
+                "The mean of x must be positive if dist is 'exp', it is the "
+                "estimate of the scale of the exponential distribution"
+            )
         z = x / x.mean()
         test_d = stats.expon.cdf
         pvalmethod = "table"

@@ -963,6 +963,17 @@ class TestDiagnosticG:
         cs_ols = smsdia.breaks_cusumolsresid(self.res.resid, ddof=k_vars)
         compare_to_reference(cs_ols, cusum_ols, decimal=(12, 12))
 
+    def test_cusum_ols_resid_shape(self):
+        # a row or a column is one series, the residuals of several series were
+        # joined into one series
+        resid = np.asarray(self.res.resid)
+        expected = smsdia.breaks_cusumolsresid(resid)[:2]
+        for shaped in (resid[:, None], resid[None, :]):
+            actual = smsdia.breaks_cusumolsresid(shaped)[:2]
+            assert_allclose(actual, expected, rtol=1e-12)
+        with pytest.raises(ValueError, match="resid"):
+            smsdia.breaks_cusumolsresid(np.column_stack([resid, resid]))
+
     def test_breaks_hansen(self):
         # > sc = sctest(ginv ~ ggdp + lint, type="Nyblom-Hansen")
         # > mkhtest(sc, 'breaks_nyblom_hansen', 'BB')
@@ -4571,3 +4582,45 @@ def test_order_by_centered_values_raises(test):
     res = OLS(x.sum(1) + rs.standard_normal(60), x).fit()
     with pytest.raises(ValueError, match="order_by must contain each position"):
         ORDER_BY_TESTS[test](res, rs.permutation(60) - 30)
+
+
+@pytest.mark.parametrize("func", ["recursive_olsresiduals", "linear_harvey_collier"])
+@pytest.mark.parametrize("skip", [-1, 0, 2])
+def test_recursive_skip_below_rank(func, skip):
+    # regressions with fewer observations than parameters gave a statistic
+    rng = np.random.default_rng(20270102)
+    exog = add_constant(rng.standard_normal((40, 2)))
+    res = OLS(exog.sum(1) + rng.standard_normal(40), exog).fit()
+    with pytest.raises(ValueError, match="skip must be at least the rank"):
+        getattr(smsdia, func)(res, skip=skip)
+
+
+def test_recursive_skip_is_rank():
+    # a column that repeats another one does not increase the required skip
+    rng = np.random.default_rng(20270102)
+    exog = add_constant(rng.standard_normal((40, 2)))
+    endog = exog.sum(1) + rng.standard_normal(40)
+    redundant = np.column_stack([exog, exog[:, 1]])
+    expected = smsdia.linear_harvey_collier(OLS(endog, exog).fit())
+    with pytest.warns(SingularMatrixWarning):
+        res = OLS(endog, redundant).fit()
+    assert_allclose(smsdia.linear_harvey_collier(res, skip=3), expected, rtol=1e-8)
+
+
+@pytest.mark.parametrize("use_distance", [False, True])
+def test_rainbow_frac_above_one(use_distance):
+    rng = np.random.default_rng(20270102)
+    exog = add_constant(rng.standard_normal((40, 2)))
+    res = OLS(exog.sum(1) + rng.standard_normal(40), exog).fit()
+    with pytest.raises(ValueError, match="frac must not be larger than 1"):
+        smsdia.linear_rainbow(res, frac=1.5, use_distance=use_distance)
+
+
+@pytest.mark.parametrize("drop", [-1, -10, -0.2])
+def test_goldfeldquandt_negative_drop(drop):
+    # the two subsamples overlapped
+    rng = np.random.default_rng(20270102)
+    exog = add_constant(rng.standard_normal((60, 2)))
+    endog = exog.sum(1) + rng.standard_normal(60)
+    with pytest.raises(ValueError, match="drop must be non-negative"):
+        smsdia.het_goldfeldquandt(endog, exog, drop=drop)

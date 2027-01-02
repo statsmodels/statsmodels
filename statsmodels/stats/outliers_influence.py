@@ -150,6 +150,15 @@ def reset_ramsey(res, degree=5):
         fitted values are zero, with attributes ``fvalue``, ``pvalue``,
         ``df_num`` and ``df_denom``.
 
+    Raises
+    ------
+    ValueError
+        If ``degree`` is less than 2, or if exog has only a constant column.
+
+        .. versionchanged:: 0.16.0
+
+           An exog with only a constant column used to give a p-value.
+
     Notes
     -----
     The test fits an auxiliary OLS regression where the design matrix, exog,
@@ -169,6 +178,12 @@ def reset_ramsey(res, degree=5):
         # the test covers powers 2..degree, so anything below 2 has no terms
         # and used to leak a bare numpy error from the empty vander matrix
         raise ValueError(f"degree must be an integer >= 2, got {degree}")
+    if not np.ptp(res.model.exog, axis=0).any():
+        # the powers of constant fitted values are collinear with the constant
+        raise ValueError(
+            "exog contains only a constant column. The RESET test requires exog "
+            "to have at least 1 non-constant column."
+        )
     order = degree + 1
     k_vars = res.model.exog.shape[1]
     # vander without constant and x, and drop constant
