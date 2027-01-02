@@ -250,6 +250,10 @@ def test_poisson(
     - "sqrt-a" based on Anscombe square root transformation of counts + 3/8.
     - "sqrt-v" based on Vandenbroucke square root transformation of counts.
 
+    With "exact-c" and "midp-c" the two-sided p-value is twice the smaller tail
+    probability. R's ``stats::poisson.test`` adds the probabilities that are not
+    larger than that of the observed count, so its two-sided p-value differs.
+
     See Also
     --------
     confint_poisson
@@ -382,8 +386,8 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
     The function is vectorized for all methods. "midp-c" inverts the
     hypothesis test function numerically for each element.
 
-    All current methods are central, that is the probability of each tail is
-    smaller or equal to alpha / 2.
+    All current methods are central, that is each tail has the nominal
+    probability alpha / 2. Only "exact-c" guarantees that it is not larger.
 
     .. versionchanged:: 0.16.0
 
@@ -414,7 +418,10 @@ def confint_poisson(count, exposure, method=None, alpha=0.05, alternative="two-s
     alternative : {"two-sided", "larger", "smaller"}, optional
         Default: "two-sided".
         Specifies whether to calculate a two-sided or one-sided confidence
-        interval.
+        interval. "larger" gives the upper limit, ``(0, upp)``, and "smaller"
+        the lower limit, ``(low, inf)``. The names are the opposite of those of
+        the tests: R's ``stats::poisson.test`` returns the interval
+        ``(0, upp)`` for ``alternative="less"``.
 
     Returns
     -------
@@ -842,15 +849,15 @@ def confint_quantile_poisson(
         Poisson rate. Nominal coverage of the confidence interval is
         1 - alpha.
     alternative : {"two-sided", "larger", "smaller"}, optional
-        The tolerance interval can be two-sided or one-sided.
-        Alternative "larger" provides the upper bound of the confidence
-        interval, larger counts are outside the interval.
+        The confidence interval of the quantile can be two-sided or
+        one-sided. "larger" gives the upper limit, ``(0, upp)``, and "smaller"
+        the lower limit, ``(low, inf)``.
 
     Returns
     -------
     tuple (low, upp)
-        Limits of tolerance interval, floats, ndarrays, or Series or
-        DataFrames with the index of the pandas arguments.
+        Limits of the confidence interval of the quantile, floats, ndarrays,
+        or Series or DataFrames with the index of the pandas arguments.
         The confidence interval is a closed interval, that is both ``low``
         and ``upp`` are in the interval.
 
@@ -2480,7 +2487,6 @@ def confint_poisson_2indep(
           other; this depends on the counts, not on the exposures. A zero
           count raises a ``ValueError`` or gives nan limits, as with
           'wald-log'.
-        - 'sqrt': W5A, based on variance stabilizing square root transformation
         - 'sqrtcc' : Fieller interval for the square root of the ratio of the
           expected counts, based on the square roots of the counts plus 0.5
           [1]_. The upper limit is infinite if ``count2 + 0.5`` is not larger
@@ -2492,7 +2498,8 @@ def confint_poisson_2indep(
           distribution
           This uses ``binom_test`` which is minlike in the two-sided case.
         - 'cond-midp': NOT YET, midpoint-pvalue of exact conditional test
-        - 'mover' :
+        - 'mover' : method of variance estimates recovery, combines the
+          confidence intervals of the two rates, see ``method_mover``
 
         diff:
 
@@ -2537,8 +2544,8 @@ def confint_poisson_2indep(
         Significance level, nominal coverage of the confidence interval is
         1 - alpha.
     method_mover : str, optional
-        Method to used for the score confidence interval of the individual
-        rates in the 'mover' method.
+        Method of ``confint_poisson`` for the confidence intervals of the two
+        rates that the 'mover' method combines. Default is "score".
 
     Returns
     -------
@@ -3068,7 +3075,9 @@ class PowerEquivalenceResult(PowerResult):
     power : float, ndarray, Series or DataFrame
         Power of the equivalence test.
     power_margins : tuple
-        Power contributions from the lower and upper equivalence margins.
+        Probabilities that the one-sided test at the lower margin and the one
+        at the upper margin do not reject. `power` is 1 minus their sum, and 0
+        if the sum is larger than 1.
     std_null_low : float
         Standard error of the test statistic under the null hypothesis at
         the lower equivalence margin.
@@ -4030,6 +4039,12 @@ def power_negbin_ratio_2indep(
         If ``rate1``, ``rate2`` or ``nobs1`` is not positive, ``nobs_ratio``
         or ``value`` is not positive and finite, ``alpha`` is not in the
         interval (0, 1), or ``dispersion`` is negative.
+
+    Notes
+    -----
+    R's ``MKpower::power.nb.test`` uses ``approach=3`` by default, which
+    corresponds to ``method_var="ftotal"``. The default here,
+    ``method_var="alt"``, corresponds to ``approach=2``.
 
     References
     ----------
