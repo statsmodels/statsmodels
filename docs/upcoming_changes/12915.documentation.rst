@@ -1,0 +1,5 @@
+- The FAQ answers common questions about missing data, exporting and saving
+  results, robust covariances, t and z statistics, hypothesis tests,
+  information criteria, ``scale``, convergence, collinearity and plots in
+  notebooks. The pitfalls page says that Logit, Probit and GLM warn, and do not
+  raise, on perfect prediction. :pr:`12915`
