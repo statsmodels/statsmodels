@@ -1,0 +1,2 @@
+- ``lnalpha_std_err`` is nan, and no longer a negative number, when the
+  estimate of alpha is negative. :pr:`13004`
