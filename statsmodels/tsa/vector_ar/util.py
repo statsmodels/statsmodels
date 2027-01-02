@@ -193,7 +193,9 @@ def comp_matrix(coefs):
     kp = k1 * p
 
     result = np.zeros((kp, kp))
-    result[:k1] = np.concatenate(coefs, axis=1)
+    # without lags the companion matrix is empty
+    if p:
+        result[:k1] = np.concatenate(coefs, axis=1)
 
     # Set I_K matrices
     if p > 1:

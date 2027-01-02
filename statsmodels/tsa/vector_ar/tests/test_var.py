@@ -1668,6 +1668,48 @@ def test_0_lag():
     assert_allclose(fcasts, np.ones((5, 1)) * results.params)
 
 
+@pytest.mark.parametrize(
+    "trend, k_exog", [("c", 0), ("ct", 0), ("c", 1), ("n", 1)]
+)
+def test_0_lag_analysis(trend, k_exog):
+    # Without lags the responses are zero after the impact period, there are
+    # no roots and the only uncertainty of the orthogonalized impact
+    # responses P is that of sigma_u
+    rng = np.random.default_rng(20270102)
+    y = rng.standard_normal((100, 2)) + 1.0
+    exog = rng.standard_normal((100, k_exog)) if k_exog else None
+    res = VAR(y, exog=exog).fit(maxlags=0, trend=trend)
+    assert res.is_stable()
+    assert res.roots.shape == (0,)
+    assert_equal(res.long_run_effects(), np.eye(2))
+
+    irf = res.irf(3)
+    phi = np.concatenate([np.eye(2)[None], np.zeros((3, 2, 2))])
+    chol = linalg.cholesky(res.sigma_u, lower=True)
+    assert_equal(irf.irfs, phi)
+    assert_allclose(irf.orth_irfs, phi @ chol, rtol=1e-13)
+    assert_equal(irf.stderr(), np.zeros((4, 2, 2)))
+    assert_equal(irf.cum_effect_stderr(), np.zeros((4, 2, 2)))
+    assert_equal(irf.lr_effect_stderr(), np.zeros((2, 2)))
+    se = irf.stderr(orth=True)
+    assert_equal(se[1:], np.zeros((3, 2, 2)))
+    # the standard error of the first Cholesky element, sqrt(s11)
+    assert_allclose(se[0, 0, 0], chol[0, 0] / np.sqrt(2 * res.nobs), rtol=1e-10)
+    assert_allclose(irf.lr_effect_stderr(orth=True), se[0], rtol=1e-13)
+    assert_allclose(res.fevd(3).decomp[:, 2], res.fevd(3).decomp[:, 0], rtol=1e-13)
+
+
+def test_0_lag_forecast_cov_auto():
+    # Lutkepohl (3.5.12) for a model that only estimates the mean, whose
+    # estimation error variance is sigma_u / nobs at every horizon
+    y = np.random.default_rng(5).standard_normal((100, 2))
+    res = VAR(y).fit(maxlags=0)
+    with pytest.warns(OutputWarning, match="parameter uncertainty"):
+        cov = res.forecast_cov(3, method="auto")
+    expected = np.tile(res.sigma_u * (1 + 1 / res.nobs), (3, 1, 1))
+    assert_allclose(cov, expected, rtol=1e-13)
+
+
 def test_forecast_wrong_shape_params():
     # GH 9412
     rs = np.random.RandomState(233751)
