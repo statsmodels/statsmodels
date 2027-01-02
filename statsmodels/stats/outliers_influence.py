@@ -268,7 +268,8 @@ def variance_inflation_factor(exog, exog_idx, *, standardize=True):
     if standardize:
         stds = np.std(exog, axis=0)
         means = np.mean(exog, axis=0)
-        safe_mask = stds > 1e-10
+        # relative to the values, so that it does not depend on the units
+        safe_mask = stds > 1e-15 * np.abs(exog).max(axis=0)
         working = exog.copy()
         working[:, safe_mask] = (exog[:, safe_mask] - means[safe_mask]) / stds[
             safe_mask
