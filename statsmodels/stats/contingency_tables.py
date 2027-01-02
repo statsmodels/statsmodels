@@ -2085,7 +2085,8 @@ def cochrans_q(x, return_object=None):
     Parameters
     ----------
     x : array_like, 2d (N, k)
-        data with N cases and k variables
+        data with N cases and k variables. The variables are binary: x has at
+        most two distinct values, and the larger one is a success.
     return_object : bool, optional
         No longer used. ``cochrans_q`` always returns a
         ``CochransQResult``, which supports both the attribute access of the
@@ -2120,12 +2121,13 @@ def cochrans_q(x, return_object=None):
     Raises
     ------
     ValueError
-        If `x` has fewer than 2 columns.
+        If `x` has fewer than 2 columns or more than two distinct values.
 
         .. versionchanged:: 0.16.0
 
            Before, a single column gave a statistic and p-value of nan
-           with a RuntimeWarning.
+           with a RuntimeWarning. Data with more than two distinct values was
+           accepted and only the largest value was counted as a success.
 
     Notes
     -----
@@ -2174,6 +2176,12 @@ def cochrans_q(x, return_object=None):
         raise ValueError(
             "Cochran's Q test compares the proportions of at least 2 "
             f"variables, x must have at least 2 columns, got {k}"
+        )
+    n_values = np.sum(~np.isnan(gruni))
+    if n_values > 2:
+        raise ValueError(
+            "Cochran's Q test requires binary data, x must have at most two "
+            f"distinct values, got {n_values}"
         )
     count_row_success = (x == gruni[-1]).sum(1, float)
     count_col_success = (x == gruni[-1]).sum(0, float)
