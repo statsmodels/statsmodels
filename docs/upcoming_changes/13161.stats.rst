@@ -1,0 +1,2 @@
+- ``wald_test_terms`` treats a string in ``combine_terms`` as one name. It was
+  read as the list of its characters, with one joint test for each. :pr:`13161`
