@@ -2081,3 +2081,49 @@ def test_mcnemar_nan_diagonal_warns(diagonal, exact):
         res = ctab.mcnemar(table, exact=exact)
     assert_allclose(res.statistic, expected.statistic)
     assert_allclose(res.pvalue, expected.pvalue)
+
+
+@pytest.mark.parametrize(
+    "index, columns",
+    [
+        (["exposed", "unexposed"], ["disease", "healthy"]),
+        (["a", "b"], ["b", "c"]),
+        (["0", "1"], [0, 1]),
+    ],
+)
+def test_Table2x2_different_labels(index, columns):
+    # different row and column labels were combined into a larger table
+    df = pd.DataFrame([[20, 80], [5, 95]], index=index, columns=columns)
+    tab = ctab.Table2x2(df)
+
+    assert_equal(tab.table, [[20, 80], [5, 95]])
+    assert list(tab.table_orig.index) == index
+    assert list(tab.table_orig.columns) == columns
+    # closed forms
+    assert_allclose(tab.oddsratio, (20 * 95) / (80 * 5))
+    assert_allclose(tab.riskratio, (20 / 100) / (5 / 100))
+    se = sqrt(1 / 20 + 1 / 80 + 1 / 5 + 1 / 95)
+    z = stats.norm.ppf(0.975)
+    assert_allclose(
+        tab.oddsratio_confint(),
+        (4.75 * np.exp(-z * se), 4.75 * np.exp(z * se)),
+    )
+    # summary raised a ValueError
+    tab.summary()
+
+
+def test_Table2x2_from_data_different_labels():
+    data = pd.DataFrame(
+        {
+            "exposure": ["exposed"] * 100 + ["unexposed"] * 100,
+            "outcome": ["disease"] * 20
+            + ["healthy"] * 80
+            + ["disease"] * 5
+            + ["healthy"] * 95,
+        }
+    )
+    tab = ctab.Table2x2.from_data(data)
+
+    assert_equal(tab.table, [[20, 80], [5, 95]])
+    assert_allclose(tab.oddsratio, 4.75)
+    assert_allclose(tab.riskratio, 4)

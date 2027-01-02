@@ -140,6 +140,8 @@ A few functions keep their own label handling, which already works by name:
   :func:`~statsmodels.stats.contingency_tables.mcnemar`, take the union of the
   row and column categories of a ``DataFrame``, in one order, with zero counts
   for categories that only the rows or only the columns have.
+  ``Table2x2`` does this only if the rows and columns have the same categories,
+  and otherwise uses the rows and columns in the order given.
 * :class:`~statsmodels.tsa.statespace.dynamic_factor_mq.DynamicFactorMQ`
   joins monthly and quarterly data on their dates.
 
