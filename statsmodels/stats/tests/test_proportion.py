@@ -343,6 +343,27 @@ def test_confint_multinomial_proportions_column(method, as_frame):
     assert_allclose(cis, cis_1d, rtol=1e-13)
 
 
+@pytest.mark.parametrize(
+    "counts, expected",
+    [
+        (
+            [0, 85, 1, 0],
+            [0, 0.0199626432, 0.9767441860, 1, 0, 0.0315905502, 0, 0.0199626432],
+        ),
+        ([1, 0, 9], [0, 0.2710708664, 0, 0.1710708664, 0.8, 1]),
+        ([0, 0, 5], [0, 0.3314688601, 0, 0.3314688601, 1, 1]),
+    ],
+)
+def test_confint_multinomial_proportions_sison_glaz_dominant(counts, expected):
+    # The intervals of the categories were truncated at the number of
+    # observations. The first two tables had [0, 1] for all categories, the
+    # third had other limits.
+    # R 4.6.2 with DescTools 0.99.60
+    # > MultinomCI(counts, method = "sisonglaz")
+    res = multinomial_proportions_confint(counts, method="sison-glaz")
+    assert_allclose(res.ravel(), expected, rtol=1e-6)
+
+
 def test_multinomial_proportions_errors():
     # Out-of-bounds values for alpha raise a ValueError
     for alpha in [-0.1, 0, 1, 1.1]:
