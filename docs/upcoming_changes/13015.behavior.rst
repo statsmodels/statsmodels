@@ -1,0 +1,4 @@
+- ``RegressionFDR`` centers the columns of ``exog``, as it does ``endog``. The
+  false discovery rate was not controlled for columns with a nonzero mean, for
+  example 0.55 at a target of 0.2. The statistics of data with uncentered
+  columns change. :pr:`13015`
