@@ -1094,6 +1094,20 @@ def test_seasonal_decompose_dataframe_plot(close_figures):
 
 @pytest.mark.thread_unsafe(reason="Uses matplotlib")
 @pytest.mark.matplotlib
+@pytest.mark.parametrize(
+    "component", ["observed", "seasonal", "trend", "resid", "weights"]
+)
+def test_seasonal_decompose_plot_one_component(component, close_figures):
+    res = seasonal_decompose(_dataframe_to_decompose(1))
+    names = ["observed", "seasonal", "trend", "resid", "weights"]
+    fig = res.plot(**{name: name == component for name in names})
+    assert len(fig.axes) == 1
+    ydata = np.asarray(fig.axes[0].lines[0].get_ydata(), dtype=float)
+    assert_allclose(ydata, np.asarray(getattr(res, component)), rtol=1e-12)
+
+
+@pytest.mark.thread_unsafe(reason="Uses matplotlib")
+@pytest.mark.matplotlib
 @pytest.mark.parametrize("model", ["additive", "multiplicative"])
 @pytest.mark.parametrize("period", [4, 12])
 @pytest.mark.parametrize("two_sided", [True, False])

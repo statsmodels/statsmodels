@@ -433,8 +433,8 @@ class DecomposeResult:
         else:
             xlim = (0, self._observed.shape[0] - 1)
 
-        fig, axs = plt.subplots(len(series), 1, sharex=True)
-        for i, (ax, (series, def_name)) in enumerate(zip(axs, series, strict=True)):  # noqa: B020
+        fig, axs = plt.subplots(len(series), 1, sharex=True, squeeze=False)
+        for i, (ax, (series, def_name)) in enumerate(zip(axs[:, 0], series, strict=True)):  # noqa: B020
             if def_name != "residual":
                 ax.plot(series)
             else:
