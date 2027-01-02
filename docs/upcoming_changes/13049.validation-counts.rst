@@ -1,0 +1,2 @@
+- ``cochrans_q`` raises a ValueError for data with more than two distinct
+  values. Only the largest value was counted as a success. :pr:`13049`
