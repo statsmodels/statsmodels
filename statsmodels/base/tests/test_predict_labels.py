@@ -317,6 +317,31 @@ def test_phreg_bunch(pred_type):
     assert type(model_predicted.predicted_values) is np.ndarray
 
 
+@pytest.mark.parametrize("pred_type", ["lhr", "hr", "cumhaz", "surv"])
+def test_phreg_bunch_default(pred_type):
+    # without the option, the arrays of 0.15 with a warning
+    res = PHReg(PROPORTION, EXOG[["x"]]).fit()
+    res_np = PHReg(np.asarray(PROPORTION), np.asarray(EXOG[["x"]])).fit()
+    expected = res_np.predict(pred_type=pred_type)
+    msg = "predict without exog returns arrays.*future.pandas_predict"
+    with pytest.warns(FutureWarning, match=msg) as record:
+        predicted = res.predict(pred_type=pred_type)
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    assert type(predicted.predicted_values) is np.ndarray
+    assert_allclose(predicted.predicted_values, expected.predicted_values)
+    if pred_type == "lhr":
+        assert type(predicted.standard_errors) is np.ndarray
+        assert_allclose(predicted.standard_errors, expected.standard_errors)
+    else:
+        assert predicted.standard_errors is None
+    # no warning for new data or for a model without pandas data
+    no_future_warning(
+        res.predict, exog=EXOG[["x"]], endog=PROPORTION, pred_type=pred_type
+    )
+    no_future_warning(res_np.predict, pred_type=pred_type)
+
+
 def test_signature_and_doc():
     # as for the method of the results without the wrapper
     res = fit("ols", same, same)

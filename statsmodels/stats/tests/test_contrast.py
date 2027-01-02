@@ -650,6 +650,31 @@ def test_internal_callers_do_not_warn():
         assert pvalue.shape == ()
 
 
+@pytest.mark.parametrize("future_shape", [True, False])
+def test_wald_test_terms_future_shape(future_shape):
+    rng = np.random.default_rng(12345)
+    data = pd.DataFrame(
+        {
+            "y": rng.standard_normal(30),
+            "x": rng.standard_normal(30),
+            "g": ["a", "b", "c"] * 10,
+        }
+    )
+    res = sm.formula.ols("y ~ x + C(g)", data).fit()
+    expected = res.wald_test_terms().table
+    wtt = _no_warning(res.wald_test_terms, scalar=False, future_shape=future_shape)
+    shapes = ((1,), (1,)) if future_shape else ((1, 1), ())
+    for name, shape in zip(["statistic", "pvalue"], shapes, strict=True):
+        for value, scalar in zip(wtt.table[name], expected[name], strict=True):
+            assert value.shape == shape
+            assert_allclose(np.ravel(value), [scalar], rtol=1e-12)
+    # no effect and no warning with the scalars of the default
+    table = _no_warning(res.wald_test_terms, future_shape=future_shape).table
+    pd.testing.assert_frame_equal(table, expected)
+    with pytest.raises(TypeError, match="future_shape must be"):
+        res.wald_test_terms(scalar=False, future_shape=1)
+
+
 @pytest.mark.parametrize("use_f", [True, False])
 @pytest.mark.parametrize("k_constraints", [1, 2])
 def test_wald_test_shapes(k_constraints, use_f):
