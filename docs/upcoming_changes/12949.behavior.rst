@@ -1,0 +1,4 @@
+- ``multinomial_proportions_confint`` with ``method="sison-glaz"`` does not
+  truncate the intervals of the categories at the number of observations.
+  Tables with a dominant category could give [0, 1] for all categories.
+  :pr:`12949`
