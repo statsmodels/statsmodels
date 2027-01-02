@@ -545,6 +545,75 @@ def test_mediation_boot_rng_reproducible_and_varies():
     assert not np.allclose(indirect[0][:, 0], indirect[0][:, 1])
 
 
+def _moderated_formula_summary(data, moderator, value):
+    # moderator is the term of the formulas that holds the moderator
+    outcome_model = sm.OLS.from_formula(f"out ~ exp * {moderator} + med", data)
+    mediator_model = sm.OLS.from_formula(f"med ~ exp * {moderator}", data)
+    name = "group" if "group" in moderator else "age"
+    med = Mediation(
+        outcome_model, mediator_model, "exp", "med", moderators={name: value}
+    )
+    return med.fit(n_rep=30, rng=52).summary().to_numpy()
+
+
+@pytest.fixture
+def age_data():
+    # age has mean 30 exactly
+    rng = np.random.default_rng(6018)
+    age = np.tile(np.arange(20, 41), 10)
+    nobs = len(age)
+    exp = rng.integers(0, 2, nobs)
+    med = 0.5 * exp + 0.1 * exp * (age - 30) + rng.standard_normal(nobs)
+    out = med + 0.3 * exp + rng.standard_normal(nobs)
+    group = np.where(age > 30, "young", "old")
+    return pd.DataFrame(
+        {"exp": exp, "med": med, "out": out, "age": age, "group": group}
+    )
+
+
+@pytest.mark.parametrize("value", [25, 37.5])
+def test_mediation_formula_centered_moderator(age_data, value):
+    # center(age) was computed from the data with age set to the value, which
+    # made it 0. A value that is not an int raised for an int column.
+    expected = _moderated_formula_summary(age_data, "I(age - 30)", value)
+    res = _moderated_formula_summary(age_data, "center(age)", value)
+    assert_allclose(res, expected, rtol=1e-10)
+
+
+def test_mediation_formula_categorical_moderator(age_data):
+    # A categorical moderator raised, the data had only one of its levels
+    data = age_data.assign(group_young=(age_data["group"] == "young") * 1.0)
+    # the numeric dummy gives the same columns as the categorical group
+    outcome_model = sm.OLS.from_formula(
+        "out ~ group_young + exp + exp:group_young + med", data
+    )
+    mediator_model = sm.OLS.from_formula(
+        "med ~ group_young + exp + exp:group_young", data
+    )
+    med = Mediation(
+        outcome_model, mediator_model, "exp", "med", moderators={"group_young": 1.0}
+    )
+    expected = med.fit(n_rep=30, rng=52).summary().to_numpy()
+
+    outcome_model = sm.OLS.from_formula("out ~ group + exp + exp:group + med", data)
+    mediator_model = sm.OLS.from_formula("med ~ group + exp + exp:group", data)
+    med = Mediation(
+        outcome_model, mediator_model, "exp", "med", moderators={"group": "young"}
+    )
+    res = med.fit(n_rep=30, rng=52).summary().to_numpy()
+    assert_allclose(res, expected, rtol=1e-10)
+
+
+def test_mediation_formula_missing_response(age_data):
+    # the effects of each observation are those of the rows of the outcome model
+    data = age_data.copy()
+    data.loc[data.index[:7], "out"] = np.nan
+    outcome_model = sm.OLS.from_formula("out ~ exp + med", data)
+    mediator_model = sm.OLS.from_formula("med ~ exp", data)
+    res = Mediation(outcome_model, mediator_model, "exp", "med").fit(n_rep=5, rng=3)
+    assert res.indirect_effects[0].shape == (outcome_model.nobs, 5)
+
+
 def test_mediator_name_from_formula():
     # mediator=None takes the name from the left side of the formula of the
     # mediator model; the analysis is the one with the name given.

@@ -22,9 +22,36 @@ import numpy as np
 import pandas as pd
 from scipy import sparse
 
+from statsmodels.formula._manager import FormulaManager
 from statsmodels.graphics.utils import maybe_name_or_idx
 from statsmodels.regression.mixed_linear_model import VCSpec
 from statsmodels.tools.rng_qrng import check_random_state
+
+
+def _design_exog(model, data):
+    """
+    The exog of a formula model for changed values in its data
+
+    Parameters
+    ----------
+    model : Model
+        A model created from a formula.
+    data : DataFrame
+        The data of the model with new values.
+
+    Returns
+    -------
+    ndarray
+        The design matrix of the rows that the model uses. Transforms such as
+        center and the levels of categorical variables are those of the model.
+    """
+    missing = model.data.missing_row_idx
+    if missing is not None and len(missing):
+        data = data.iloc[np.delete(np.arange(len(data)), missing)]
+    exog = FormulaManager().get_matrices(
+        model.data.model_spec, data, pandas=False, prediction=True
+    )
+    return np.asarray(exog)
 
 
 def _resample_exog_vc(model, rows):
@@ -83,6 +110,13 @@ class Mediation:
         be tuples `(i, j)` where `i` is the index in the outcome model
         and `j` is the index in the mediator model.  Otherwise the
         keys must be variable names.
+
+        .. versionchanged:: 0.16.0
+
+           With formula models, transforms such as ``center`` use the values of
+           the data of the model. They were computed again from the data with
+           the moderator set, which gave wrong effects. A categorical moderator
+           raised.
     outcome_fit_kwargs : dict-like, optional
         Keyword arguments to use when fitting the outcome model.
     mediator_fit_kwargs : dict-like, optional
@@ -289,11 +323,8 @@ class Mediation:
             df[self.exposure] = exposure
             for vname in self.moderators:
                 v = self.moderators[vname]
-                df.loc[:, vname] = v
-            klass = self.mediator_model.__class__
-            init_kwargs = self.mediator_model._get_init_kwds()
-            model = klass.from_formula(data=df, **init_kwargs)
-            mediator_exog = model.exog
+                df[vname] = v
+            mediator_exog = _design_exog(self.mediator_model, df)
 
         return mediator_exog
 
@@ -334,10 +365,7 @@ class Mediation:
             for vname in self.moderators:
                 v = self.moderators[vname]
                 df[vname] = v
-            klass = self.outcome_model.__class__
-            init_kwargs = self.outcome_model._get_init_kwds()
-            model = klass.from_formula(data=df, **init_kwargs)
-            outcome_exog = model.exog
+            outcome_exog = _design_exog(self.outcome_model, df)
 
         return outcome_exog
 
