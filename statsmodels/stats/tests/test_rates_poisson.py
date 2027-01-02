@@ -2313,6 +2313,49 @@ def test_poisson_2indep_nonpositive_exposure_raises(count1, exposure1, count2, e
 
 
 @pytest.mark.parametrize(
+    "method", ["wald", "score", "score-log", "sqrt", "exact-cond", "etest"]
+)
+def test_poisson_2indep_ratio_value_negative_raises(method):
+    # a ratio of rates is not negative. "wald" returned a p-value of 0.0003
+    # for value=-1, most other methods nan
+    with pytest.raises(ValueError, match="value must be non-negative"):
+        smr.test_poisson_2indep(5, 10, 8, 10, value=-1, method=method)
+
+
+def test_poisson_2indep_ratio_value_array_negative_raises():
+    with pytest.raises(ValueError, match="value must be non-negative"):
+        smr.test_poisson_2indep(5, 10, 8, 10, value=np.array([1.0, -0.5]))
+
+
+def test_poisson_2indep_interval_tests_negative_margin_raises():
+    # difference margins with the default compare="ratio"
+    for func in (smr.tost_poisson_2indep, nonequivalence_poisson_2indep):
+        with pytest.raises(ValueError, match="value must be non-negative"):
+            func(50, 100, 60, 100, -0.2, 0.2, method="wald")
+
+
+@pytest.mark.parametrize("alpha", [-0.1, 1.5, np.nan, np.array([0.05, 1.5])])
+@pytest.mark.parametrize(
+    "compare, method",
+    [
+        ("ratio", "wald-log"),
+        ("ratio", "score"),
+        ("ratio", "mover"),
+        ("ratio", "score-log"),
+        ("diff", "wald"),
+        ("diff", "score"),
+    ],
+)
+def test_confint_poisson_2indep_alpha_out_of_range(compare, method, alpha):
+    # alpha=1.5 returned a lower limit above the upper one for some methods,
+    # alpha=nan returned (0, inf) with "score-log"
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        confint_poisson_2indep(
+            5, 10, 8, 10, method=method, compare=compare, alpha=alpha
+        )
+
+
+@pytest.mark.parametrize(
     "func, kwds",
     [
         (smr.etest_poisson_2indep, {"method": "score", "compare": "ratio"}),

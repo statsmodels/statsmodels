@@ -1373,6 +1373,10 @@ def test_poisson_2indep(
        wrong. The e-tests gave a nan p-value or raised a ``ValueError`` for an int8
        value from 32.
 
+       With ``compare="ratio"`` a negative ``value`` raises a ``ValueError``,
+       also in ``tost_poisson_2indep`` and ``nonequivalence_poisson_2indep``.
+       'wald' returned a p-value for it, most other methods a nan one.
+
        Pandas arguments give pandas results: ``statistic``, ``pvalue``, ``rates``,
        ``ratio``, ``diff``, ``value`` and ``rates_cmle`` are Series or DataFrames
        with the index of the pandas arguments. They were ndarrays or pandas objects,
@@ -1463,9 +1467,9 @@ def test_poisson_2indep(
     Raises
     ------
     ValueError
-        If a count is negative or an exposure is not positive, or if a count
+        If a count is negative or an exposure is not positive, if a count
         is zero with method 'wald-log' or 'score-log' and both counts are
-        scalars.
+        scalars, or if ``value`` is negative with ``compare="ratio"``.
 
     See Also
     --------
@@ -1554,6 +1558,8 @@ def test_poisson_2indep(
         if method is None:
             # default method
             method = "score"
+        if value is not None and np.any(np.less(value, 0)):
+            raise ValueError("value must be non-negative for compare='ratio'")
 
         if value is None:
             # default value
@@ -2549,9 +2555,9 @@ def confint_poisson_2indep(
     Raises
     ------
     ValueError
-        If a count is negative or an exposure is not positive, or if a count
+        If a count is negative or an exposure is not positive, if a count
         is zero with method 'wald-log' or 'score-log' and both counts are
-        scalars.
+        scalars, or if ``alpha`` is not in [0, 1].
 
     Notes
     -----
@@ -2563,6 +2569,9 @@ def confint_poisson_2indep(
        ``ZeroDivisionError`` for Python integers, and to return a limit of nan
        with a ``RuntimeWarning`` for NumPy integers. Use 'score' for zero
        counts.
+
+       ``alpha`` outside [0, 1], including nan, raises a ``ValueError`` for all
+       methods. It gave limits, nan or swapped, or an error of the root search.
 
     References
     ----------
@@ -2597,6 +2606,8 @@ def confint_poisson_2indep(
     )
     _check_counts_exposures_2indep(y1, n1, y2, n2)
     rate1, rate2 = y1 / n1, y2 / n2
+    if not np.all((alpha >= 0) & (alpha <= 1)):  # also False for nan
+        raise ValueError(f"alpha must be in the range [0, 1], got {alpha}")
     alpha = alpha[()] / 2  # two-sided only
 
     compare = string_like(compare, "compare", options=("diff", "ratio"), lower=False)

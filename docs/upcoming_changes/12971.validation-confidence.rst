@@ -1,0 +1,2 @@
+- ``confint_poisson_2indep`` raises a ``ValueError`` for ``alpha`` below 0,
+  above 1 or nan. :pr:`12971`

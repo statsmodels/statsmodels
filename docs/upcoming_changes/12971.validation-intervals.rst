@@ -1,0 +1,3 @@
+- ``test_poisson_2indep``, ``tost_poisson_2indep`` and
+  ``nonequivalence_poisson_2indep`` with ``compare="ratio"`` raise a
+  ``ValueError`` for a negative ratio under the null hypothesis. :pr:`12971`
