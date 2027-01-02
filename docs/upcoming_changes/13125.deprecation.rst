@@ -1,0 +1,3 @@
+- ``RollingWLS`` matches a pandas ``weights`` to the rows of ``endog`` by
+  label, as ``WLS`` does: with ``future.match_labels`` off it warns with
+  ``LabelMatchingWarning`` where this would change the weights. :pr:`13125`
