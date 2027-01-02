@@ -9,6 +9,7 @@ import scipy
 import scipy.stats
 
 from statsmodels.base.data import PandasData
+from statsmodels.base.model import _conf_int_alpha
 import statsmodels.base.wrapper as wrap
 from statsmodels.iolib.summary import Summary
 from statsmodels.iolib.table import SimpleTable
@@ -2106,6 +2107,9 @@ class VECMResults:
 
     # confidence intervals
     def _make_conf_int(self, est, stderr, alpha):
+        # ones: the fixed coefficients of beta have standard errors of 0, and
+        # alpha equal to 0 or 1 is only deprecated for them too
+        alpha = _conf_int_alpha(alpha, np.ones(est.shape))
         struct_arr = np.zeros(est.shape, dtype=[("lower", float), ("upper", float)])
         struct_arr["lower"] = est - scipy.stats.norm.ppf(1 - alpha / 2) * stderr
         struct_arr["upper"] = est + scipy.stats.norm.ppf(1 - alpha / 2) * stderr
@@ -2122,6 +2126,11 @@ class VECMResults:
             estimates plus and minus ``norm.ppf(1 - alpha / 2)`` standard
             errors.
 
+            .. versionchanged:: 0.16.0
+
+               Values outside [0, 1] raise a ValueError, 0 and 1 are
+               deprecated.
+
         Returns
         -------
         ndarray (neqs x `coint_rank`)
@@ -2137,6 +2146,11 @@ class VECMResults:
         ----------
         alpha : float, optional
             Significance level, 0 < `alpha` < 1.
+
+            .. versionchanged:: 0.16.0
+
+               Values outside [0, 1] raise a ValueError, 0 and 1 are
+               deprecated.
 
         Returns
         -------
@@ -2155,6 +2169,11 @@ class VECMResults:
         ----------
         alpha : float, optional
             Significance level, 0 < `alpha` < 1.
+
+            .. versionchanged:: 0.16.0
+
+               Values outside [0, 1] raise a ValueError, 0 and 1 are
+               deprecated.
 
         Returns
         -------
@@ -2175,6 +2194,11 @@ class VECMResults:
         alpha : float, optional
             Significance level, 0 < `alpha` < 1.
 
+            .. versionchanged:: 0.16.0
+
+               Values outside [0, 1] raise a ValueError, 0 and 1 are
+               deprecated.
+
         Returns
         -------
         ndarray (neqs x neqs*(k_ar-1))
@@ -2190,6 +2214,11 @@ class VECMResults:
         ----------
         alpha : float, optional
             Significance level, 0 < `alpha` < 1.
+
+            .. versionchanged:: 0.16.0
+
+               Values outside [0, 1] raise a ValueError, 0 and 1 are
+               deprecated.
 
         Returns
         -------
@@ -2981,6 +3010,10 @@ class VECMResults:
                positive.
         signif : float, 0 < `signif` < 1, optional
             Significance level of the critical value and the conclusion.
+
+            .. versionchanged:: 0.16.0
+
+               A ``ValueError`` is raised outside [0, 1].
         adjusted : bool, optional
             If True, compute the adjusted (small sample) Portmanteau
             statistic, which weights the autocovariance of lag i with
@@ -2994,13 +3027,15 @@ class VECMResults:
         ------
         ValueError
             If `nlags` is too small for the test to have a positive number of
-            degrees of freedom.
+            degrees of freedom, or if `signif` is outside [0, 1].
 
         References
         ----------
         .. [1] Lütkepohl, H. 2005. *New Introduction to Multiple Time Series Analysis*. Springer.
         """
 
+        if not 0 <= signif <= 1:
+            raise ValueError(f"signif must be in the range (0, 1), got {signif}")
         df = self.neqs**2 * (nlags - self.k_ar + 1) - self.neqs * self.coint_rank
         if df <= 0:
             min_nlags = self.k_ar + self.coint_rank // self.neqs
@@ -3068,6 +3103,11 @@ class VECMResults:
         ----------
         alpha : float, 0 < `alpha` < 1, optional
             Significance level of the shown confidence intervals.
+
+            .. versionchanged:: 0.16.0
+
+               Values outside [0, 1] raise a ValueError, 0 and 1 are
+               deprecated.
 
         Returns
         -------
