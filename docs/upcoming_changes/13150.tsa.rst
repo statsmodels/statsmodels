@@ -1,0 +1,2 @@
+- Lower bounds of ``smoothing_trend`` and ``smoothing_seasonal`` in
+  Holt-Winters models are met and no longer raise. :pr:`13150`
