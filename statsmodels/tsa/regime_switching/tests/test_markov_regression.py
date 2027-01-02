@@ -4625,6 +4625,32 @@ def test_summary_singular_warning_follows_cov_type(nobs, cov_type, expected_rank
     assert singular is bool(rank < len(params))
 
 
+@pytest.mark.parametrize("trend", ["c", "t", "ct"])
+def test_integer_params(trend):
+    # integer params give the predictions and log-likelihood of the same values
+    endog, exog = two_regime_data()
+    nobs = endog.shape[0]
+    mod = markov_regression.MarkovRegression(
+        endog, k_regimes=2, trend=trend, exog=exog
+    )
+    time = np.arange(1, nobs + 1)
+    trend_data = {"c": [np.ones(nobs)], "t": [time], "ct": [np.ones(nobs), time]}
+    design = np.column_stack([*trend_data[trend], exog])
+    coeffs = np.zeros((2, design.shape[1]), dtype=int)
+    coeffs[:, -2:] = [[1, -1], [2, 1]]
+    switching = np.ones(design.shape[1], dtype=bool)
+    # The only integer transition probabilities: the regimes alternate
+    transition = np.array([[0, 1], [1, 0]])
+    variances = np.array([2, 2])
+    params = stack_params(transition, coeffs, switching, variances, False)
+    assert params.dtype.kind == "i"
+    means = coeffs @ design.T
+
+    assert_allclose(mod.predict_conditional(params)[:, 0], means, rtol=1e-12)
+    desired = hamilton_loglikeobs(endog, means, variances, transition)
+    assert_allclose(mod.loglikeobs(params), desired, rtol=1e-10)
+
+
 @pytest.mark.parametrize("int_type", [np.int8, np.uint8, np.int64])
 def test_order_numpy_int_scalar(int_type):
     # A NumPy integer order kept its dtype in the index arithmetic. With 300
