@@ -1,0 +1,2 @@
+- ``ThetaModelResults.plot_predict`` no longer raises for data with a
+  ``PeriodIndex``. :pr:`13155`
