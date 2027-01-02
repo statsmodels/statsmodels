@@ -526,7 +526,10 @@ def pandas_to_series_spec(x):
             ) from None
         period = _freq_to_period[freq]
     start_date = x.index[0]
-    if isinstance(start_date, dt.date):
+    if isinstance(start_date, pd.Period):
+        # the quarter of a fiscal year is not the calendar quarter
+        start_date = start_date.end_time
+    elif isinstance(start_date, dt.date):
         # datetime.date and datetime.datetime in an object index have no quarter
         start_date = pd.Timestamp(start_date)
     if period == 12:
@@ -579,6 +582,12 @@ def x13_arima_analysis(
         1-dimensional array-like object. If your object does not have a dates
         index then ``start`` and ``freq`` are not optional. A DataFrame must
         have a single column.
+
+        .. versionchanged:: 0.16.0
+
+           X12/X13 is given the calendar quarter of the first observation of a
+           PeriodIndex of fiscal quarters, such as ``Q-MAR``. It was given the
+           fiscal quarter, which shifted the dates of the series.
     maxorder : tuple of int, optional
         The maximum order of the regular and seasonal ARMA polynomials to
         examine during the model identification. The order for the regular
