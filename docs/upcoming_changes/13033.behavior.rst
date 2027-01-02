@@ -1,0 +1,3 @@
+- The Mahalanobis distances of ``linear_rainbow`` with ``use_distance=True`` do
+  not depend on the units of the regressors. Very different magnitudes changed
+  which observations were central. :pr:`13033`
