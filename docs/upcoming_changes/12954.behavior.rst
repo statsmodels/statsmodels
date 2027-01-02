@@ -1,0 +1,3 @@
+- The lower limit of ``proportion_confint`` with ``method="binom_test"`` is
+  computed to relative precision, and limits below the machine precision no
+  longer raise. :pr:`12954`
