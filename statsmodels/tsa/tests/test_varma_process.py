@@ -114,6 +114,20 @@ def test_getisstationary_matches_ar1_boundary():
         assert_allclose(vp.areigenvalues, [phi])
 
 
+@pytest.mark.parametrize("stationary_root", [-0.5, 0.25, 0.9])
+def test_unit_root_eigenvalue_rounding(stationary_root):
+    # Coefficient matrices with the eigenvalues 1 and stationary_root. The
+    # computed unit eigenvalue is on either side of one
+    rng = np.random.default_rng(20270102)
+    eye = np.eye(2)
+    for _ in range(20):
+        basis = rng.uniform(-1, 1, (2, 2)) + 2 * eye
+        coef = basis @ np.diag([1, stationary_root]) @ np.linalg.inv(basis)
+        lags = np.array([eye, -coef])
+        assert not VarmaPoly(lags).getisstationary()
+        assert not VarmaPoly(eye[None], lags).getisinvertible()
+
+
 def test_getisstationary_matches_independent_root_computation():
     # For a univariate AR(2), the reciprocals of the companion-matrix
     # eigenvalues used by getisstationary must equal the roots of the

@@ -564,6 +564,41 @@ class TestArmaProcess:
         print(np.abs(process1.arroots))
         assert_equal(process1.isstationary, False)
 
+    @pytest.mark.parametrize(
+        "poly",
+        [
+            # (1 - L) (1 + 0.75 L)
+            np.convolve([1, -1], [1, 0.75]),
+            # (1 - L) (1 - 1.2 L + 0.35 L^2)
+            np.convolve([1, -1], [1, -1.2, 0.35]),
+            # (1 - L^4) (1 + 0.5 L)
+            np.convolve([1, 0, 0, 0, -1], [1, 0.5]),
+            # (1 - L)^2 (1 - 0.3 L)
+            np.convolve([1, -2, 1], [1, -0.3]),
+            # (1 - L^12) (1 - L) (1 - 0.6 L)
+            np.convolve(
+                np.convolve([1] + [0] * 11 + [-1], [1, -1]), [1, -0.6]
+            ),
+        ],
+    )
+    def test_unit_root_rounding(self, poly):
+        # The computed unit roots are on either side of the unit circle
+        assert ArmaProcess(poly, [1]).isstationary is False
+        assert ArmaProcess([1], poly).isinvertible is False
+        with pytest.raises(ValueError, match="non-stationary"):
+            arma_acovf(poly, [1])
+
+    @pytest.mark.parametrize("delta", [1e-6, 1e-10, 1e-12])
+    def test_near_unit_root(self, delta):
+        phi = 1 - delta
+        process = ArmaProcess([1, -phi], [1, -phi])
+        assert process.isstationary is True
+        assert process.isinvertible is True
+        acovf = arma_acovf([1, -phi], [1], 2)
+        # atol is zero, the variance of an AR(1) is 1 / (1 - phi**2)
+        var = 1 / ((1 - phi) * (1 + phi))
+        assert_allclose(acovf, [var, phi * var], rtol=1e-3)
+
     def test_arma2ar(self):
         process1 = ArmaProcess.from_coeffs([], [0.8])
         vals = process1.arma2ar(100)

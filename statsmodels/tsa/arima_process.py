@@ -56,6 +56,16 @@ The model's autoregressive parameters (ar) indicate that the process
 """
 
 
+def _has_unit_root(coefs, inv_roots):
+    # A computed unit root can be on either side of the unit circle, so the
+    # polynomial is also evaluated at the closest points of the circle, where
+    # it is zero up to rounding if there is a unit root. inv_roots are the
+    # roots of np.roots(coefs), the inverses of the roots of the lag polynomial
+    near = inv_roots[np.abs(inv_roots) > 1 - 1e-6]
+    tol = 100 * np.finfo(float).eps * np.sum(np.abs(coefs))
+    return bool(np.any(np.abs(np.polyval(coefs, near / np.abs(near))) <= tol))
+
+
 def _validate_lags(value, name, bool_deprecated=False):
     # The number of values to return must be a positive integer. 0 used to
     # raise an IndexError in the module level functions, and to select the
@@ -245,6 +255,17 @@ def arma_acovf(ar, ma, nobs=10, sigma2=1, dtype=None):
     ndarray
         The autocovariance of ARMA process given by ar, ma.
 
+    Raises
+    ------
+    ValueError
+        If the autoregressive polynomial has a root on or inside the unit
+        circle.
+
+        .. versionchanged:: 0.16.0
+
+           A unit root that is computed outside the unit circle because of
+           rounding raises. It returned a meaningless result.
+
     See Also
     --------
     arma_acf : Autocorrelation function for ARMA processes.
@@ -274,8 +295,10 @@ def arma_acovf(ar, ma, nobs=10, sigma2=1, dtype=None):
         out = np.zeros(nobs, dtype=dtype)
         out[0] = sigma2
         return out
-    elif p > 0 and np.max(np.abs(np.roots(ar))) >= 1:
-        raise ValueError(NONSTATIONARY_ERROR)
+    elif p > 0:
+        inv_roots = np.roots(ar)
+        if np.max(np.abs(inv_roots)) >= 1 or _has_unit_root(ar, inv_roots):
+            raise ValueError(NONSTATIONARY_ERROR)
 
     # Get the moving average representation coefficients that we need
     ma_coeffs = arma2ma(ar, ma, lags=m)
@@ -1465,8 +1488,17 @@ class ArmaProcess:
         -------
         bool
              True if autoregressive roots are outside unit circle.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           False for a unit root that is computed outside the unit circle
+           because of rounding.
         """
-        return bool(np.all(np.abs(self.arroots) > 1.0))
+        if not np.all(np.abs(self.arroots) > 1.0):
+            return False
+        return not _has_unit_root(self.ar, np.roots(self.ar))
 
     @property
     def isinvertible(self):
@@ -1477,8 +1509,17 @@ class ArmaProcess:
         -------
         bool
              True if moving average roots are outside unit circle.
+
+        Notes
+        -----
+        .. versionchanged:: 0.16.0
+
+           False for a unit root that is computed outside the unit circle
+           because of rounding.
         """
-        return bool(np.all(np.abs(self.maroots) > 1))
+        if not np.all(np.abs(self.maroots) > 1):
+            return False
+        return not _has_unit_root(self.ma, np.roots(self.ma))
 
     def invertroots(self, retnew=False):
         """

@@ -849,6 +849,13 @@ class VarmaPoly:
         Attaches ``areigenvalues``, the eigenvalues sorted by absolute
         value, as a complex array.
 
+        .. versionchanged:: 0.16.0
+
+           An eigenvalue within ``1e-10`` of one in absolute value counts as
+           a unit root, as in
+           :func:`~statsmodels.tsa.statespace.tools.is_invertible`. Rounding
+           could put a unit root inside the unit circle.
+
         References
         ----------
         Formula taken from NAG manual.
@@ -862,7 +869,7 @@ class VarmaPoly:
         amat = self.stacksquare(_a)
         ev = np.sort(np.linalg.eigvals(amat))[::-1]
         self.areigenvalues = ev
-        return (np.abs(ev) < 1).all()
+        return (np.abs(ev) < 1 - 1e-10).all()
 
     @_returns_python_scalars
     def getisinvertible(self, a=None):
@@ -893,6 +900,11 @@ class VarmaPoly:
            wrong with two or more lags. With one lag only the sign of
            ``maeigenvalues`` changes.
 
+        .. versionchanged:: 0.16.0
+
+           An eigenvalue within ``1e-10`` of one in absolute value counts as
+           a unit root. Rounding could put a unit root inside the unit circle.
+
         References
         ----------
         Formula taken from NAG manual.
@@ -911,7 +923,7 @@ class VarmaPoly:
         amat = self.stacksquare(_a)
         ev = np.sort(np.linalg.eigvals(amat))[::-1]
         self.maeigenvalues = ev
-        return (np.abs(ev) < 1).all()
+        return (np.abs(ev) < 1 - 1e-10).all()
 
     def reduceform(self, apoly):
         """
