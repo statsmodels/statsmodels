@@ -380,6 +380,13 @@ class PrincipalHessianDirections(_DimReductionRegression):
 
                It is a parameter of the signature and can be given by
                position.
+
+            .. deprecated:: 0.16.0
+
+               Values other than True, False, a NumPy bool, 0 and 1 are
+               deprecated and will raise a TypeError in statsmodels 0.18.
+               They were converted to a bool, so that the string "False"
+               was True.
         **kwargs
             Additional keyword arguments, ignored.
 
@@ -389,6 +396,7 @@ class PrincipalHessianDirections(_DimReductionRegression):
             Results instance that can be used to access the estimated
             parameters.
         """
+        resid = bool_like(resid, "resid")
         y = self.endog - self.endog.mean()
         x = self.exog - self.exog.mean(0)
 
