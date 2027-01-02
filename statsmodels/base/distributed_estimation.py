@@ -180,14 +180,10 @@ def _calc_grad(mod, params, alpha, L1_wt, score_kwds):
     params : array_like
         The estimated coefficients for the current partition.
     alpha : scalar or array_like
-        The penalty weight.  If a scalar, the same penalty weight
-        applies to all variables in the model.  If a vector, it
-        must have the same length as `params`, and contains a
-        penalty weight for each coefficient.
+        The penalty weight of the fit.  Not used.
     L1_wt : scalar
-        The fraction of the penalty given to the L1 penalty term.
-        Must be between 0 and 1 (inclusive).  If 0, the fit is
-        a ridge fit, if 1 it is a lasso fit.
+        The fraction of the penalty given to the L1 penalty term of the
+        fit.  Not used.
     score_kwds : dict-like or None
         Keyword arguments for the score function.
 
@@ -209,9 +205,9 @@ def _calc_grad(mod, params, alpha, L1_wt, score_kwds):
     X^T(y - X^T params)
     """
 
-    grad = -mod.score(np.asarray(params), **score_kwds)
-    grad += alpha * (1 - L1_wt)
-    return grad
+    # the debiasing uses the gradient of the likelihood alone, also when the
+    # estimate has a ridge penalty
+    return -mod.score(np.asarray(params), **score_kwds)
 
 
 def _calc_wdesign_mat(mod, params, hess_kwds):

@@ -222,6 +222,21 @@ def test_join_debiased():
     )
 
 
+@pytest.mark.parametrize("L1_wt", [0.0, 0.5, 1.0])
+def test_fit_debiased_orthogonal_design(L1_wt):
+    # With orthogonal columns the approximate inverse is exact, so that the
+    # debiased estimate is the OLS estimate for every penalty. A ridge penalty
+    # shifted all coefficients by -alpha * (1 - L1_wt) / nobs
+    rng = np.random.default_rng(73521)
+    nobs = 100
+    exog = np.linalg.qr(rng.normal(size=(nobs, 3)))[0] * np.sqrt(nobs)
+    endog = exog @ np.array([1.0, 0.0, -0.5]) + rng.normal(size=nobs)
+    mod = DistributedModel(1, model_class=OLS)
+    fit_kwds = {"alpha": 0.5, "L1_wt": L1_wt}
+    fit = mod.fit(_data_gen(endog, exog, 1), fit_kwds=fit_kwds)
+    assert_allclose(fit.params, OLS(endog, exog).fit().params, rtol=1e-10)
+
+
 def test_join_naive():
 
     # tests that the results of all the intermediate steps
