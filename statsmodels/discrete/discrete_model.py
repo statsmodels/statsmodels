@@ -6324,7 +6324,8 @@ class DiscreteResults(base.LikelihoodModelResults):
 
            A Series with pandas data. It was an array.
         """
-        var_ = np.asarray(self.predict(which="var"))
+        # the predict of the model, which does not warn for pandas data
+        var_ = np.asarray(self.model.predict(self.params, which="var"))
         return self.resid_response / np.sqrt(var_)
 
     @cache_readonly
