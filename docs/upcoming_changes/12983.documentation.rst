@@ -1,0 +1,3 @@
+- The docstrings of ``FTestAnovaPower.solve_power`` and
+  ``GofChisquarePower.solve_power`` say that the number of groups,
+  ``k_groups``, and of bins, ``n_bins``, can be solved for. :pr:`12983`
