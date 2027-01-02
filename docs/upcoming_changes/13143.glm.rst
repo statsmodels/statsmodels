@@ -1,0 +1,3 @@
+- ``DistributedModel`` with the default debiased estimator works with
+  ``Logit``, ``Probit`` and ``Poisson``. It raised ``MissingDataError``.
+  :pr:`13143`
