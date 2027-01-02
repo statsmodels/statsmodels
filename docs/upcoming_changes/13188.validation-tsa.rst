@@ -1,0 +1,3 @@
+- ``signif`` outside [0, 1] raises a ``ValueError`` in the impulse response
+  plots and bands and in ``test_normality`` of a VAR, as does ``alpha`` of
+  ``LocalProjectionsResults.conf_int``. :pr:`13188`

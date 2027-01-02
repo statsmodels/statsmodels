@@ -1914,6 +1914,38 @@ def test_var_negative_steps_and_periods_raise():
     assert res.irf(periods=0).irfs.shape == (1, 2, 2)
 
 
+@pytest.mark.parametrize("signif", [1.5, -0.1, np.nan])
+@pytest.mark.parametrize(
+    "method", ["normality", "errband_mc", "sz1", "sz2", "sz3", "irf_errband_mc"]
+)
+def test_signif_outside_unit_interval_raises(bivariate_var_result, method, signif):
+    res = bivariate_var_result
+    irf = res.irf(3)
+    # enough replications for the Sims and Zha bands
+    calls = {
+        "normality": lambda: res.test_normality(signif=signif),
+        "irf_errband_mc": lambda: res.irf_errband_mc(repl=20, signif=signif),
+        "errband_mc": lambda: irf.errband_mc(repl=20, signif=signif),
+        "sz1": lambda: irf.err_band_sz1(repl=20, signif=signif),
+        "sz2": lambda: irf.err_band_sz2(repl=20, signif=signif),
+        "sz3": lambda: irf.err_band_sz3(repl=20, signif=signif),
+    }
+    with pytest.raises(ValueError, match="signif must be between 0 and 1"):
+        calls[method]()
+
+
+@pytest.mark.thread_unsafe(reason="uses matplotlib")
+@pytest.mark.matplotlib
+@pytest.mark.parametrize("stderr_type", ["asym", "mc"])
+@pytest.mark.parametrize("method", ["plot", "plot_cum_effects"])
+def test_irf_plot_signif_outside_unit_interval_raises(
+    bivariate_var_result, close_figures, method, stderr_type
+):
+    plot = getattr(bivariate_var_result.irf(3), method)
+    with pytest.raises(ValueError, match="signif must be between 0 and 1"):
+        plot(signif=1.5, stderr_type=stderr_type, repl=20)
+
+
 def test_whiteness_invalid_signif_raises():
     # signif outside (0, 1) previously produced a meaningless crit value
     # without any error

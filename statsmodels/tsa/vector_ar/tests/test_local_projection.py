@@ -832,6 +832,24 @@ def test_conf_int_closed_form(alpha):
     assert_allclose(ci[..., 1], res.irfs + q * res.stderr, rtol=1e-12)
 
 
+@pytest.mark.parametrize("alpha", [1.5, 2, -0.1, np.nan])
+def test_conf_int_alpha_outside_unit_interval_raises(alpha):
+    y, _ = _make_var1(T=100)
+    res = LocalProjections(y, horizons=3).fit()
+    with pytest.raises(ValueError, match="alpha must be in the range"):
+        res.conf_int(alpha=alpha)
+
+
+def test_conf_int_alpha_limit_deprecated():
+    # alpha = 1 gives the degenerate interval at the estimate
+    y, _ = _make_var1(T=100)
+    res = LocalProjections(y, shock_idx=0, lags=1, horizons=3).fit()
+    with pytest.warns(FutureWarning, match="alpha equal to 0 or 1"):
+        ci = res.conf_int(alpha=1)
+    assert_allclose(ci[..., 0], res.irfs, rtol=1e-14)
+    assert_allclose(ci[..., 1], res.irfs, rtol=1e-14)
+
+
 def test_cumulative_effects_and_attributes():
     y, _ = _make_var1(T=200)
     lp = LocalProjections(y, shock_idx=[0, 1], lags=3, horizons=6)

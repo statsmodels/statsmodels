@@ -15,6 +15,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
+from statsmodels.base.model import _conf_int_alpha
 from statsmodels.graphics.utils import _import_mpl
 from statsmodels.regression.linear_model import OLS
 from statsmodels.tools._validation import (
@@ -155,12 +156,18 @@ class LocalProjectionsResults:
         alpha : float, optional
             Significance level (default 0.05 gives 95 % intervals).
 
+            .. versionchanged:: 0.16.0
+
+               A value outside [0, 1] raises a ValueError, and 0 and 1 are
+               deprecated. Such values gave nan or swapped limits.
+
         Returns
         -------
         ci : ndarray, shape (H+1, n_endog, n_shock, 2)
             ``ci[h, i, j, 0]`` = lower bound,
             ``ci[h, i, j, 1]`` = upper bound.
         """
+        alpha = _conf_int_alpha(alpha, self.stderr)
         z = stats.norm.ppf(1.0 - alpha / 2.0)
         lower = self.irfs - z * self.stderr
         upper = self.irfs + z * self.stderr

@@ -1389,6 +1389,11 @@ class SVARResults(SVARProcess, VARResults):
         signif : float, optional
             Significance level for error bars (0 < signif < 1), defaults to
             95% CI
+
+            .. versionchanged:: 0.16.0
+
+               A value outside [0, 1] raises a ValueError. The results were
+               nan or wrong.
         rng : int, array_like of int, numpy.random.Generator, or numpy.random.RandomState, optional
             Source of random numbers used for the Monte Carlo
             replications. If `rng` is None, a new ``Generator`` is
@@ -1432,6 +1437,7 @@ class SVARResults(SVARProcess, VARResults):
            The replications are fitted with the trend of the results. They
            were fitted with a constant, trend "c".
         """
+        util.check_signif(signif)
         if orth:
             warnings.warn(
                 "orth=True is ignored and the error bands are those of the "

@@ -275,6 +275,25 @@ def parse_lutkepohl_data(path):  # pragma: no cover
     return data, date_range
 
 
+def check_signif(signif):
+    """
+    Raise if a significance level is outside of [0, 1]
+
+    Parameters
+    ----------
+    signif : float
+        The significance level.
+
+    Raises
+    ------
+    ValueError
+        If `signif` is nan or outside of [0, 1], where quantiles are nan or
+        the limits of a band change places.
+    """
+    if not np.all((signif >= 0) & (signif <= 1)):
+        raise ValueError(f"signif must be between 0 and 1, got {signif}")
+
+
 @_returns_python_scalars
 def norm_signif_level(alpha=0.05):
     """
@@ -291,6 +310,7 @@ def norm_signif_level(alpha=0.05):
         The value ``z`` such that ``P(-z < Z < z) = 1 - alpha`` for a
         standard normal random variable ``Z``.
     """
+    check_signif(alpha)
     return stats.norm.ppf(1 - alpha / 2)
 
 
