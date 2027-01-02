@@ -1187,10 +1187,12 @@ def _influence_plot(
     # TODO: what is the correct scaling and the assumption here?
     # we want plots to be comparable across different plots
     # so we would need to use the expected distribution of criterion probably
-    old_range = np.ptp(psize)
+    # the criterion is nan for an observation with a leverage of 1
+    psize_min = np.nanmin(psize)
+    old_range = np.nanmax(psize) - psize_min
     new_range = size**2 - 8**2
 
-    psize = (psize - psize.min()) * new_range / old_range + 8**2
+    psize = (psize - psize_min) * new_range / old_range + 8**2
 
     if leverage is None:
         leverage = infl.hat_matrix_diag
